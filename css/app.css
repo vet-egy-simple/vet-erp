@@ -46,7 +46,7 @@ th,td{border-bottom:1px solid var(--line);padding:8px;text-align:right;vertical-
 th{background:#f7f8fa;font-size:13px;color:#374151}
 td input{padding:5px 7px}
 .num{font-variant-numeric:tabular-nums;white-space:nowrap}
-.total{display:flex;justify-content:space-between;align-items:center;border-top:1px solid var(--red);padding-top:10px;margin-top:10px}
+.total{display:flex;justify-content:space-between;align-items:center;border-top:1px solid var(--red);padding-top:10px;margin:10px 0}
 .total b{color:var(--red);font-size:22px}
 .muted{color:var(--muted)}.red{color:var(--red)}.ok{color:var(--green-t)}
 .pill{display:inline-block;border-radius:20px;padding:1px 10px;font-size:12px;background:#eef1f4}
