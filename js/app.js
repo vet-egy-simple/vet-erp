@@ -33,7 +33,7 @@ const P = {
   calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>', logout: '<path d="M15 4h4v16h-4M10 17l-5-5 5-5M5 12h12"/>',
   menu: '<path d="M4 6h16M4 12h16M4 18h16"/>', chev: '<path d="M15 18l-6-6 6-6"/>', search: '<circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/>',
   x: '<path d="M18 6L6 18M6 6l12 12"/>', print: '<path d="M6 9V3h12v6M6 18H4v-7h16v7h-2M8 14h8v7H8z"/>', key: '<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3"/>',
-  alert: '<path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18h.01"/>', inbox: '<path d="M3 13l3-8h12l3 8v6H3z"/><path d="M3 13h5l1 3h6l1-3h5"/>', collapse: '<path d="M4 4h16v16H4zM9 4v16"/>',
+  alert: '<path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18h.01"/>', inbox: '<path d="M3 13l3-8h12l3 8v6H3z"/><path d="M3 13h5l1 3h6l1-3h5"/>', save: '<path d="M5 3h11l3 3v15H5z"/><path d="M8 3v5h7V3M8 21v-7h8v7"/>', collapse: '<path d="M4 4h16v16H4zM9 4v16"/>',
 };
 const ico = (n, extra = '') => `<svg class="i" viewBox="0 0 24 24" ${extra}>${P[n] || ''}</svg>`;
 
@@ -260,7 +260,7 @@ function globalKeys(e) {
   e.preventDefault(); h(e);
 }
 function showShortcuts() {
-  const rows = [['F2', 'البحث عن صنف'], ['F3', 'البحث عن عميل'], ['F4', 'كمية آخر صنف'], ['F6', 'الخصم'], ['F8', 'حفظ الفاتورة'], ['F9', 'حفظ / اعتماد وطباعة'], ['↑ ↓ Enter', 'اختيار صنف من نتايج البحث'], ['Esc', 'قفل النافذة'], ['?', 'الاختصارات دي']];
+  const rows = [['F2', 'البحث عن صنف'], ['F3', 'البحث عن عميل'], ['F4', 'كمية آخر صنف'], ['F6', 'الخصم'], ['F7', 'حفظ تعديلات المحاسب من غير اعتماد'], ['F8', 'حفظ الفاتورة / اعتماد بس'], ['F9', 'حفظ / اعتماد وطباعة'], ['↑ ↓ Enter', 'اختيار صنف من نتايج البحث'], ['Esc', 'قفل النافذة'], ['?', 'الاختصارات دي']];
   modal({ title: 'اختصارات الكيبورد', body: `<table class="data-table"><tbody>${rows.map(([k, t]) => `<tr><td style="width:120px"><span class="kbd">${k}</span></td><td>${t}</td></tr>`).join('')}</tbody></table>` });
 }
 
@@ -660,6 +660,7 @@ SCREENS.approve = async (el) => {
           <div class="r net"><span>الصافي</span><b id="et">0</b></div><div class="r" id="ebal"></div></div></div>
       <div class="btn-row" style="margin-top:12px"><button class="btn btn-success btn-lg" id="eok">${ico('check')} اعتماد وطباعة <span class="kbd">F9</span></button>
         <button class="btn btn-primary btn-lg" id="eok2" style="flex:0 0 auto">اعتماد بس <span class="kbd">F8</span></button>
+        <button class="btn btn-secondary btn-lg" id="esv" style="flex:0 0 auto">${ico('save')} حفظ التعديلات <span class="kbd">F7</span></button>
         <button class="btn btn-danger btn-lg" id="ecx" style="flex:0 0 auto" hidden>إلغاء الفاتورة</button></div></div></div>`;
 
   const drawQ = () => {
@@ -768,9 +769,18 @@ SCREENS.approve = async (el) => {
       SCREENS.approve(el); indicators();
     });
   };
+  $('#esv').onclick = async e => {
+    if (!E.customer_id) { $('#ec').focus(); return toast('اختار العميل', 'err'); }
+    if (!E.lines.length || E.lines.some(l => !(l.qty > 0))) return toast('راجع الكميات', 'err');
+    await busy(e.currentTarget, async () => {
+      const r = await q(sb.rpc('save_pending_invoice', { p: E }));
+      toast(`اتحفظت فاتورة #${r.id} وفاضلة مستنية اعتماد`); S.dirty = false;
+      SCREENS.approve(el); indicators();
+    });
+  };
   $('#eok').onclick = e => approve(true, e.currentTarget);
   $('#eok2').onclick = e => approve(false, e.currentTarget);
-  S.keys = { F2: () => $('#ep').focus(), F3: () => $('#ec').focus(), F6: () => $('#edi').select(), F8: () => $('#eok2').click(), F9: () => $('#eok').click() };
+  S.keys = { F2: () => $('#ep').focus(), F3: () => $('#ec').focus(), F6: () => $('#edi').select(), F7: () => $('#esv').click(), F8: () => $('#eok2').click(), F9: () => $('#eok').click() };
   drawE();
 };
 
@@ -1157,12 +1167,13 @@ SCREENS.crm = async (el) => {
     q(sb.from('invoices').select('id,customer_id,biz_date').eq('status', 'approved').order('biz_date', { ascending: false }).limit(5000)),
     q(sb.from('crm_calls').select('*').order('call_at', { ascending: false }).limit(5000)),
   ]);
+  const debt = await debtStatus();
   const last = new Map(), cnt = new Map(), lastCall = new Map(), nextF = new Map();
   invs.forEach(i => { if (!last.has(i.customer_id)) last.set(i.customer_id, i.biz_date); cnt.set(i.customer_id, (cnt.get(i.customer_id) || 0) + 1); });
   calls.forEach(c => { if (!lastCall.has(c.customer_id)) { lastCall.set(c.customer_id, c); if (c.next_follow_up) nextF.set(c.customer_id, c.next_follow_up); } });
   const t = today(), daysAgo = d => d ? Math.round((new Date(t) - new Date(String(d).slice(0, 10))) / 864e5) : null;
   const staff = S.profiles.filter(p => p.active && ['crm', 'manager'].includes(p.role));
-  const all = S.customers.filter(c => c.active).map(c => ({ c, last: last.get(c.id), n: cnt.get(c.id) || 0, gap: daysAgo(last.get(c.id)), call: lastCall.get(c.id), next: nextF.get(c.id) }));
+  const all = S.customers.filter(c => c.active).map(c => ({ c, last: last.get(c.id), n: cnt.get(c.id) || 0, gap: daysAgo(last.get(c.id)), call: lastCall.get(c.id), next: nextF.get(c.id), debt: debt.get(c.id) }));
   let mode = sessionStorage.crmMode || 'due', term = '', owner = '';
   const due = x => x.next && x.next <= t;
   const noContact = x => !x.call || daysAgo(x.call.call_at) >= 7;
@@ -1171,7 +1182,7 @@ SCREENS.crm = async (el) => {
     <div class="stat-card click s-warn" data-m="stopped"><span class="lb">بقالهم 6 أيام أو أكتر مطلبوش</span><span class="v text-warning">${all.filter(x => x.gap >= 6).length}</span></div>
     <div class="stat-card click" data-m="nocontact"><span class="lb">محدش كلمهم من أسبوع</span><span class="v">${all.filter(noContact).length}</span></div>
     <div class="stat-card click s-ok" data-m="active"><span class="lb">طلبوا آخر 6 أيام</span><span class="v text-success">${all.filter(x => x.gap != null && x.gap < 6).length}</span></div></div>
-    <div class="page-section"><div class="row" style="align-items:center"><div class="chips" style="margin:0;flex:0 0 auto">${[['due', 'متابعات النهارده'], ['stopped', 'وقفوا'], ['nocontact', 'محدش كلمهم'], ['active', 'الأنشط'], ['never', 'مطلبوش خالص'], ['all', 'الكل']].map(([k, v]) => `<button class="chip" data-m="${k}">${v}</button>`).join('')}</div>
+    <div class="page-section"><div class="row" style="align-items:center"><div class="chips" style="margin:0;flex:0 0 auto">${[['due', 'متابعات النهارده'], ['stopped', 'وقفوا'], ['nocontact', 'محدش كلمهم'], ['active', 'الأنشط'], ['never', 'مطلبوش خالص'], ['debt', 'عليهم رصيد'], ['all', 'الكل']].map(([k, v]) => `<button class="chip" data-m="${k}">${v}</button>`).join('')}</div>
       <select id="co" style="flex:0 0 170px"><option value="">كل المسؤولين</option><option value="none">من غير مسؤول</option>${staff.map(s => `<option value="${s.id}">${esc(s.full_name)}</option>`).join('')}</select>
       <div class="search-box" style="flex:2">${ico('search')}<input id="cq" placeholder="بحث بالاسم أو التليفون" style="padding-inline-start:40px"></div></div><div id="ct" style="margin-top:12px"></div></div>`;
   const draw = () => {
@@ -1182,12 +1193,13 @@ SCREENS.crm = async (el) => {
     else if (mode === 'nocontact') rs = rs.filter(noContact).sort((a, b) => (b.gap ?? 999) - (a.gap ?? 999));
     else if (mode === 'active') rs = rs.filter(x => x.gap != null && x.gap < 6).sort((a, b) => b.n - a.n);
     else if (mode === 'never') rs = rs.filter(x => x.gap == null);
+    else if (mode === 'debt') rs = rs.filter(x => x.debt === true).sort((a, b) => (b.gap ?? -1) - (a.gap ?? -1));
     else rs.sort((a, b) => (b.gap ?? -1) - (a.gap ?? -1));
-    $('#ct').innerHTML = rs.length ? table('<th>م</th><th>العميل</th><th>التليفون</th><th>آخر طلب</th><th class="n">أيام من آخر طلب</th><th class="n">عدد الطلبات</th><th>آخر تواصل</th><th>المتابعة الجاية</th><th>المسؤول</th>',
+    $('#ct').innerHTML = rs.length ? table('<th>م</th><th>العميل</th><th>التليفون</th><th>آخر طلب</th><th class="n">أيام من آخر طلب</th><th class="n">عدد الطلبات</th><th>آخر تواصل</th><th>المتابعة الجاية</th><th>المديونية</th><th>المسؤول</th>',
       rs.map((x, i) => `<tr class="click" data-id="${x.c.id}"><td class="idx">${i + 1}</td><td><b>${esc(x.c.name)}</b></td><td dir="ltr" class="num" style="text-align:right">${esc(x.c.phone || '—')}</td><td class="num">${x.last || '—'}</td>
       <td class="n">${x.gap == null ? '—' : x.gap >= 6 ? badge('pending', x.gap + ' يوم') : x.gap}</td><td class="n">${x.n}</td>
       <td>${x.call ? `${badge(OUT_BADGE[x.call.outcome], OUTCOME[x.call.outcome])} <small class="muted">${dt(x.call.call_at)}</small>` : '<span class="faint">ولا مرة</span>'}</td>
-      <td class="num ${due(x) ? 'text-danger' : ''}">${x.next || '—'}</td><td>${esc(uname(x.c.crm_owner) || '—')}</td></tr>`).join(''), { cls: 'cards', foot: `<div class="tbl-foot"><span>${rs.length} عميل</span></div>` })
+      <td class="num ${due(x) ? 'text-danger' : ''}">${x.next || '—'}</td><td>${debtBadge(x.debt)}</td><td>${esc(uname(x.c.crm_owner) || '—')}</td></tr>`).join(''), { cls: 'cards', foot: `<div class="tbl-foot"><span>${rs.length} عميل</span></div>` })
       : empty(mode === 'due' ? 'مفيش متابعات النهارده' : 'مفيش عملاء هنا', '', 'check');
     $$('#ct tbody tr').forEach(tr => tr.querySelectorAll('td').forEach((td, k) => td.dataset.l = $$('#ct th')[k]?.textContent || ''));
   };
@@ -1200,6 +1212,12 @@ SCREENS.crm = async (el) => {
   draw();
 };
 
+// حالة المديونية بس (من غير مبالغ) لخدمة العملاء
+async function debtStatus() {
+  const { data, error } = await sb.rpc('crm_debt_status');
+  return new Map(error ? [] : (data || []).map(r => [r.customer_id, r.has_debt]));
+}
+const debtBadge = d => d == null ? '<span class="faint">—</span>' : d ? badge('pending', 'عليه رصيد') : badge('approved', 'خالص');
 async function crmCustomer(id, calls, after) {
   const c = byId(S.customers, id);
   const invs = await q(sb.from('invoices').select('id,biz_date').eq('customer_id', id).eq('status', 'approved').order('biz_date', { ascending: false }).limit(300));
@@ -1209,7 +1227,7 @@ async function crmCustomer(id, calls, after) {
   const staff = S.profiles.filter(p => p.active && ['crm', 'manager'].includes(p.role));
   const canWrite = ['crm', 'manager'].includes(S.me.role);
   modal({ wide: true, title: `${esc(c.name)}`,
-    body: `<div class="cust-card" style="margin:0 0 12px"><span>${ico('phone')} ${c.phone ? `<a href="tel:${esc(c.phone)}" dir="ltr">${esc(c.phone)}</a>` : '—'}</span><span>${esc(c.address || '')}</span><span>المندوب: ${esc(pname(c.rep_id) || '—')}</span><span>${invs.length} طلب · آخر طلب ${invs[0]?.biz_date || '—'}</span></div>
+    body: `<div class="cust-card" style="margin:0 0 12px"><span>${ico('phone')} ${c.phone ? `<a href="tel:${esc(c.phone)}" dir="ltr">${esc(c.phone)}</a>` : '—'}</span><span>${esc(c.address || '')}</span><span>المندوب: ${esc(pname(c.rep_id) || '—')}</span><span>${invs.length} طلب · آخر طلب ${invs[0]?.biz_date || '—'}</span><span>المديونية: ${debtBadge((await debtStatus()).get(id))}</span></div>
       <div class="cols-2"><div>
         ${canWrite ? `<div class="section-title">${ico('plus')} تسجيل تواصل جديد</div>
         <div class="row"><div class="form-group"><label>النوع</label><select id="cch">${Object.entries(CHANNEL).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></div>
