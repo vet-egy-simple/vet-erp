@@ -281,20 +281,21 @@ function printInvoices(list) {
   let st = $('#page-size'); if (!st) { st = document.createElement('style'); st.id = 'page-size'; document.head.append(st); }
   st.textContent = `@page{size:${paper};margin:${paper === 'A4' ? '12mm' : '8mm'}}`;
   const pa = $('#print-area'); pa.className = paper === 'A4' ? 'a4' : '';
+  // تليفون المحاسب من «السواقين والمناديب والمحاسبين» بالاسم
+  const accPhone = n => S.people.find(p => p.kind === 'accountant' && p.name === n)?.phone || S.people.find(p => p.kind === 'accountant' && n && (p.name.includes(n) || n.includes(p.name)))?.phone || '';
   pa.innerHTML = list.map(({ inv, lines, prevBalance, paid = 0 }) => {
-    const sub = linesTotal(lines), net = sub - (inv.discount || 0), c = byId(S.customers, inv.customer_id) || {};
-    return `<div class="inv"><div class="inv-h"><div class="co"><img src="img/logo.jpg"><div><b>${esc(C.COMPANY)}</b>أمانة · ضمان · جودة</div></div>
-      <div class="no"><b>فاتورة بيع ${inv.invoice_no ? 'رقم ' + inv.invoice_no : ''}${inv.sale_type === 'قطاعي' ? ' (قطاعي)' : ''}</b>${inv.invoice_no ? '' : 'مبدئية #' + inv.id + '<br>'}التاريخ: ${esc(inv.biz_date || today())}</div></div>
-      <div class="inv-c"><div>العميل: <b>${esc(c.name || '')}</b>${c.phone ? ' · ' + esc(c.phone) : ''}${c.address ? '<br>' + esc(c.address) : ''}</div><div>${inv.driver_id ? 'السواق: ' + esc(pname(inv.driver_id)) : ''}</div></div>
-      <table><thead><tr><th style="width:24px">م</th><th>الصنف</th><th class="n">الكمية</th><th class="n">السعر</th><th class="n">الإجمالي</th></tr></thead><tbody>
+    const sub = linesTotal(lines), net = sub - (inv.discount || 0), c = byId(S.customers, inv.customer_id) || {}, acc = inv.approver_name || '';
+    const row = (k, v, cls = '') => `<div class="${cls}"><span>${k}</span><span>${v}</span></div>`;
+    return `<div class="inv2"><div class="i2-h"><div class="i2-co"><img src="img/logo.jpg"><b>${esc(C.COMPANY)}</b></div>
+      <div class="i2-no"><b>فاتورة بيع${inv.sale_type === 'قطاعي' ? ' (قطاعي)' : ''}</b><span>رقم ${inv.invoice_no || 'مبدئية ' + inv.id}</span><span>${esc(inv.biz_date || today())}</span></div></div>
+      <div class="i2-c"><span>العميل: <b>${esc(c.name || '')}</b></span>${c.phone ? `<span>${esc(c.phone)}</span>` : ''}${c.address ? `<span>${esc(c.address)}</span>` : ''}</div>
+      <table><thead><tr><th style="width:22px">م</th><th>الصنف</th><th class="n">الكمية</th><th class="n">السعر</th><th class="n">الإجمالي</th></tr></thead><tbody>
       ${lines.map((l, i) => `<tr><td>${i + 1}</td><td>${esc(prod(l.product_id)?.name)}</td><td class="n">${fmt(l.qty)}</td><td class="n">${money(l.price)}</td><td class="n">${money(l.qty * l.price)}</td></tr>`).join('')}</tbody></table>
-      <div class="inv-t"><div><span>الإجمالي</span><span>${money(sub)}</span></div>${inv.discount ? `<div><span>الخصم</span><span>${money(inv.discount)}</span></div>` : ''}
-      <div class="net"><span>الصافي</span><span>${money(net)} جنيه</span></div>
-      ${paid ? `<div><span>المدفوع</span><span>${money(paid)}</span></div><div><span>المتبقي من الفاتورة</span><span>${money(net - paid)}</span></div>` : ''}
-      ${prevBalance != null ? `<div><span>رصيد سابق</span><span>${money(prevBalance)}</span></div><div class="net"><span>الرصيد الحالي</span><span>${money(prevBalance + net - paid)}</span></div>` : ''}</div>
-      ${inv.notes ? `<p>ملاحظات: ${esc(inv.notes)}</p>` : ''}
-      <div class="inv-s"><div>أمين المخزن<br>${esc(uname(inv.created_by))}</div><div>المحاسب<br>${esc(inv.approver_name || '')}</div><div>السواق<br>${esc(pname(inv.driver_id))}</div><div>توقيع العميل</div></div>
-      <div class="inv-f">${esc(C.COMPANY)}</div></div>`;
+      <div class="i2-t">${inv.discount ? row('الإجمالي', money(sub)) + row('الخصم', money(inv.discount)) : ''}${row('الصافي', money(net) + ' ج', 'net')}
+        ${paid ? row('المدفوع', money(paid)) + row('المتبقي', money(net - paid)) : ''}
+        ${prevBalance != null ? row('رصيد سابق', money(prevBalance)) + row('الرصيد الحالي', money(prevBalance + net - paid), 'net') : ''}</div>
+      ${inv.notes ? `<div class="i2-n">ملاحظات: ${esc(inv.notes)}</div>` : ''}
+      <div class="i2-f"><div>المحاسب: <b>${esc(acc)}</b>${accPhone(acc) ? ` · <span dir="ltr">${esc(accPhone(acc))}</span>` : ''}</div><div class="i2-cm">${esc(C.COMPLAINTS || '')}</div></div></div>`;
   }).join('');
   setTimeout(() => window.print(), 80);
 }
@@ -711,7 +712,7 @@ SCREENS.approve = async (el) => {
       <div class="row"><div class="form-group" style="flex:2"><label class="req">العميل</label><input id="ec" list="ecl" placeholder="اسم العميل أو التليفون"><datalist id="ecl">${customerOptions()}</datalist></div>
         <div class="form-group"><label>السواق</label><select id="ed">${peopleOptions('driver')}</select></div>
         <div class="form-group" style="flex:0 0 110px"><label>نوع البيع</label><select id="est"><option>جملة</option><option>قطاعي</option></select></div>
-        <div class="form-group"><label class="req">المحاسب الشغال</label><select id="ea"><option value="">—</option>${accts.map(a => `<option ${defAcct === a.name ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select></div></div>
+        <div class="form-group"><label class="req">المحاسب</label>${S.me.role === 'accountant' ? `<input id="ea" value="${esc(S.me.full_name)}" readonly title="الفاتورة بتتسجل باسمك تلقائي">` : `<select id="ea"><option value="">—</option>${accts.map(a => `<option ${defAcct === a.name ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select>`}</div></div>
       <div class="search-box" style="margin-bottom:12px">${ico('search')}<input id="ep" list="epl" placeholder="أضف صنف: اكتب الاسم واضغط Enter (F2)" style="padding-inline-start:40px"><datalist id="epl">${productOptions()}</datalist></div>
       <div id="el"></div>
       <div class="cols-2" style="margin-top:12px"><div><div class="form-group"><label>ملاحظات</label><textarea id="en" rows="3"></textarea></div></div>
