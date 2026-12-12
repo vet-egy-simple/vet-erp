@@ -64,7 +64,7 @@ function ask(title, msg, { ok = 'تأكيد', danger = false, input = null } = {
     let done = false;
     const close = modal({
       title, body: `<p style="margin-top:0">${msg}</p>${input ? `<input id="ask-in" placeholder="${esc(input)}">` : ''}`,
-      foot: `<button class="btn ${danger ? 'btn-danger solid' : 'btn-primary'}" id="ask-ok">${ok}</button><button class="btn btn-ghost" data-x>رجوع</button>`,
+      foot: `<button class="btn ${danger ? 'btn-danger' : 'btn-primary'}" id="ask-ok">${ok}</button><button class="btn btn-secondary" data-x>رجوع</button>`,
     }, (m, cl) => {
       const inp = $('#ask-in', m); (inp || $('#ask-ok', m)).focus();
       const go = () => { if (input && !inp.value.trim()) return inp.focus(); done = true; cl(); res(input ? inp.value.trim() : true); };
@@ -197,7 +197,7 @@ function renderShell() {
       <button class="icon-btn only-m" id="mnu" aria-label="القائمة">${ico('menu')}</button>
       <button class="icon-btn no-m" id="col" title="تصغير القائمة">${ico('collapse')}</button>
       <span class="crumb" id="crumb"></span><h1 id="ptitle"></h1><span class="sp"></span>
-      <span id="inds"></span><span class="tb-date">${longDate()}</span></header>
+      <span id="inds"></span><span class="tb-date">${longDate()}</span><span class="tb-user"><span class="avatar">${esc((S.me.full_name || '?').trim()[0])}</span><div><b>${esc(S.me.full_name)}</b><small>${ROLE[S.me.role]}</small></div></span></header>
       <main class="main-content" id="main"></main><div class="foot">تصميم أ/ عبدالفتاح مجدي</div></div></div>`;
   $('#col').onclick = () => { const l = $('#lay'); l.classList.toggle('mini'); localStorage.sbMini = l.classList.contains('mini') ? '1' : '0'; };
   $('#mnu').onclick = () => $('#lay').classList.add('open');
@@ -255,7 +255,9 @@ function globalKeys(e) {
   if ($('.modal-bg')) return;
   if (e.key === '?' && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) { e.preventDefault(); return showShortcuts(); }
   const h = S.keys?.[e.key];
-  if (h) { e.preventDefault(); h(e); }
+  if (!h) return;
+  if (!/^F\d+$/.test(e.key) && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) return; // متعطلش الكتابة
+  e.preventDefault(); h(e);
 }
 function showShortcuts() {
   const rows = [['F2', 'البحث عن صنف'], ['F3', 'البحث عن عميل'], ['F4', 'كمية آخر صنف'], ['F6', 'الخصم'], ['F8', 'حفظ الفاتورة'], ['F9', 'حفظ / اعتماد وطباعة'], ['↑ ↓ Enter', 'اختيار صنف من نتايج البحث'], ['Esc', 'قفل النافذة'], ['?', 'الاختصارات دي']];
@@ -339,7 +341,7 @@ SCREENS.invoice = async (el) => {
         <div class="r net"><span>الصافي</span><b id="net">0</b></div></div>
       <div class="form-group"><label>ملاحظات</label><textarea id="notes" rows="2">${esc(draft?.notes || '')}</textarea></div>
       <button class="btn btn-primary btn-lg btn-block" id="savep">حفظ وطباعة <span class="kbd">F9</span></button>
-      <div class="btn-row" style="margin-top:8px"><button class="btn btn-secondary" id="save">حفظ بس <span class="kbd">F8</span></button><button class="btn btn-ghost" id="clr">تفريغ الفاتورة</button></div>
+      <div class="btn-row" style="margin-top:8px"><button class="btn btn-secondary" id="save">حفظ بس <span class="kbd">F8</span></button><button class="btn btn-ghost" id="clr">${ico('x')} تفريغ</button></div>
     </div></div>`;
   if (draft?.customer) $('#cu').value = draft.customer;
   const persist = () => { localStorage[DK] = JSON.stringify({ cart, customer: $('#cu').value, discount: $('#disc').value, notes: $('#notes').value }); S.dirty = cart.length > 0; };
@@ -426,6 +428,8 @@ SCREENS.invoice = async (el) => {
     F2: () => ps.focus(), F3: () => $('#cu').focus(), F6: () => $('#disc').select(),
     F4: () => { const ins = $$('#cart input[data-i]'); (ins[sel] || ins[ins.length - 1])?.select(); },
     F8: () => $('#save').click(), F9: () => $('#savep').click(),
+    Delete: async e => { if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) || sel < 0 || !cart[sel]) return;
+      if (await ask('حذف صنف', `تحذف «${esc(prod(cart[sel].product_id).name)}» من الفاتورة؟`, { ok: 'حذف', danger: true })) { cart.splice(sel, 1); sel = -1; draw(); } },
   };
   list(); draw(); custInfo(); ps.focus();
 };
@@ -471,7 +475,7 @@ async function showInvoice(id, after) {
       ${inv.cancel_reason ? `<div class="alert alert-danger">سبب الإلغاء: ${esc(inv.cancel_reason)}</div>` : ''}
       ${inv.merged_into ? `<div class="alert alert-info">الفاتورة دي اتسحبت في فاتورة #${inv.merged_into}</div>` : ''}
       <p class="muted" style="font-size:13px">اتعملت ${dt(inv.created_at)}${inv.approved_at ? ' · اعتمدها ' + esc(inv.approver_name) + ' ' + dt(inv.approved_at) : ''}</p>`,
-    foot: `<button class="btn btn-primary" id="pr">${ico('print')} طباعة</button>${canCancel ? `<button class="btn btn-danger" id="cx">إلغاء الفاتورة</button>` : ''}`,
+    foot: `<button class="btn btn-info" id="pr">${ico('print')} طباعة</button>${canCancel ? `<button class="btn btn-danger" id="cx">إلغاء الفاتورة</button>` : ''}`,
   }, (m, close) => {
     $('#pr', m).onclick = () => printInvoices([{ inv, lines }]);
     if (canCancel) $('#cx', m).onclick = async () => {
@@ -500,8 +504,8 @@ SCREENS.stock = async (el, arg) => {
     const cnt = k => all.filter(s => s.st[0] === k).length;
     const val = all.reduce((t, s) => t + Math.max(s.on_hand, 0) * (s.p?.wholesale_price || 0), 0);
     $('#sst').innerHTML = `<div class="stat-card"><span class="lb">عدد الأصناف</span><span class="v">${all.length}</span></div>
-      <div class="stat-card click" data-m="low"><span class="lb">تحت حد الطلب</span><span class="v text-warning">${cnt('low')}</span></div>
-      <div class="stat-card click" data-m="out"><span class="lb">نفد</span><span class="v text-danger">${cnt('out')}</span></div>
+      <div class="stat-card click s-warn" data-m="low"><span class="lb">تحت حد الطلب</span><span class="v text-warning">${cnt('low')}</span></div>
+      <div class="stat-card click s-danger" data-m="out"><span class="lb">نفد</span><span class="v text-danger">${cnt('out')}</span></div>
       <div class="stat-card click" data-m="stale"><span class="lb">رواكد</span><span class="v">${cnt('stale')}</span></div>
       ${showCost ? `<div class="stat-card accent"><span class="lb">قيمة المخزون بسعر الجملة</span><span class="v">${money(val)}</span></div>` : ''}`;
     let rows = all.filter(s => s.name.includes(term) && (kind === 'الكل' || s.kind === kind));
@@ -531,10 +535,10 @@ SCREENS.today = async (el) => {
   const tot = id => linesTotal(lines.filter(l => l.invoice_id === id));
   const c = s => invs.filter(i => i.status === s).length;
   el.innerHTML = `<div class="stats"><div class="stat-card accent"><span class="lb">فواتير النهارده</span><span class="v">${invs.length}</span></div>
-    <div class="stat-card"><span class="lb">مستنية اعتماد</span><span class="v text-warning">${c('pending')}</span></div>
-    <div class="stat-card"><span class="lb">اتعتمدت</span><span class="v text-success">${c('approved') + c('merged')}</span></div>
+    <div class="stat-card s-warn"><span class="lb">مستنية اعتماد</span><span class="v text-warning">${c('pending')}</span></div>
+    <div class="stat-card s-ok"><span class="lb">اتعتمدت</span><span class="v text-success">${c('approved') + c('merged')}</span></div>
     <div class="stat-card"><span class="lb">من غير سواق</span><span class="v">${invs.filter(i => i.status === 'pending' && !i.driver_id).length}</span></div></div>
-    <div class="page-section"><div class="section-title">فواتير النهارده<span class="sp"></span><button class="btn btn-primary btn-sm" id="pa">${ico('print')} طباعة الكل</button></div>
+    <div class="page-section"><div class="section-title">فواتير النهارده<span class="sp"></span><button class="btn btn-info btn-sm" id="pa">${ico('print')} طباعة الكل</button></div>
     ${invs.length ? table('<th>#</th><th>العميل</th><th>السواق</th><th class="n">الصافي</th><th>الحالة</th><th>الوقت</th>', invs.map(i => `<tr class="click" data-id="${i.id}"><td class="faint">${i.id}</td><td>${esc(cname(i.customer_id))}</td><td>${esc(pname(i.driver_id)) || '<span class="faint">لسه</span>'}</td><td class="n">${money(tot(i.id) - i.discount)}</td><td>${stBadge(i.status)}</td><td class="num">${tm(i.created_at)}</td></tr>`).join(''))
       : empty('لسه مفيش فواتير النهارده')}</div>`;
   $('#pa').onclick = async e => busy(e.currentTarget, async () => { const ids = invs.filter(i => i.status !== 'cancelled').map(i => i.id); if (!ids.length) return toast('مفيش فواتير', 'warn'); printInvoices(await fetchInvoices(ids)); });
@@ -547,7 +551,7 @@ SCREENS.receive = async (el) => {
   const lines = ps.length ? await q(sb.from('purchase_lines').select('*').in('purchase_id', ps.map(p => p.id))) : [];
   el.innerHTML = ps.length ? ps.map(p => `<div class="page-section"><div class="section-title">فاتورة شراء #${p.id} <small>· ${esc(byId(S.suppliers, p.supplier_id)?.name || '')} · ${p.purchase_date} · دخّلها ${esc(uname(p.created_by))}</small></div>
     ${table('<th>م</th><th>الصنف</th><th class="n">الكمية</th><th>الصلاحية</th><th>التشغيلة</th>', lines.filter(l => l.purchase_id === p.id).map((l, i) => `<tr><td class="idx">${i + 1}</td><td>${esc(prod(l.product_id)?.name)}</td><td class="n">${fmt(l.qty)}</td><td class="num">${l.expiry ? l.expiry.slice(0, 7) : '—'}</td><td>${esc(l.batch || '')}</td></tr>`).join(''), { max: false })}
-    <button class="btn btn-primary btn-block" style="margin-top:12px" data-id="${p.id}">${ico('check')} أقر أنا ${esc(S.me.full_name)} إني استلمت الأصناف دي</button></div>`).join('')
+    <button class="btn btn-success btn-block" style="margin-top:12px" data-id="${p.id}">${ico('check')} أقر أنا ${esc(S.me.full_name)} إني استلمت الأصناف دي</button></div>`).join('')
     : `<div class="page-section">${empty('مفيش مشتريات مستنية استلام', 'أول ما المحاسب يدخّل فاتورة شراء هتظهر هنا', 'truck')}</div>`;
   el.onclick = async e => { const b = e.target.closest('[data-id]'); if (!b) return; await busy(b, async () => { await q(sb.rpc('receive_purchase', { p_id: +b.dataset.id })); toast('اتسجل الاستلام'); SCREENS.receive(el); }); };
 };
@@ -558,7 +562,7 @@ SCREENS.back = async (el) => {
   const logs = invs.length ? await q(sb.from('audit_log').select('row_id,at,user_name,new_data').eq('table_name', 'invoices').in('row_id', invs.map(i => String(i.id))).order('id', { ascending: false })).catch(() => []) : [];
   const who = id => logs.find(l => l.row_id === String(id) && l.new_data?.status === 'cancelled');
   el.innerHTML = `<div class="page-section"><div class="section-title">فواتير اتلغت ومستنية تأكيدك <small>(${invs.length})</small></div>
-    ${invs.length ? table('<th>#</th><th>العميل</th><th>السبب</th><th>اتلغت</th><th></th>', invs.map(i => `<tr><td class="faint">${i.id}</td><td>${esc(cname(i.customer_id))}</td><td>${esc(i.cancel_reason)}</td><td class="num">${who(i.id) ? esc(who(i.id).user_name || '') + ' · ' + dt(who(i.id).at) : '—'}</td><td><button class="btn btn-secondary btn-sm" data-id="${i.id}">${ico('check')} استلمت</button></td></tr>`).join(''))
+    ${invs.length ? table('<th>#</th><th>العميل</th><th>السبب</th><th>اتلغت</th><th></th>', invs.map(i => `<tr><td class="faint">${i.id}</td><td>${esc(cname(i.customer_id))}</td><td>${esc(i.cancel_reason)}</td><td class="num">${who(i.id) ? esc(who(i.id).user_name || '') + ' · ' + dt(who(i.id).at) : '—'}</td><td><button class="btn btn-success btn-sm" data-id="${i.id}">${ico('check')} استلمت</button></td></tr>`).join(''))
       : empty('مفيش حاجة راجعة', 'كل حاجة تمام', 'check')}</div>`;
   el.onclick = async e => { const b = e.target.closest('[data-id]'); if (!b) return; await q(sb.rpc('ack_invoice', { p_id: +b.dataset.id })); SCREENS.back(el); indicators(); };
 };
@@ -654,8 +658,8 @@ SCREENS.approve = async (el) => {
       <div class="cols-2" style="margin-top:12px"><div><div class="form-group"><label>ملاحظات</label><textarea id="en" rows="3"></textarea></div></div>
         <div class="summary" style="margin:0"><div class="r"><span class="muted">الإجمالي</span><b class="num" id="esub">0</b></div><div class="r"><span class="muted">الخصم (F6)</span><input id="edi" type="number" min="0" value="0"></div>
           <div class="r net"><span>الصافي</span><b id="et">0</b></div><div class="r" id="ebal"></div></div></div>
-      <div class="btn-row" style="margin-top:12px"><button class="btn btn-primary btn-lg" id="eok">${ico('check')} اعتماد وطباعة <span class="kbd">F9</span></button>
-        <button class="btn btn-secondary btn-lg" id="eok2" style="flex:0 0 auto">اعتماد بس <span class="kbd">F8</span></button>
+      <div class="btn-row" style="margin-top:12px"><button class="btn btn-success btn-lg" id="eok">${ico('check')} اعتماد وطباعة <span class="kbd">F9</span></button>
+        <button class="btn btn-primary btn-lg" id="eok2" style="flex:0 0 auto">اعتماد بس <span class="kbd">F8</span></button>
         <button class="btn btn-danger btn-lg" id="ecx" style="flex:0 0 auto" hidden>إلغاء الفاتورة</button></div></div></div>`;
 
   const drawQ = () => {
@@ -1033,7 +1037,7 @@ SCREENS.pricereq = async (el) => {
         <div class="alert ${up ? 'alert-danger' : 'alert-info'}" style="text-align:center">${up ? 'زيادة' : 'نقص'} <b class="num">${money(Math.abs(d))}</b> (${Math.abs(pct(r)).toFixed(1)}%) · سعر البيع الحالي ${money(p?.sale_price)}</div>
         <div class="muted" style="font-size:12.5px;margin-bottom:8px">من فاتورة شراء #${r.purchase_id || '—'} · طلبها ${esc(uname(r.requested_by) || '—')} · ${dt(r.requested_at)}</div>
         <div class="form-group"><label>السعر اللي هيتعتمد</label><input type="number" value="${r.new_price}" data-p="${r.id}"></div>
-        <div class="btn-row"><button class="btn btn-primary" data-ok="${r.id}">${ico('check')} اعتماد</button><button class="btn btn-danger" data-no="${r.id}">رفض</button></div></div>`; }).join('')}</div>`
+        <div class="btn-row"><button class="btn btn-success" data-ok="${r.id}">${ico('check')} اعتماد</button><button class="btn btn-danger" data-no="${r.id}">رفض</button></div></div>`; }).join('')}</div>`
       : `<div class="page-section">${empty('مفيش طلبات مستنية', 'أي فاتورة شراء بسعر جملة مختلف هتظهر هنا', 'check')}</div>`}
     <div class="page-section"><div class="section-title">اللي اتحسم قبل كده</div>
     ${done.length ? table('<th>الصنف</th><th class="n">كان</th><th class="n">اتطلب</th><th class="n">اتعتمد</th><th>الحالة</th><th>إمتى</th>', done.map(r => `<tr><td>${esc(prod(r.product_id)?.name)}</td><td class="n">${money(r.old_price)}</td><td class="n">${money(r.new_price)}</td><td class="n">${r.final_price != null ? money(r.final_price) : '—'}</td><td>${r.status === 'approved' ? badge('approved', 'اتعتمد') : badge('cancelled', 'اترفض')}</td><td class="num">${dt(r.decided_at)}</td></tr>`).join('')) : empty('لسه مفيش')}</div>`;
@@ -1069,10 +1073,10 @@ SCREENS.dash = async (el) => {
   el.innerHTML = `<div class="page-header"><h2>صباح الخير، ${esc(S.me.full_name)}</h2><span class="muted">${longDate()}</span></div>
     <div class="stats">
       <div class="stat-card accent"><span class="lb">مبيعات النهارده</span><span class="v">${money(sales)}</span><span class="d">${appr.length} فاتورة معتمدة · ${trend(sales, salesY)}</span></div>
-      <div class="stat-card"><span class="lb">مكسب النهارده (بيع − جملة)</span><span class="v text-success">${money(sales - cost)}</span><span class="d">${trend(sales - cost, profY)}</span></div>
-      <div class="stat-card click" onclick="location.hash='approve'"><span class="lb">فواتير مستنية اعتماد</span><span class="v text-warning">${pend.length}</span><span class="d">دوس عشان تفتحها</span></div>
-      <div class="stat-card click" onclick="location.hash='pricereq'"><span class="lb">أسعار جملة مستنية موافقتك</span><span class="v ${preq.length ? 'text-danger' : ''}">${preq.length}</span><span class="d">من فواتير الشراء</span></div>
-      <div class="stat-card click" onclick="location.hash='balances'"><span class="lb">مديونية العملاء</span><span class="v">${money(sum(cb))}</span><span class="d">إجمالي اللي على العملاء</span></div>
+      <div class="stat-card s-ok"><span class="lb">مكسب النهارده (بيع − جملة)</span><span class="v text-success">${money(sales - cost)}</span><span class="d">${trend(sales - cost, profY)}</span></div>
+      <div class="stat-card click s-warn" onclick="location.hash='approve'"><span class="lb">فواتير مستنية اعتماد</span><span class="v text-warning">${pend.length}</span><span class="d">دوس عشان تفتحها</span></div>
+      <div class="stat-card click s-danger" onclick="location.hash='pricereq'"><span class="lb">أسعار جملة مستنية موافقتك</span><span class="v ${preq.length ? 'text-danger' : ''}">${preq.length}</span><span class="d">من فواتير الشراء</span></div>
+      <div class="stat-card click s-info" onclick="location.hash='balances'"><span class="lb">مديونية العملاء</span><span class="v">${money(sum(cb))}</span><span class="d">إجمالي اللي على العملاء</span></div>
       <div class="stat-card click" onclick="location.hash='balances'"><span class="lb">علينا للموردين</span><span class="v">${money(sum(sbal))}</span><span class="d">إجمالي المستحق</span></div></div>
     ${preq.length || low || out ? `<div class="alert alert-warn">${[preq.length ? `${preq.length} طلب تغيير سعر جملة مستني موافقتك` : '', out ? `${out} صنف نفد من المخزون` : '', low ? `${low} صنف تحت حد الطلب` : ''].filter(Boolean).join(' · ')}</div>` : ''}
     <div class="cols-3">
@@ -1163,10 +1167,10 @@ SCREENS.crm = async (el) => {
   const due = x => x.next && x.next <= t;
   const noContact = x => !x.call || daysAgo(x.call.call_at) >= 7;
   el.innerHTML = `<div class="stats">
-    <div class="stat-card click accent" data-m="due"><span class="lb">متابعات النهارده</span><span class="v text-danger">${all.filter(due).length}</span><span class="d">مواعيد متابعة جت أو فاتت</span></div>
-    <div class="stat-card click" data-m="stopped"><span class="lb">بقالهم 6 أيام أو أكتر مطلبوش</span><span class="v text-warning">${all.filter(x => x.gap >= 6).length}</span></div>
+    <div class="stat-card click s-danger" data-m="due"><span class="lb">متابعات النهارده</span><span class="v text-danger">${all.filter(due).length}</span><span class="d">مواعيد متابعة جت أو فاتت</span></div>
+    <div class="stat-card click s-warn" data-m="stopped"><span class="lb">بقالهم 6 أيام أو أكتر مطلبوش</span><span class="v text-warning">${all.filter(x => x.gap >= 6).length}</span></div>
     <div class="stat-card click" data-m="nocontact"><span class="lb">محدش كلمهم من أسبوع</span><span class="v">${all.filter(noContact).length}</span></div>
-    <div class="stat-card click" data-m="active"><span class="lb">طلبوا آخر 6 أيام</span><span class="v text-success">${all.filter(x => x.gap != null && x.gap < 6).length}</span></div></div>
+    <div class="stat-card click s-ok" data-m="active"><span class="lb">طلبوا آخر 6 أيام</span><span class="v text-success">${all.filter(x => x.gap != null && x.gap < 6).length}</span></div></div>
     <div class="page-section"><div class="row" style="align-items:center"><div class="chips" style="margin:0;flex:0 0 auto">${[['due', 'متابعات النهارده'], ['stopped', 'وقفوا'], ['nocontact', 'محدش كلمهم'], ['active', 'الأنشط'], ['never', 'مطلبوش خالص'], ['all', 'الكل']].map(([k, v]) => `<button class="chip" data-m="${k}">${v}</button>`).join('')}</div>
       <select id="co" style="flex:0 0 170px"><option value="">كل المسؤولين</option><option value="none">من غير مسؤول</option>${staff.map(s => `<option value="${s.id}">${esc(s.full_name)}</option>`).join('')}</select>
       <div class="search-box" style="flex:2">${ico('search')}<input id="cq" placeholder="بحث بالاسم أو التليفون" style="padding-inline-start:40px"></div></div><div id="ct" style="margin-top:12px"></div></div>`;
