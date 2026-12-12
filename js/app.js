@@ -279,8 +279,8 @@ const table = (head, rows, { cls = '', foot = '', max = true } = {}) => `<div cl
 function printInvoices(list) {
   const paper = localStorage.paper || 'A5';
   let st = $('#page-size'); if (!st) { st = document.createElement('style'); st.id = 'page-size'; document.head.append(st); }
-  st.textContent = `@page{size:${paper};margin:${paper === 'A4' ? '12mm' : '8mm'}}`;
-  const pa = $('#print-area'); pa.className = paper === 'A4' ? 'a4' : '';
+  st.textContent = `@page{size:${paper} portrait;margin:${paper === 'A4' ? '12mm' : '9mm'}}`;
+  const pa = $('#print-area'); pa.className = paper === 'A4' ? 'a4' : 'a5';
   // تليفون المحاسب من «السواقين والمناديب والمحاسبين» بالاسم
   // المطابقة بتتجاهل الهمزات والتاء المربوطة والياء، ولو مفيش تطابق كامل بتطابق بالاسم الأول
   const nz = t => String(t || '').replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/\s+/g, ' ').trim();
@@ -291,17 +291,19 @@ function printInvoices(list) {
     return hit?.phone || ''; };
   pa.innerHTML = list.map(({ inv, lines, prevBalance, paid = 0 }) => {
     const sub = linesTotal(lines), net = sub - (inv.discount || 0), c = byId(S.customers, inv.customer_id) || {}, acc = inv.approver_name || '';
-    const row = (k, v, cls = '') => `<div class="${cls}"><span>${k}</span><span>${v}</span></div>`;
-    return `<div class="inv2"><div class="i2-h"><div class="i2-co"><img src="img/logo.jpg"><b>${esc(C.COMPANY)}</b></div>
-      <div class="i2-no"><b>فاتورة بيع${inv.sale_type === 'قطاعي' ? ' (قطاعي)' : ''}</b><span>رقم ${inv.invoice_no || 'مبدئية ' + inv.id}</span><span>${esc(inv.biz_date || today())}</span></div></div>
-      <div class="i2-c"><span>العميل: <b>${esc(c.name || '')}</b></span>${c.phone ? `<span>${esc(c.phone)}</span>` : ''}${c.address ? `<span>${esc(c.address)}</span>` : ''}</div>
-      <table><thead><tr><th style="width:22px">م</th><th>الصنف</th><th class="n">الكمية</th><th class="n">السعر</th><th class="n">الإجمالي</th></tr></thead><tbody>
-      ${lines.map((l, i) => `<tr><td>${i + 1}</td><td>${esc(prod(l.product_id)?.name)}</td><td class="n">${fmt(l.qty)}</td><td class="n">${money(l.price)}</td><td class="n">${money(l.qty * l.price)}</td></tr>`).join('')}</tbody></table>
-      <div class="i2-t">${inv.discount ? row('الإجمالي', money(sub)) + row('الخصم', money(inv.discount)) : ''}${row('الصافي', money(net) + ' ج', 'net')}
+    const row = (k, v, cls = '') => `<div class="${cls}"><span>${k}</span><b>${v}</b></div>`;
+    return `<div class="inv2"><div class="i2-h"><div class="i2-co"><img src="img/logo.jpg"><b>${esc(C.COMPANY)}</b></div><div class="i2-title">فاتورة بيع${inv.sale_type === 'قطاعي' ? ' (قطاعي)' : ''}</div></div>
+      <div class="i2-info"><div><span>العميل:</span><b>${esc(c.name || '')}</b></div><div><span>رقم الفاتورة:</span><b>${inv.invoice_no || 'مبدئية ' + inv.id}</b></div>
+        <div><span>التليفون:</span><b dir="ltr">${esc(c.phone || '—')}</b></div><div><span>التاريخ:</span><b>${esc(inv.biz_date || today())}</b></div>
+        <div><span>العنوان:</span><b>${esc(c.address || '—')}</b></div><div><span>السواق:</span><b>${esc(pname(inv.driver_id) || '—')}</b></div></div>
+      <table><thead><tr><th class="c" style="text-align:center">م</th><th>الصنف</th><th class="n">الكمية</th><th class="n">السعر</th><th class="n">الإجمالي</th></tr></thead><tbody>
+      ${lines.map((l, i) => `<tr><td class="c">${i + 1}</td><td>${esc(prod(l.product_id)?.name)}</td><td class="n">${fmt(l.qty)}</td><td class="n">${money(l.price)}</td><td class="n">${money(l.qty * l.price)}</td></tr>`).join('')}</tbody></table>
+      <div class="i2-bottom">${inv.notes ? `<div class="i2-n"><b>ملاحظات:</b> ${esc(inv.notes)}</div>` : '<div class="i2-sp"></div>'}
+      <div class="i2-t">${row('عدد الأصناف', lines.length)}${inv.discount ? row('الإجمالي', money(sub)) + row('الخصم', money(inv.discount)) : ''}${row('صافي الفاتورة', money(net) + ' ج', 'net')}
         ${paid ? row('المدفوع', money(paid)) + row('المتبقي', money(net - paid)) : ''}
-        ${prevBalance != null ? row('رصيد سابق', money(prevBalance)) + row('الرصيد الحالي', money(prevBalance + net - paid), 'net') : ''}</div>
-      ${inv.notes ? `<div class="i2-n">ملاحظات: ${esc(inv.notes)}</div>` : ''}
-      <div class="i2-f"><div>المحاسب: <b>${esc(acc)}</b>${accPhone(acc) ? ` · <span dir="ltr">${esc(accPhone(acc))}</span>` : ''}</div><div class="i2-cm">${esc(C.COMPLAINTS || '')}</div></div></div>`;
+        ${prevBalance != null ? row('رصيد سابق', money(prevBalance)) + row('الرصيد الحالي', money(prevBalance + net - paid) + ' ج', 'bal') : ''}</div></div>
+      <div class="i2-sp"></div>
+      <div class="i2-f"><div class="i2-acc">المحاسب: <b>${esc(acc)}</b>${accPhone(acc) ? ` · <b dir="ltr">${esc(accPhone(acc))}</b>` : ''}</div><div class="i2-cm">${esc(C.COMPLAINTS || '')}</div></div></div>`;
   }).join('');
   setTimeout(() => window.print(), 80);
 }
