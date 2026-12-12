@@ -124,7 +124,7 @@ function stockState(s, staleDays = 30) {
 // ---------- التنقل حسب الدور ----------
 const G = {
   wh: ['المخزن', [['stock', 'المخزون', 'box'], ['stock/low', 'النواقص', 'alert'], ['receive', 'استلام المشتريات', 'truck'], ['back', 'راجعلك', 'undo']]],
-  inv: ['الفواتير', [['wa', 'واتساب آخر اليوم', 'phone'], ['returns', 'مرتجع آخر اليوم', 'undo'], ['approve', 'اعتماد الفواتير', 'check'], ['history', 'سجل الفواتير', 'list'], ['purchase', 'فاتورة شراء', 'cart']]],
+  inv: ['الفواتير', [['wa', 'واتساب آخر اليوم', 'phone'], ['dlpdf', 'تنزيل فواتير اليوم PDF', 'file'], ['returns', 'مرتجع آخر اليوم', 'undo'], ['approve', 'اعتماد الفواتير', 'check'], ['history', 'سجل الفواتير', 'list'], ['purchase', 'فاتورة شراء', 'cart']]],
   money: ['الأسعار والتحصيل', [['prices', 'أسعار البيع اليومية', 'tag'], ['payments', 'التحصيلات والخصومات', 'cash'], ['balances', 'الأرصدة وكشف الحساب', 'chart']]],
   cash: ['الحسابات والمصروفات', [['treasury', 'الخزن والمحافظ', 'db'], ['expenses', 'المصروفات', 'truck']]],
   rep: ['التقارير', [['reports', 'تقارير الفترة', 'chart']]],
@@ -898,6 +898,79 @@ SCREENS.returns = async (el) => {
 };
 
 // ---------- مسؤول الحجوزات: فواتير اليوم + السواقين + الطباعة (زي «فواتير اليوم» في برنامج المخزن القديم) ----------
+// ---------- المحاسب: تنزيل فواتير يوم كملفات PDF في فولدر بتاريخ اليوم ----------
+const _crcT = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+const crc32 = u8 => { let c = 0xFFFFFFFF; for (let i = 0; i < u8.length; i++) c = _crcT[(c ^ u8[i]) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; };
+// ZIP بسيط من غير ضغط (الـ PDF مضغوط أصلًا)، والأسماء UTF-8 عشان العربي
+function makeZip(files) {
+  const enc = new TextEncoder(), parts = [], cen = []; let off = 0;
+  for (const f of files) {
+    const name = enc.encode(f.name), data = f.data, crc = crc32(data);
+    const h = new DataView(new ArrayBuffer(30));
+    h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(6, 0x0800, true); h.setUint32(14, crc, true); h.setUint32(18, data.length, true); h.setUint32(22, data.length, true); h.setUint16(26, name.length, true);
+    parts.push(h, name, data);
+    const c = new DataView(new ArrayBuffer(46));
+    c.setUint32(0, 0x02014b50, true); c.setUint16(4, 20, true); c.setUint16(6, 20, true); c.setUint16(8, 0x0800, true); c.setUint32(16, crc, true); c.setUint32(20, data.length, true); c.setUint32(24, data.length, true); c.setUint16(28, name.length, true); c.setUint32(42, off, true);
+    cen.push(c, name); off += 30 + name.length + data.length;
+  }
+  const cs = cen.reduce((t, x) => t + x.byteLength, 0), e = new DataView(new ArrayBuffer(22));
+  e.setUint32(0, 0x06054b50, true); e.setUint16(8, files.length, true); e.setUint16(10, files.length, true); e.setUint32(12, cs, true); e.setUint32(16, off, true);
+  return new Blob([...parts, ...cen, e], { type: 'application/zip' });
+}
+const safeName = t => String(t || '').replace(/[\\/:*?"<>|\n\r\t]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
+const saveBlob = (blob, name) => { const u = URL.createObjectURL(blob), a = document.createElement('a'); a.href = u; a.download = name; document.body.appendChild(a); a.click(); a.parentNode.removeChild(a); setTimeout(() => URL.revokeObjectURL(u), 120000); };
+SCREENS.dlpdf = async (el) => {
+  const d = sessionStorage.dlDate || today(), all = sessionStorage.dlAll === '1';
+  let qq = sb.from('invoices').select('*').eq('biz_date', d).order('id');
+  qq = all ? qq.neq('status', 'cancelled') : qq.eq('status', 'approved');
+  const invs = await q(qq);
+  const lines = invs.length ? await q(sb.from('invoice_lines').select('invoice_id,qty,price').in('invoice_id', invs.map(i => i.id)).eq('active', true)) : [];
+  const tot = i => linesTotal(lines.filter(l => l.invoice_id === i.id)) - Number(i.discount || 0);
+  const folder = 'فواتير ' + d;
+  const allBox = `<label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="dall" ${all ? 'checked' : ''}> ومعاها اللي لسه متعتمدتش</label>`;
+  el.innerHTML = `<div class="page-header"><h2>تنزيل فواتير اليوم PDF</h2><input type="date" id="dd" value="${d}" style="width:170px"><span class="sp"></span>
+      <div class="meta"><span>${invs.length} فاتورة</span><span>${money(invs.reduce((t, i) => t + tot(i), 0))} ج</span></div></div>
+    <div class="alert alert-info" style="margin-bottom:12px">حدد الفواتير ودوس «تنزيل». كل فاتورة بتنزل ملف PDF لوحدها جوه فولدر اسمه «${folder}». ${window.showDirectoryPicker ? 'هيسألك تحفظ الفولدر فين على الجهاز.' : 'على الموبايل الفولدر بينزل ملف مضغوط (ZIP) في التنزيلات، افتحه من «الملفات» وهتلاقي الفواتير جواه.'}</div>
+    <div class="page-section">${invs.length ? `<div class="btn-row" style="margin-bottom:10px;flex-wrap:wrap">
+        <label style="display:flex;gap:6px;align-items:center;font-weight:700"><input type="checkbox" id="da" checked> تحديد الكل</label>${allBox}
+        <span class="muted" id="dc"></span><span class="sp"></span>
+        <button class="btn btn-primary" id="dgo">${ico('file')} تنزيل المحدد PDF</button></div>
+      ${table('<th style="width:36px"></th><th>رقم</th><th>العميل</th><th>المندوب</th><th class="n">الإجمالي</th><th>الحالة</th>', invs.map(i => `<tr><td><input type="checkbox" class="dck" value="${i.id}" checked></td><td class="num">${i.invoice_no || i.id}</td>
+        <td><b>${esc(cname(i.customer_id))}</b></td><td>${esc(pname(i.driver_id) || '—')}</td><td class="n">${money(tot(i))}</td><td>${stBadge(i.status)}</td></tr>`).join(''))}`
+      : allBox + empty(all ? 'مفيش فواتير اليوم ده' : 'مفيش فواتير اتعتمدت اليوم ده', '', 'file')}</div>`;
+  $('#dd').onchange = e => { sessionStorage.dlDate = e.target.value; route(); };
+  $('#dall').onchange = e => { sessionStorage.dlAll = e.target.checked ? '1' : '0'; route(); };
+  if (!invs.length) return;
+  const picked = () => $$('.dck:checked', el).map(c => +c.value);
+  const cnt = () => { $('#dc').textContent = picked().length + ' محدد'; }; cnt();
+  $('#da').onchange = e => { $$('.dck', el).forEach(c => c.checked = e.target.checked); cnt(); };
+  el.addEventListener('change', e => { if (e.target.classList.contains('dck')) cnt(); });
+  $('#dgo').onclick = async e => {
+    const btn = e.currentTarget, ids = picked(); if (!ids.length) return toast('حدد الفواتير الأول', 'warn');
+    let dir = null;
+    if (window.showDirectoryPicker) {   // الكمبيوتر: يختار مكان، ونعمل جواه فولدر بالتاريخ
+      try { dir = await (await window.showDirectoryPicker({ id: 'vet-erp-invoices', mode: 'readwrite' })).getDirectoryHandle(folder, { create: true }); }
+      catch (err) { if (err?.name === 'AbortError') return; dir = null; }
+    }
+    btn.disabled = true; const files = [], bad = [];
+    try {
+      const full = await fetchInvoices(ids);
+      for (let k = 0; k < full.length; k++) {
+        const x = full[k]; btn.textContent = `بجهّز ${k + 1} من ${full.length}...`;
+        const name = `${x.inv.invoice_no || x.inv.id} - ${safeName(cname(x.inv.customer_id)) || 'عميل'}.pdf`;
+        try {
+          const data = new Uint8Array(await (await invoicePdfBlob([x])).arrayBuffer());
+          if (dir) { const fh = await dir.getFileHandle(name, { create: true }), w = await fh.createWritable(); await w.write(data); await w.close(); }
+          else files.push({ name: folder + '/' + name, data });
+        } catch (err) { console.warn(err); bad.push(x.inv.invoice_no || x.inv.id); }
+      }
+      if (!dir && files.length) saveBlob(makeZip(files), 'invoices-' + d + '.zip');
+      const ok = ids.length - bad.length;
+      toast(bad.length ? `نزل ${ok} فاتورة، ومنزلش: ${bad.join('، ')}` : `نزلوا ${ok} فاتورة في فولدر «${folder}»`, bad.length ? 'warn' : 'ok');
+    } catch (err) { toast(err.message || String(err), 'err'); }
+    finally { btn.disabled = false; btn.innerHTML = `${ico('file')} تنزيل المحدد PDF`; }
+  };
+};
 SCREENS.bookings = (el) => dayInvoices(el, 'bookings');
 async function dayInvoices(el, mode) {
   const wh = mode === 'warehouse', me = S.me.id;
