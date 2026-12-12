@@ -282,7 +282,13 @@ function printInvoices(list) {
   st.textContent = `@page{size:${paper};margin:${paper === 'A4' ? '12mm' : '8mm'}}`;
   const pa = $('#print-area'); pa.className = paper === 'A4' ? 'a4' : '';
   // تليفون المحاسب من «السواقين والمناديب والمحاسبين» بالاسم
-  const accPhone = n => S.people.find(p => p.kind === 'accountant' && p.name === n)?.phone || S.people.find(p => p.kind === 'accountant' && n && (p.name.includes(n) || n.includes(p.name)))?.phone || '';
+  // المطابقة بتتجاهل الهمزات والتاء المربوطة والياء، ولو مفيش تطابق كامل بتطابق بالاسم الأول
+  const nz = t => String(t || '').replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/\s+/g, ' ').trim();
+  const accs = S.people.filter(p => p.kind === 'accountant' && p.phone);
+  const accPhone = n => { n = nz(n); if (!n) return '';
+    const hit = accs.find(p => nz(p.name) === n) || accs.find(p => nz(p.name).startsWith(n + ' ') || n.startsWith(nz(p.name) + ' '))
+      || (accs.filter(p => nz(p.name).split(' ')[0] === n.split(' ')[0]).length === 1 ? accs.find(p => nz(p.name).split(' ')[0] === n.split(' ')[0]) : null);
+    return hit?.phone || ''; };
   pa.innerHTML = list.map(({ inv, lines, prevBalance, paid = 0 }) => {
     const sub = linesTotal(lines), net = sub - (inv.discount || 0), c = byId(S.customers, inv.customer_id) || {}, acc = inv.approver_name || '';
     const row = (k, v, cls = '') => `<div class="${cls}"><span>${k}</span><span>${v}</span></div>`;
