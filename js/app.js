@@ -191,7 +191,7 @@ function renderShell() {
         ${NAV[S.me.role].length > 1 ? `<button class="sb-gt">${esc(g)}${ico('chev')}</button>` : ''}
         <div class="sb-items">${items.map(([k, t, i]) => `<a class="sb-item" href="#${k}" data-r="${k}" title="${esc(t)}">${ico(i)}<span>${esc(t)}</span><b class="cnt" data-cnt="${k}" hidden></b></a>`).join('')}</div></div>`).join('')}</nav>
       <div class="sb-foot">
-        <label class="sb-paper">ورق الطباعة <select id="paper"><option>A5</option><option ${localStorage.paper === 'A4' ? 'selected' : ''}>A4</option></select></label>
+        <label class="sb-paper">ورق الطباعة <select id="paper"><option>A4</option><option ${localStorage.paper === 'A5' ? 'selected' : ''}>A5</option></select></label>
         <div class="sb-user"><div class="avatar">${esc((S.me.full_name || '?').trim()[0])}</div><div><b>${esc(S.me.full_name)}</b><small>${ROLE[S.me.role]}</small></div></div>
         <a class="sb-item" href="#" id="logout">${ico('logout')}<span>تسجيل خروج</span></a></div></aside>
     <div class="scrim" id="scrim"></div>
@@ -277,7 +277,7 @@ const linesTotal = lines => lines.reduce((s, l) => s + Number(l.qty) * Number(l.
 const table = (head, rows, { cls = '', foot = '', max = true } = {}) => `<div class="table-wrap" ${max ? '' : 'style="max-height:none"'}><table class="data-table ${cls}"><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>${foot}`;
 
 function printInvoices(list) {
-  const paper = localStorage.paper || 'A5';
+  const paper = localStorage.paper || 'A4';
   let st = $('#page-size'); if (!st) { st = document.createElement('style'); st.id = 'page-size'; document.head.append(st); }
   st.textContent = `@page{size:${paper} portrait;margin:${paper === 'A4' ? '12mm' : '9mm'}}`;
   const pa = $('#print-area'); pa.className = paper === 'A4' ? 'a4' : 'a5';
