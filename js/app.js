@@ -134,8 +134,8 @@ const NAV = {
   warehouse: [['العمل اليومي', [['invoice', 'فاتورة جديدة', 'plus'], ['today', 'فواتير اليوم', 'file'], ['history', 'سجل الفواتير', 'list']]],
     ['المخزن', [['stock', 'المخزون', 'box'], ['receive', 'استلام المشتريات', 'truck'], ['back', 'راجعلك', 'undo']]]],
   bookings: [['الحجوزات', [['bookings', 'الحجوزات والسواقين', 'calendar'], ['history', 'سجل الفواتير', 'list']]]],
-  accountant: [G.inv, G.money, G.cash, G.rep, ['المخزن', [['stock', 'المخزون', 'box']]], G.master],
-  manager: [['الإدارة', [['dash', 'لوحة التحكم', 'home'], ['pricereq', 'اعتماد أسعار الجملة', 'tag']]], G.inv, G.money, G.cash, G.rep, ['المخزن', [['stock', 'المخزون', 'box']]], G.master,
+  accountant: [G.inv, G.money, G.cash, G.rep, ['المخزن', [['stock', 'المخزون', 'box'], ['opening', 'الجرد الافتتاحي', 'list']]], G.master],
+  manager: [['الإدارة', [['dash', 'لوحة التحكم', 'home'], ['pricereq', 'اعتماد أسعار الجملة', 'tag']]], G.inv, G.money, G.cash, G.rep, ['المخزن', [['stock', 'المخزون', 'box'], ['opening', 'الجرد الافتتاحي', 'list']]], G.master,
     ['التصفية', [['close', 'التصفية الشهرية', 'chart'], ['library', 'مكتبة الشهور', 'list']]],
     ['النظام', [['users', 'المستخدمين', 'key'], ['backup', 'النسخ الاحتياطي', 'db'], ['audit', 'سجل التعديلات', 'clock']]]],
   crm: [['خدمة العملاء', [['crm', 'متابعة العملاء', 'phone']]]],
@@ -974,6 +974,38 @@ SCREENS.purchase = async (el) => {
 };
 
 // ---------- أسعار البيع اليومية ----------
+// ---------- الجرد الافتتاحي ----------
+SCREENS.opening = async (el) => {
+  await loadRefs();
+  const op = new Map(((await sb.from('v_opening_stock').select('*')).data || []).map(r => [r.product_id, Number(r.qty)]));
+  const items = S.products.filter(p => p.active && p.kind !== 'طيور').sort((a, b) => a.name.localeCompare(b.name, 'ar'));
+  const edits = new Map(); let term = '';
+  el.innerHTML = `<div class="page-section"><div class="section-title">الجرد الافتتاحي <small>اكتب الكمية الموجودة فعلًا من كل صنف، ودوس حفظ</small></div>
+    <div class="row" style="align-items:center"><div class="search-box" style="flex:2">${ico('search')}<input id="oq" placeholder="بحث بالصنف أو الشركة" style="padding-inline-start:40px"></div>
+    <span class="muted" id="oc" style="flex:0 0 auto"></span><button class="btn btn-primary" id="osv" style="flex:0 0 auto">حفظ الجرد</button></div><div id="ot" style="margin-top:12px"></div>
+    <p class="muted" style="font-size:12.5px">مفيش مسح: لو غيرت رقم بعد الحفظ بيتسجل الفرق كحركة «رصيد أول»، وبيظهر في سجل التعديلات.</p></div>`;
+  const draw = () => {
+    const t = term.toLowerCase(), rows = items.filter(p => !t || p.name.toLowerCase().includes(t) || (p.company || '').toLowerCase().includes(t));
+    $('#ot').innerHTML = rows.length ? table('<th>م</th><th>الصنف</th><th>الشركة</th><th>التصنيف</th><th class="n">الرصيد الافتتاحي</th><th class="n">الرصيد دلوقتي</th>', rows.slice(0, 400).map((p, i) =>
+      `<tr><td class="idx">${i + 1}</td><td><b>${esc(p.name)}</b></td><td>${esc(p.company || '')}</td><td>${esc(p.kind)}</td>
+      <td class="n"><input type="number" min="0" class="oi ${edits.has(p.id) ? 'changed' : ''}" data-p="${p.id}" value="${edits.has(p.id) ? edits.get(p.id) : (op.get(p.id) ?? '')}" placeholder="0" style="width:100px;height:32px;text-align:center"></td>
+      <td class="n">${fmt(S.stock.get(p.id)?.on_hand ?? 0)}</td></tr>`).join('')) : empty('مفيش أصناف', 'الأصناف بتيجي من شيت قائمة الأسعار أو من «الأصناف»');
+    $('#oc').textContent = `${items.length} صنف · ${op.size} اتجرد · ${edits.size} متغير`;
+  };
+  el.addEventListener('input', e => { const i = e.target.closest('.oi'); if (!i) return;
+    const v = i.value === '' ? null : Number(i.value), pid = +i.dataset.p;
+    if (v === null || v === (op.get(pid) ?? null)) edits.delete(pid); else edits.set(pid, v);
+    i.classList.toggle('changed', edits.has(pid)); $('#oc').textContent = `${items.length} صنف · ${op.size} اتجرد · ${edits.size} متغير`; });
+  $('#oq').oninput = e => { term = e.target.value.trim(); draw(); };
+  $('#osv').onclick = e => busy(e.currentTarget, async () => {
+    if (!edits.size) return toast('مفيش تغيير', 'warn');
+    if ([...edits.values()].some(v => !(v >= 0))) return toast('في رقم غلط', 'err');
+    const n = await q(sb.rpc('set_opening_stock', { p_items: [...edits].map(([product_id, qty]) => ({ product_id, qty })) }));
+    toast(`اتحفظ جرد ${n} صنف`); SCREENS.opening(el);
+  });
+  draw();
+};
+
 SCREENS.prices = async (el) => {
   let kind = sessionStorage.priceKind || 'طيور', term = '';
   const kinds = ['الكل', ...new Set(S.products.map(p => p.kind))];
@@ -981,10 +1013,11 @@ SCREENS.prices = async (el) => {
   const lastChange = id => logs.find(l => l.row_id === String(id) && l.old_data && Number(l.old_data.sale_price) !== Number(l.new_data.sale_price));
   // آخر تحديث تلقائي من شيت قائمة الأسعار (013)
   const sy = ((await sb.from('price_sync_log').select('*').order('id', { ascending: false }).limit(1)).data || [])[0];
-  const syncBox = sy ? `<div class="page-section"><div class="section-title">${ico('clock')} أسعار البيع من شيت قائمة الأسعار <small>آخر تحديث: ${dt(sy.at)}</small></div>
-    <div class="muted">في الشيت ${sy.total} صنف · اتغير سعر ${sy.updated} · ${sy.unmatched.length ? `<span class="text-warning">${sy.unmatched.length} اسم مش لاقيه في البرنامج</span>` : 'كل الأسماء متطابقة'}</div>
-    ${sy.changes.length ? `<details style="margin-top:8px"><summary>الأسعار اللي اتغيرت</summary>${table('<th>الصنف</th><th class="n">كان</th><th class="n">بقى</th>', sy.changes.map(c => `<tr><td>${esc(c.name)}</td><td class="n">${money(c.old)}</td><td class="n">${money(c.new)}</td></tr>`).join(''))}</details>` : ''}
-    ${sy.unmatched.length ? `<details style="margin-top:8px"><summary>أسماء في الشيت مش موجودة في البرنامج (صحّح الاسم في مكان منهم)</summary><div style="margin-top:6px">${sy.unmatched.map(esc).join('، ')}</div></details>` : ''}</div>` : '';
+  const L = (arr, t) => arr?.length ? `<details style="margin-top:8px"><summary>${t} (${arr.length})</summary><div style="margin-top:6px">${arr.map(esc).join('، ')}</div></details>` : '';
+  const syncBox = sy ? `<div class="page-section"><div class="section-title">${ico('clock')} الأصناف وأسعار البيع من شيت قائمة الأسعار <small>آخر تحديث: ${dt(sy.at)}</small></div>
+    <div class="muted">في الشيت ${sy.total} صنف · اتضاف ${sy.added || 0} صنف جديد · اتغير سعر ${sy.updated}${sy.dups?.length ? ` · <span class="text-warning">${sy.dups.length} اسم متكرر في الشيت</span>` : ''}${sy.inactive?.length ? ` · <span class="text-warning">${sy.inactive.length} موقوف في البرنامج</span>` : ''}</div>
+    ${sy.changes.length ? `<details style="margin-top:8px"><summary>الأسعار اللي اتغيرت (${sy.changes.length})</summary>${table('<th>الصنف</th><th class="n">كان</th><th class="n">بقى</th>', sy.changes.map(c => `<tr><td>${esc(c.name)}</td><td class="n">${money(c.old)}</td><td class="n">${money(c.new)}</td></tr>`).join(''))}</details>` : ''}
+    ${L(sy.created, 'أصناف اتضافت من الشيت')}${L(sy.dups, 'أسماء متكررة في الشيت (اتاخد أول واحد)')}${L(sy.inactive, 'أصناف في الشيت بس موقوفة في البرنامج')}</div>` : '';
   el.innerHTML = syncBox + `<div class="page-section"><div class="row" style="align-items:center"><div class="search-box" style="flex:2">${ico('search')}<input id="pq" placeholder="بحث بالصنف" style="padding-inline-start:40px"></div></div>
     <div class="chips">${kinds.map(k => `<button class="chip" data-k="${esc(k)}">${esc(k)}</button>`).join('')}</div><div id="pt"></div>
     <div class="row" style="margin-top:12px;align-items:center"><span class="muted" id="pchg"></span><button class="btn btn-primary" id="sv" style="flex:0 0 auto">حفظ الأسعار المتغيرة</button></div></div>`;

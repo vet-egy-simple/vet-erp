@@ -1,5 +1,6 @@
 /**
- * تحديث أسعار البيع في البرنامج من شيت «قائمة الأسعار» — اتجاه واحد: الشيت ← البرنامج.
+ * أسماء الأصناف وأسعار البيع في البرنامج من شيت «قائمة الأسعار» — اتجاه واحد: الشيت ← البرنامج.
+ * أي صنف جديد في الشيت بيتضاف للبرنامج بنفس الاسم، وأي سعر بيع يتغير بيتحدث.
  * السكربت ده بيقرا بس، ومش بيكتب أي حاجة في الشيت.
  *
  * التركيب (مرة واحدة):
@@ -29,8 +30,11 @@ function syncPrices() {
   const v = sh.getDataRange().getDisplayValues();
   const hdr = v[0].map(h => String(h).trim());
   const ni = hdr.indexOf(NAME_HEADER), pi = hdr.indexOf(PRICE_HEADER);
+  const wi = hdr.findIndex(h => h.indexOf('سعر الجملة') === 0), ci = hdr.indexOf('القسم الفرعي'); // اختياري
   if (ni < 0 || pi < 0) throw new Error('مش لاقي عمود «' + NAME_HEADER + '» أو «' + PRICE_HEADER + '» في أول صف');
-  const items = v.slice(1).map(r => ({ name: String(r[ni]).trim(), price: String(r[pi]).trim() })).filter(x => x.name && x.price);
+  // العمود الأول (من غير عنوان) = التصنيف: أدوية بيطرية / مستلزمات ...
+  const items = v.slice(1).map(r => ({ name: String(r[ni]).trim(), price: String(r[pi]).trim(),
+    wholesale: wi >= 0 ? String(r[wi]).trim() : '', company: ci >= 0 ? String(r[ci]).trim() : '', cat: String(r[0]).trim() })).filter(x => x.name);
   // ميبعتش غير لو حاجة اتغيرت من آخر مرة
   const sig = Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, JSON.stringify(items)));
   const props = PropertiesService.getScriptProperties();
