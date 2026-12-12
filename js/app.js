@@ -828,12 +828,12 @@ ${C.COMPLAINTS || ''}`; };
   const left = groups.filter(g => !sent(g)).length;
   el.innerHTML = `<div class="page-header"><h2>واتساب آخر اليوم</h2><input type="date" id="wd" value="${d}" style="width:170px"><span class="sp"></span>
       <div class="meta"><span>${groups.length} عميل</span><span class="text-warning">${left} لسه متبعتلهمش</span></div></div>
-    <div class="alert alert-info" style="margin-bottom:12px">${share ? 'من الموبايل: دوس «جهّز الفاتورة» وبعدين «ابعت PDF»، هتفتحلك قايمة المشاركة. اختار واتساب واختار العميل، والفاتورة هتروح ملف PDF ومعاها الرسالة.' : 'الجهاز ده مبيبعتش ملفات للواتس مباشرة، فالفاتورة هتروح لينك PDF. افتح الشاشة دي من الموبايل عشان تبعتها ملف.'}</div>
+    <div class="alert alert-info" style="margin-bottom:12px">العميل اللي ليه رقم: دوسة واحدة، الفاتورة PDF بتنزل على الجهاز وشات العميل بيفتح على طول بالرسالة، دوس 📎 واختار الملف من التنزيلات.${share ? ' العميل اللي ملوش رقم: «جهّز الفاتورة» وبعدين «ابعت PDF» واختار واتساب والعميل بإيدك.' : ''}</div>
     <div class="page-section">${groups.length ? `<label style="display:flex;gap:6px;align-items:center;margin-bottom:10px"><input type="checkbox" id="wl" ${sessionStorage.waLeft === '1' ? 'checked' : ''}> اللي لسه متبعتلهمش بس</label><div class="wa-list">
       ${groups.map((g, k) => { const ph = waPhone(g.c.phone), done = sent(g);
         return `<div class="wa-card ${done ? 'done' : ''}" data-k="${k}"><div class="wa-h"><b>${esc(g.c.name)}</b>${done ? badge('approved', 'اتبعت') : ''}</div>
           <div class="muted">${g.invs.map(i => 'فاتورة ' + (i.invoice_no || i.id)).join('، ')} · ${money(g.invs.reduce((t, i) => t + net(i), 0))} ج · <span dir="ltr">${esc(g.c.phone || 'مفيش رقم')}</span></div>
-          <div class="btn-row" style="margin-top:8px">${share ? `<button class="btn btn-success btn-sm" data-send="${k}">${ico('file')} جهّز الفاتورة PDF</button>` : ph ? `<button class="btn btn-success btn-sm" data-send="${k}">${ico('phone')} إرسال الفاتورة PDF على الواتس</button>` : `<span class="text-danger">ضيف رقم العميل الأول</span>`}
+          <div class="btn-row" style="margin-top:8px">${ph ? `<button class="btn btn-success btn-sm" data-send="${k}">${ico('phone')} ابعت PDF على رقمه</button>` : share ? `<button class="btn btn-success btn-sm" data-send="${k}">${ico('file')} جهّز الفاتورة PDF</button>` : `<span class="text-danger">ضيف رقم العميل الأول</span>`}
           <button class="btn btn-ghost btn-sm" data-show="${k}">شوف الرسالة</button></div></div>`; }).join('')}</div>`
       : empty('مفيش فواتير اتعتمدت اليوم ده', '', 'phone')}</div>`;
   $('#wd').onchange = e => { sessionStorage.waDate = e.target.value; route(); };
@@ -845,7 +845,7 @@ ${C.COMPLAINTS || ''}`; };
     const g = groups[+a.dataset.send], ph = waPhone(g.c.phone);
     const markSent = async () => { try { await q(sb.rpc('mark_wa_sent', { p_ids: g.invs.map(i => i.id) })); g.invs.forEach(i => i.wa_sent_at = new Date().toISOString()); } catch (err) { console.warn(err); }
       const card = a.closest('.wa-card'); card.classList.add('done'); if (!card.querySelector('.status-badge')) card.querySelector('.wa-h').insertAdjacentHTML('beforeend', badge('approved', 'اتبعت')); };
-    if (share) {   // ملف PDF مرفق مباشرة عن طريق قايمة المشاركة في الموبايل
+    if (!ph && share) {   // ملف PDF مرفق مباشرة عن طريق قايمة المشاركة في الموبايل
       if (!g.file) {
         try { a.disabled = true; a.textContent = 'بجهّز الـ PDF...';
           const blob = await invoicePdfBlob(await fetchInvoices(g.invs.map(i => i.id)));
@@ -866,15 +866,17 @@ ${C.COMPLAINTS || ''}`; };
       modal({ title: 'المشاركة موقفت', body: `<p>الموبايل رفض يفتح قايمة المشاركة${lastErr ? ` <small class="muted" dir="ltr">(${esc(lastErr.name || '')}: ${esc(lastErr.message || '')})</small>` : ''}.</p><p>نزّلتلك الفاتورة PDF على الجهاز (في التنزيلات). افتح شات العميل على الواتس ودوس 📎 واختار الملف.</p>${waPhone(g.c.phone) ? `<a class="btn btn-success" target="_blank" href="https://wa.me/${waPhone(g.c.phone)}?text=${encodeURIComponent(msgFile(g))}">افتح شات العميل</a>` : ''}` });
       return;
     }
+    if (!ph) return;
+    // العميل ليه رقم: ننزّل الـ PDF على الجهاز ونفتح شاته على طول بالرسالة، والمحاسب يرفق الملف بـ 📎
     const w = window.open('', '_blank');   // بنفتح التاب فورًا عشان المتصفح ميمنعهوش، وبعدين نوديه للواتس
-    let link;
     try { a.disabled = true; a.textContent = 'بجهّز الـ PDF...';
-      const full = await fetchInvoices(g.invs.map(i => i.id));
-      link = await invoicePdfLink(full);
-    } catch (err) { w?.close(); a.disabled = false; a.innerHTML = `${ico('phone')} إرسال الفاتورة PDF على الواتس`; return toast(err.message || String(err), 'err'); }
-    const url = `https://wa.me/${ph}?text=${encodeURIComponent(msgShort(g, link))}`;
+      const blob = await invoicePdfBlob(await fetchInvoices(g.invs.map(i => i.id)));
+      const u = URL.createObjectURL(blob), dl = document.createElement('a'); dl.href = u; dl.download = `invoice-${g.invs.map(i => i.invoice_no || i.id).join('-')}.pdf`; document.body.appendChild(dl); dl.click(); dl.remove(); setTimeout(() => URL.revokeObjectURL(u), 60000);
+    } catch (err) { w?.close(); a.disabled = false; a.innerHTML = `${ico('phone')} ابعت PDF على رقمه`; return toast(err.message || String(err), 'err'); }
+    const url = `https://wa.me/${ph}?text=${encodeURIComponent(msgFile(g))}`;
     if (w) w.location.href = url; else location.href = url;
-    a.disabled = false; a.innerHTML = `${ico('phone')} إرسال تاني`;
+    a.disabled = false; a.innerHTML = `${ico('phone')} ابعت تاني`;
+    toast('الفاتورة نزلت في التنزيلات، دوس 📎 في الشات واختارها');
     await markSent();
   };
 };
