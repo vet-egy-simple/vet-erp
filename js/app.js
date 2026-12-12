@@ -104,7 +104,8 @@ async function loadRefs() {
     q(sb.from('customers').select('*').order('name')),
     q(sb.from('people').select('*').order('name')),
     q(sb.from('v_stock').select('*').eq('warehouse_id', 1)),
-    q(sb.from('profiles').select('id,full_name,role,active')),
+    // أسماء كل الموظفين (012)، ولو الدالة لسه مش موجودة نرجع للجدول
+    sb.rpc('staff_names').then(r => r.error ? q(sb.from('profiles').select('id,full_name,role,active')) : r.data),
   ]);
   Object.assign(S, { products, customers, people, profiles });
   S.stock = new Map(stock.map(s => [s.product_id, s]));
@@ -295,13 +296,13 @@ function printInvoices(list) {
   // تليفون المحاسب من «السواقين والمناديب والمحاسبين» بالاسم
   // المطابقة بتتجاهل الهمزات والتاء المربوطة والياء، ولو مفيش تطابق كامل بتطابق بالاسم الأول
   const nz = t => String(t || '').replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/\s+/g, ' ').trim();
-  const accs = S.people.filter(p => p.kind === 'accountant' && p.phone);
+  const accs = S.people.filter(p => p.phone).sort((a, b) => (b.kind === 'accountant') - (a.kind === 'accountant'));
   const accPhone = n => { n = nz(n); if (!n) return '';
     const hit = accs.find(p => nz(p.name) === n) || accs.find(p => nz(p.name).startsWith(n + ' ') || n.startsWith(nz(p.name) + ' '))
       || (accs.filter(p => nz(p.name).split(' ')[0] === n.split(' ')[0]).length === 1 ? accs.find(p => nz(p.name).split(' ')[0] === n.split(' ')[0]) : null);
     return hit?.phone || ''; };
   pa.innerHTML = list.map(({ inv, lines, prevBalance, paid = 0 }) => {
-    const sub = linesTotal(lines), net = sub - (inv.discount || 0), c = byId(S.customers, inv.customer_id) || {}, acc = inv.approver_name || '';
+    const sub = linesTotal(lines), net = sub - (inv.discount || 0), c = byId(S.customers, inv.customer_id) || {}, acc = inv.approver_name || uname(inv.created_by) || '', accT = inv.approver_name ? 'المحاسب' : 'أمين المخزن';
     const row = (k, v, cls = '') => `<div class="${cls}"><span>${k}</span><b>${v}</b></div>`;
     return `<div class="inv2"><div class="i2-h"><div class="i2-co"><img src="img/logo.jpg"><b>${esc(C.COMPANY)}</b></div><div class="i2-title">فاتورة بيع${inv.sale_type === 'قطاعي' ? ' (قطاعي)' : ''}</div></div>
       <div class="i2-info"><div><span>العميل:</span><b>${esc(c.name || '')}</b></div><div><span>رقم الفاتورة:</span><b>${inv.invoice_no || 'مبدئية ' + inv.id}</b></div>
@@ -314,7 +315,7 @@ function printInvoices(list) {
         ${paid ? row('المدفوع', money(paid)) + row('المتبقي', money(net - paid)) : ''}
         ${prevBalance != null ? row('رصيد سابق', money(prevBalance)) + row('الرصيد الحالي', money(prevBalance + net - paid) + ' ج', 'bal') : ''}</div></div>
       <div class="i2-sp"></div>
-      <div class="i2-f"><div class="i2-acc">المحاسب: <b>${esc(acc)}</b>${accPhone(acc) ? ` · <b dir="ltr">${esc(accPhone(acc))}</b>` : ''}</div><div class="i2-cm">${esc(C.COMPLAINTS || '')}</div></div></div>`;
+      <div class="i2-f"><div class="i2-acc">${accT}: <b>${esc(acc)}</b>${accPhone(acc) ? ` · <b dir="ltr">${esc(accPhone(acc))}</b>` : ''}</div><div class="i2-cm">${esc(C.COMPLAINTS || '')}</div></div></div>`;
   }).join('');
   setTimeout(() => window.print(), 80);
 }
@@ -444,10 +445,11 @@ SCREENS.invoice = async (el) => {
   };
   const draw = () => {
     $('#cnt').textContent = cart.length ? `(${cart.length})` : '';
-    $('#cart').innerHTML = cart.length ? table('<th>م</th><th>الصنف</th><th>الكمية</th><th class="n">الإجمالي</th><th></th>', cart.map((l, i) => {
+    $('#cart').innerHTML = cart.length ? table('<th>م</th><th>الصنف</th><th>الكمية</th><th>السعر</th><th class="n">الإجمالي</th><th></th>', cart.map((l, i) => {
       const p = prod(l.product_id), a = S.stock.get(l.product_id)?.available ?? 0, over = l.qty > a;
-      return `<tr class="${i === sel ? 'sel' : ''}" data-row="${i}"><td class="idx">${i + 1}</td><td>${esc(p.name)}<br><small class="muted num">${money(l.price)} ${over ? `<span class="text-danger">· المتاح ${fmt(a)}</span>` : ''}</small></td>
-        <td style="width:90px"><input type="number" min="1" step="1" value="${l.qty}" data-i="${i}" class="${over ? 'changed' : ''}"></td>
+      return `<tr class="${i === sel ? 'sel' : ''}" data-row="${i}"><td class="idx">${i + 1}</td><td>${esc(p.name)}<br><small class="muted num">مخزونك: <b class="${over ? 'text-danger' : ''}">${fmt(a)}</b>${Number(l.price) !== Number(p.sale_price) ? ` · سعر الحسابات ${money(p.sale_price)}` : ''}</small></td>
+        <td style="width:80px"><input type="number" min="1" step="1" value="${l.qty}" data-i="${i}" class="${over ? 'changed' : ''}"></td>
+        <td style="width:95px"><input type="number" min="0" step="0.01" value="${l.price}" data-pi="${i}" class="${!(l.price > 0) ? 'changed' : ''}" title="السعر جاي من سعر البيع في الحسابات، وتقدر تعدّله للفاتورة دي"></td>
         <td class="n">${money(l.qty * l.price)}</td><td style="width:40px"><button class="icon-btn" data-del="${i}" title="حذف">${ico('x')}</button></td></tr>`;
     }).join(''), { max: false }) : `<div class="empty" style="padding:16px">${ico('cart')}<div>دوس على الصنف من القائمة أو اكتب اسمه واضغط Enter</div></div>`;
     totals();
@@ -479,7 +481,10 @@ SCREENS.invoice = async (el) => {
     if (e.key === 'Enter' && shown[hl]) { e.preventDefault(); add(shown[hl]); ps.select(); }
   };
   $('#pl').onclick = e => { const it = e.target.closest('.res'); if (it) add(prod(+it.dataset.id)); };
-  $('#cart').oninput = e => { const i = e.target.dataset.i; if (i != null) { const v = Math.floor(Number(e.target.value)); cart[i].qty = v > 0 ? v : 0; totals(); } };
+  $('#cart').oninput = e => { const i = e.target.dataset.i, pi = e.target.dataset.pi;
+    if (i != null) { const v = Math.floor(Number(e.target.value)); cart[i].qty = v > 0 ? v : 0; totals(); }
+    if (pi != null) { const v = Number(e.target.value); cart[pi].price = v >= 0 ? v : 0; totals(); }
+    const k = i ?? pi, td = e.target.closest('tr')?.querySelector('td.n'); if (k != null && td) td.textContent = money(cart[k].qty * cart[k].price); };
   $('#cart').onchange = () => setTimeout(draw);
   $('#cart').onclick = async e => {
     const d = e.target.closest('[data-del]'); if (d) { cart.splice(+d.dataset.del, 1); sel = -1; draw(); return; }
@@ -493,10 +498,12 @@ SCREENS.invoice = async (el) => {
     const cv = $('#cu').value.trim(); if (!cv) { $('#cu').focus(); return toast('اختار العميل الأول', 'err'); }
     if (!cart.length) return toast('الفاتورة فاضية', 'err');
     if (cart.some(l => !(l.qty > 0))) return toast('في صنف كميته صفر أو غلط', 'err');
+    const noPrice = cart.filter(l => !(l.price > 0));
+    if (noPrice.length) return toast(`اكتب سعر: ${noPrice.map(l => prod(l.product_id).name).join('، ')}`, 'err');
     const over = cart.filter(l => l.qty > (S.stock.get(l.product_id)?.available ?? 0));
     if (over.length && !(await ask('الكمية أكبر من المتاح', `في ${over.length} صنف الكمية المطلوبة أكبر من المتاح في المخزون: ${over.map(l => esc(prod(l.product_id).name)).join('، ')}. تكمل برضه؟`, { ok: 'كمل' }))) return;
     const c = findCustomer(cv);
-    const p = { lines: cart.map(l => ({ product_id: l.product_id, qty: l.qty })), discount: Number($('#disc').value || 0), notes: $('#notes').value };
+    const p = { lines: cart.map(l => ({ product_id: l.product_id, qty: l.qty, price: l.price })), discount: Number($('#disc').value || 0), notes: $('#notes').value };
     if (c) p.customer_id = c.id; else p.customer = { name: cv.split(' | ')[0], phone: $('#cph').value, address: $('#cad').value, rep_id: $('#crep').value || null };
     await busy(btn, async () => {
       const id = await q(sb.rpc('create_warehouse_invoice', { p }));
