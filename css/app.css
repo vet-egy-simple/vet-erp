@@ -346,3 +346,10 @@ input[type=checkbox]{width:18px;height:18px;accent-color:var(--primary)}
   #print-area.a4 .duo-page .inv2+.inv2{padding-top:4mm}
 }
 .icon-btn.flip svg{transform:scaleX(-1)}
+/* واتساب آخر اليوم: كروت مريحة على الموبايل */
+.wa-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:10px}
+.wa-card{border:1px solid var(--border,#dde4e9);border-radius:10px;padding:12px;background:#fff}
+.wa-card.done{opacity:.6}
+.wa-h{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;font-size:1.05em}
+@media (max-width:600px){.wa-list{grid-template-columns:1fr}.wa-card .btn{flex:1;justify-content:center}}
+@media (max-width:600px){.page-header{flex-wrap:wrap}.page-header input[type=date]{width:100%!important}.page-header .meta{flex-wrap:wrap}.topbar{min-width:0;overflow:hidden}.topbar h1{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}

@@ -124,7 +124,7 @@ function stockState(s, staleDays = 30) {
 // ---------- التنقل حسب الدور ----------
 const G = {
   wh: ['المخزن', [['stock', 'المخزون', 'box'], ['stock/low', 'النواقص', 'alert'], ['receive', 'استلام المشتريات', 'truck'], ['back', 'راجعلك', 'undo']]],
-  inv: ['الفواتير', [['returns', 'مرتجع آخر اليوم', 'undo'], ['approve', 'اعتماد الفواتير', 'check'], ['history', 'سجل الفواتير', 'list'], ['purchase', 'فاتورة شراء', 'cart']]],
+  inv: ['الفواتير', [['wa', 'واتساب آخر اليوم', 'phone'], ['returns', 'مرتجع آخر اليوم', 'undo'], ['approve', 'اعتماد الفواتير', 'check'], ['history', 'سجل الفواتير', 'list'], ['purchase', 'فاتورة شراء', 'cart']]],
   money: ['الأسعار والتحصيل', [['prices', 'أسعار البيع اليومية', 'tag'], ['payments', 'التحصيلات والخصومات', 'cash'], ['balances', 'الأرصدة وكشف الحساب', 'chart']]],
   cash: ['الحسابات والمصروفات', [['treasury', 'الخزن والمحافظ', 'db'], ['expenses', 'المصروفات', 'truck']]],
   rep: ['التقارير', [['reports', 'تقارير الفترة', 'chart']]],
@@ -209,7 +209,7 @@ function renderShell() {
     <div class="main-col"><header class="topbar">
       <button class="icon-btn only-m" id="mnu" aria-label="القائمة">${ico('menu')}</button>
       <button class="icon-btn no-m" id="col" title="تصغير القائمة">${ico('collapse')}</button>
-      <button class="icon-btn flip" id="nvb" title="رجوع للشاشة اللي قبلها">${ico('chev')}</button><button class="icon-btn" id="nvf" title="الشاشة اللي بعدها">${ico('chev')}</button><button class="btn btn-ghost btn-sm" id="undo" title="ترجع عن عملية عملتها بالغلط">${ico('undo')} تراجع</button>
+      <button class="icon-btn flip no-m" id="nvb" title="رجوع للشاشة اللي قبلها">${ico('chev')}</button><button class="icon-btn no-m" id="nvf" title="الشاشة اللي بعدها">${ico('chev')}</button><button class="btn btn-ghost btn-sm" id="undo" title="ترجع عن عملية عملتها بالغلط">${ico('undo')}<span class="no-m"> تراجع</span></button>
       <span class="crumb" id="crumb"></span><h1 id="ptitle"></h1><span class="sp"></span>
       <span id="inds"></span><span class="tb-date">${longDate()}</span><span class="tb-user"><span class="avatar">${esc((S.me.full_name || '?').trim()[0])}</span><div><b>${esc(S.me.full_name)}</b><small>${ROLE[S.me.role]}</small></div></span></header>
       <main class="main-content" id="main"></main><div class="foot">تصميم أ/ عبدالفتاح مجدي</div></div></div>`;
@@ -745,6 +745,49 @@ SCREENS.review = async (el) => {
   $('#rr').onclick = async () => { const ids = picked(); if (!ids.length) return toast('حدد الفواتير الأول', 'warn');
     if (!(await ask('ترجعها للمخزن؟', `${ids.length} فاتورة هتتبعت للمحاسب يأكد رجوعها للمخزن. تكمل؟`, { ok: 'أيوه، رجّعها' }))) return;
     const n = await q(sb.rpc('request_return', { p_ids: ids })); toast(`اتبعت طلب رجوع ${n} فاتورة للمحاسب`); route(); };
+};
+
+// ---------- واتساب آخر اليوم: رسالة جاهزة لكل عميل بفاتورته ورصيده (wa.me ببلاش) ----------
+const waPhone = p => { let d = String(p || '').replace(/[^\d]/g, ''); if (d.startsWith('00')) d = d.slice(2); if (d.startsWith('0')) d = '2' + d; if (d.length === 10 && d.startsWith('1')) d = '20' + d; return d.length >= 11 ? d : ''; };
+SCREENS.wa = async (el) => {
+  const d = sessionStorage.waDate || today();
+  const invs = await q(sb.from('invoices').select('*').eq('status', 'approved').eq('biz_date', d).order('id'));
+  const ids = invs.map(i => i.id);
+  const [lines, bals, pays] = ids.length ? await Promise.all([
+    q(sb.from('invoice_lines').select('invoice_id,product_id,qty,price').in('invoice_id', ids).eq('active', true)),
+    q(sb.from('v_customer_balance').select('customer_id,balance').in('customer_id', [...new Set(invs.map(i => i.customer_id))])),
+    q(sb.from('customer_payments').select('invoice_id,amount').in('invoice_id', ids).eq('status', 'posted'))]) : [[], [], []];
+  const groups = [...new Set(invs.map(i => i.customer_id))].map(cid => ({ c: byId(S.customers, cid) || { name: cname(cid) }, invs: invs.filter(i => i.customer_id === cid) }));
+  const net = i => linesTotal(lines.filter(l => l.invoice_id === i.id)) - Number(i.discount || 0);
+  const msg = g => {
+    const parts = g.invs.map(i => { const L = lines.filter(l => l.invoice_id === i.id), paid = pays.filter(p => p.invoice_id === i.id).reduce((t, p) => t + Number(p.amount), 0);
+      return `🧾 فاتورة رقم ${i.invoice_no || i.id} بتاريخ ${i.biz_date || d}\n` + L.map(l => `• ${prod(l.product_id)?.name || ''} × ${fmt(l.qty)} = ${money(l.qty * l.price)}`).join('\n')
+        + (Number(i.discount) ? `\nخصم: ${money(i.discount)}` : '') + `\nإجمالي الفاتورة: ${money(net(i))} ج` + (paid ? `\nالمدفوع: ${money(paid)} ج` : ''); }).join('\n\n');
+    const bal = bals.find(b => b.customer_id === g.c.id);
+    return `مساء الخير يا دكتور ${g.c.name} 🌷\nمع حضراتكم حسابات ${C.COMPANY}.\n\n${parts}\n` + (bal ? `\nرصيد حضرتك الحالي: ${money(bal.balance)} ج\n` : '')
+      + `\nلو في أي حاجة في الفاتورة، أو أي تعديل أو استفسار، إحنا تحت أمر حضرتك في أي وقت.\nشكرًا لثقتكم 🙏\n${C.COMPLAINTS || ''}`;
+  };
+  const sent = g => g.invs.every(i => i.wa_sent_at);
+  const left = groups.filter(g => !sent(g)).length;
+  el.innerHTML = `<div class="page-header"><h2>واتساب آخر اليوم</h2><input type="date" id="wd" value="${d}" style="width:170px"><span class="sp"></span>
+      <div class="meta"><span>${groups.length} عميل</span><span class="text-warning">${left} لسه متبعتلهمش</span></div></div>
+    <div class="page-section">${groups.length ? `<label style="display:flex;gap:6px;align-items:center;margin-bottom:10px"><input type="checkbox" id="wl" ${sessionStorage.waLeft === '1' ? 'checked' : ''}> اللي لسه متبعتلهمش بس</label><div class="wa-list">
+      ${groups.map((g, k) => { const ph = waPhone(g.c.phone), done = sent(g);
+        return `<div class="wa-card ${done ? 'done' : ''}" data-k="${k}"><div class="wa-h"><b>${esc(g.c.name)}</b>${done ? badge('approved', 'اتبعت') : ''}</div>
+          <div class="muted">${g.invs.map(i => 'فاتورة ' + (i.invoice_no || i.id)).join('، ')} · ${money(g.invs.reduce((t, i) => t + net(i), 0))} ج · <span dir="ltr">${esc(g.c.phone || 'مفيش رقم')}</span></div>
+          <div class="btn-row" style="margin-top:8px">${ph ? `<a class="btn btn-success btn-sm" target="_blank" rel="noopener" data-send="${k}" href="https://wa.me/${ph}?text=${encodeURIComponent(msg(g))}">${ico('phone')} إرسال على الواتس</a>` : `<span class="text-danger">ضيف رقم العميل الأول</span>`}
+          <button class="btn btn-ghost btn-sm" data-show="${k}">شوف الرسالة</button></div></div>`; }).join('')}</div>`
+      : empty('مفيش فواتير اتعتمدت اليوم ده', '', 'phone')}</div>`;
+  $('#wd').onchange = e => { sessionStorage.waDate = e.target.value; route(); };
+  const filt = () => { const on = $('#wl')?.checked; sessionStorage.waLeft = on ? '1' : '0'; $$('.wa-card', el).forEach(c => c.hidden = on && c.classList.contains('done')); };
+  if ($('#wl')) { $('#wl').onchange = filt; filt(); }
+  el.onclick = async e => {
+    const sh = e.target.closest('[data-show]'); if (sh) return modal({ title: 'الرسالة', body: `<pre style="white-space:pre-wrap;font-family:inherit;margin:0">${esc(msg(groups[+sh.dataset.show]))}</pre>` });
+    const a = e.target.closest('[data-send]'); if (!a) return;
+    const g = groups[+a.dataset.send];
+    try { await q(sb.rpc('mark_wa_sent', { p_ids: g.invs.map(i => i.id) })); g.invs.forEach(i => i.wa_sent_at = new Date().toISOString()); } catch (err) { console.warn(err); }
+    const card = a.closest('.wa-card'); card.classList.add('done'); if (!card.querySelector('.status-badge')) card.querySelector('.wa-h').insertAdjacentHTML('beforeend', badge('approved', 'اتبعت'));
+  };
 };
 
 // ---------- المحاسب: تأكيد مرتجع آخر اليوم ----------
