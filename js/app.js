@@ -643,7 +643,11 @@ SCREENS.approve = async (el) => {
   const E = { id: null, customer_id: null, driver_id: null, lines: [], merge_ids: [], booking_ids: [], discount: 0, notes: '' };
   let tab = 'inv', bal = null;
   const used = () => new Set([E.id, ...E.merge_ids].filter(Boolean));
-  const accts = S.people.filter(p => p.kind === 'accountant' && p.active);
+  // المحاسبين: من «السواقين والمناديب والمحاسبين» + يوزرات المحاسبين، واليوزر الحالي لو محاسب
+  const accts = [...new Set([...S.people.filter(p => p.kind === 'accountant' && p.active).map(p => p.name),
+    ...S.profiles.filter(p => p.role === 'accountant' && p.active).map(p => p.full_name),
+    ...(S.me.role === 'accountant' ? [S.me.full_name] : [])].filter(Boolean))].map(name => ({ name }));
+  const defAcct = accts.some(a => a.name === localStorage.approver) ? localStorage.approver : (S.me.role === 'accountant' ? S.me.full_name : (accts.length === 1 ? accts[0].name : ''));
   const hourAgo = Date.now() - 3600e3;
 
   el.innerHTML = `<div class="split-3"><div class="page-section queue" id="qwrap"><div class="tabs"><button data-t="inv">فواتير (<span id="qi"></span>)</button><button data-t="bk">حجوزات (<span id="qb"></span>)</button></div><div id="qu"></div></div>
@@ -652,7 +656,7 @@ SCREENS.approve = async (el) => {
       <div id="walert"></div>
       <div class="row"><div class="form-group" style="flex:2"><label class="req">العميل</label><input id="ec" list="ecl" placeholder="اسم العميل أو التليفون"><datalist id="ecl">${customerOptions()}</datalist></div>
         <div class="form-group"><label>السواق</label><select id="ed">${peopleOptions('driver')}</select></div>
-        <div class="form-group"><label class="req">المحاسب الشغال</label><select id="ea"><option value="">—</option>${accts.map(a => `<option ${localStorage.approver === a.name ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select></div></div>
+        <div class="form-group"><label class="req">المحاسب الشغال</label><select id="ea"><option value="">—</option>${accts.map(a => `<option ${defAcct === a.name ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select></div></div>
       <div class="search-box" style="margin-bottom:12px">${ico('search')}<input id="ep" list="epl" placeholder="أضف صنف: اكتب الاسم واضغط Enter (F2)" style="padding-inline-start:40px"><datalist id="epl">${productOptions()}</datalist></div>
       <div id="el"></div>
       <div class="cols-2" style="margin-top:12px"><div><div class="form-group"><label>ملاحظات</label><textarea id="en" rows="3"></textarea></div></div>
@@ -755,7 +759,7 @@ SCREENS.approve = async (el) => {
   };
   const approve = async (printIt, btn) => {
     if (!E.customer_id) { $('#ec').focus(); return toast('اختار العميل', 'err'); }
-    if (!$('#ea').value) { $('#ea').focus(); return toast('اختار اسم المحاسب الشغال', 'err'); }
+    if (!$('#ea').value) { $('#ea').focus(); return toast(accts.length ? 'اختار اسم المحاسب الشغال من القايمة' : 'مفيش محاسبين متسجلين: المدير يضيفهم من البيانات الأساسية ← السواقين والمناديب والمحاسبين (النوع: محاسب)', 'err'); }
     if (!E.lines.length || E.lines.some(l => !(l.qty > 0))) return toast('راجع الكميات', 'err');
     const low = E.lines.filter(l => l.price < Number(prod(l.product_id)?.sale_price || 0));
     const net = linesTotal(E.lines) - E.discount;
