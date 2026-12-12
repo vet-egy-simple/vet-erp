@@ -979,7 +979,13 @@ SCREENS.prices = async (el) => {
   const kinds = ['الكل', ...new Set(S.products.map(p => p.kind))];
   const logs = await q(sb.from('audit_log').select('row_id,at,user_name,old_data,new_data').eq('table_name', 'products').order('id', { ascending: false }).limit(1000)).catch(() => []);
   const lastChange = id => logs.find(l => l.row_id === String(id) && l.old_data && Number(l.old_data.sale_price) !== Number(l.new_data.sale_price));
-  el.innerHTML = `<div class="page-section"><div class="row" style="align-items:center"><div class="search-box" style="flex:2">${ico('search')}<input id="pq" placeholder="بحث بالصنف" style="padding-inline-start:40px"></div></div>
+  // آخر تحديث تلقائي من شيت قائمة الأسعار (013)
+  const sy = ((await sb.from('price_sync_log').select('*').order('id', { ascending: false }).limit(1)).data || [])[0];
+  const syncBox = sy ? `<div class="page-section"><div class="section-title">${ico('clock')} أسعار البيع من شيت قائمة الأسعار <small>آخر تحديث: ${dt(sy.at)}</small></div>
+    <div class="muted">في الشيت ${sy.total} صنف · اتغير سعر ${sy.updated} · ${sy.unmatched.length ? `<span class="text-warning">${sy.unmatched.length} اسم مش لاقيه في البرنامج</span>` : 'كل الأسماء متطابقة'}</div>
+    ${sy.changes.length ? `<details style="margin-top:8px"><summary>الأسعار اللي اتغيرت</summary>${table('<th>الصنف</th><th class="n">كان</th><th class="n">بقى</th>', sy.changes.map(c => `<tr><td>${esc(c.name)}</td><td class="n">${money(c.old)}</td><td class="n">${money(c.new)}</td></tr>`).join(''))}</details>` : ''}
+    ${sy.unmatched.length ? `<details style="margin-top:8px"><summary>أسماء في الشيت مش موجودة في البرنامج (صحّح الاسم في مكان منهم)</summary><div style="margin-top:6px">${sy.unmatched.map(esc).join('، ')}</div></details>` : ''}</div>` : '';
+  el.innerHTML = syncBox + `<div class="page-section"><div class="row" style="align-items:center"><div class="search-box" style="flex:2">${ico('search')}<input id="pq" placeholder="بحث بالصنف" style="padding-inline-start:40px"></div></div>
     <div class="chips">${kinds.map(k => `<button class="chip" data-k="${esc(k)}">${esc(k)}</button>`).join('')}</div><div id="pt"></div>
     <div class="row" style="margin-top:12px;align-items:center"><span class="muted" id="pchg"></span><button class="btn btn-primary" id="sv" style="flex:0 0 auto">حفظ الأسعار المتغيرة</button></div></div>`;
   const draw = () => {

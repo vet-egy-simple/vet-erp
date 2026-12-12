@@ -3,6 +3,7 @@
 //   ?what=backup                 → كل الجداول JSON
 //   ?what=invoices&date=YYYY-MM-DD → فواتير اليوم المعتمدة بكل تفاصيلها (عشان الـ PDF)
 //   ?what=ping                   → يحافظ على المشروع صاحي
+//   POST ?what=prices  body {items:[{name,price}]} → تحديث أسعار البيع من شيت قائمة الأسعار
 import { createClient } from 'npm:@supabase/supabase-js@2';
 
 const TABLES = ['profiles', 'warehouses', 'people', 'vehicles', 'products', 'customers', 'suppliers', 'bookings', 'booking_lines',
@@ -49,6 +50,14 @@ Deno.serve(async (req) => {
       const products = await pick('products', 'id', [...new Set(lines.map((l: any) => l.product_id))]);
       const people = (await db.from('people').select('id,kind,name,phone')).data || [];
       return json({ date: d, invoices: invs, lines, payments: pays, customers, products, people });
+    }
+    if (what === 'prices' && req.method === 'POST') {
+      const body = await req.json().catch(() => ({}));
+      const items = Array.isArray(body?.items) ? body.items.slice(0, 5000) : [];
+      if (!items.length) return json({ error: 'مفيش أصناف' }, 400);
+      const { data, error } = await db.rpc('sync_sale_prices', { p_items: items });
+      if (error) throw new Error(error.message);
+      return json(data);
     }
     return json({ error: 'طلب غير معروف' }, 400);
   } catch (e) { return json({ error: String((e as Error).message || e) }, 500); }
