@@ -991,61 +991,110 @@ async function driverLeftText(drv, d = today()) {
   if (!rows.length) return 'مفيش تحميل عليه النهارده';
   return 'معاه دلوقتي: ' + rows.map(r => `${prod(r.product_id)?.name || ''} ${fmt(r.remaining)}`).join('، ') + (rows[0].closed ? ' (اليوم مقفول)' : '');
 }
+const birdList = () => S.products.filter(p => p.kind === 'طيور' && p.active !== false).sort((a, b) => (a.sort_order ?? 999) - (b.sort_order ?? 999) || a.name.localeCompare(b.name, 'ar'));
 SCREENS.drivers = async (el) => {
-  const d = sessionStorage.drvDate || today();
-  const birds = S.products.filter(p => p.kind === 'طيور' && p.active !== false);
-  const [rows, moves, closes] = await Promise.all([q(sb.rpc('driver_day', { d })),
+  const d = sessionStorage.drvDate || today(), view = sessionStorage.drvView || 'sheet';
+  const birds = birdList(), drivers = S.people.filter(p => p.kind === 'driver' && p.active);
+  const [rows, moves, closes, invs] = await Promise.all([q(sb.rpc('driver_day', { d })),
     q(sb.from('driver_moves').select('*').eq('biz_date', d).order('id')),
-    q(sb.from('driver_closes').select('*').eq('biz_date', d).eq('status', 'closed'))]);
-  const drvIds = [...new Set(rows.map(r => r.driver_id))].sort((a, b) => pname(a).localeCompare(pname(b), 'ar'));
+    q(sb.from('driver_closes').select('*').eq('biz_date', d).eq('status', 'closed')),
+    q(sb.from('invoices').select('id,invoice_no,customer_id,driver_id,status').eq('biz_date', d).neq('status', 'cancelled').not('driver_id', 'is', null).order('id'))]);
+  const ls = invs.length ? await q(sb.from('invoice_lines').select('invoice_id,product_id,qty').in('invoice_id', invs.map(i => i.id)).eq('active', true)) : [];
+  const R = (drv, pr) => rows.find(r => r.driver_id === drv && r.product_id === pr) || { loaded: 0, sold: 0, dead: 0, ret: 0, remaining: 0 };
+  const closed = drv => closes.some(c => c.driver_id === drv);
   const T = rows.reduce((t, r) => ({ l: t.l + +r.loaded, s: t.s + +r.sold, dd: t.dd + +r.dead, r: t.r + +r.ret, m: t.m + +r.remaining }), { l: 0, s: 0, dd: 0, r: 0, m: 0 });
-  const last = JSON.parse(sessionStorage.drvLast || '{}');
-  el.innerHTML = `<div class="page-header"><h2>تحميل المناديب</h2><input type="date" id="dd" value="${d}" style="width:170px"><span class="sp"></span>
+  const n0 = v => +v ? fmt(v) : '';
+  const tabs = [['sheet', 'ورقة التوزيع'], ['report', 'الكشف التفصيلي']];
+  const drvView = /^\d+$/.test(view) ? +view : null;
+  const head = `<div class="page-header"><h2>تحميل المناديب</h2><input type="date" id="dd" value="${d}" style="width:170px"><span class="sp"></span>
       <div class="meta"><span>حمّلوا ${fmt(T.l)}</span><span>باعوا ${fmt(T.s)}</span><span class="text-danger">نافق ${fmt(T.dd)}</span><span>رجّعوا ${fmt(T.r)}</span><span class="text-warning">لسه معاهم ${fmt(T.m)}</span></div></div>
-    <div class="page-section"><div class="section-title">تسجيل حركة</div>
-      ${birds.length ? `<div class="row" style="align-items:flex-end;flex-wrap:wrap">
-        <div class="form-group"><label class="req">المندوب</label><select id="mdrv">${peopleOptions('driver', last.drv)}</select></div>
-        <div class="form-group"><label class="req">الصنف</label><select id="mpr">${birds.map(p => `<option value="${p.id}" ${+last.pr === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></div>
-        <div class="form-group" style="flex:0 0 120px"><label class="req">العدد</label><input id="mq" type="number" min="1" inputmode="numeric"></div>
-        <div class="form-group" style="flex:2"><label>ملاحظة / السبب</label><input id="mr" placeholder="مثلًا: نافق عند د/ فلان، نزل غلط..."></div>
-        <div class="btn-row" style="margin-bottom:14px;flex:0 0 auto;display:flex;flex-direction:row;flex-wrap:nowrap;gap:8px"><button class="btn btn-primary" data-k="load">${ico('plus')} تحميل</button><button class="btn btn-danger" data-k="dead">نافق</button><button class="btn btn-secondary" data-k="return">رجوع للشركة</button></div></div>
-        <div class="muted" id="mleft"></div>`
-      : `<div class="alert alert-warning">مفيش أصناف نوعها «طيور». المدير يضيف الكتاكيت من البيانات الأساسية ← الأصناف ويختار النوع «طيور».</div>`}</div>
-    <div class="page-section"><div class="section-title">الباقي مع كل مندوب <small>(حمّل − باع − نافق − رجّع)</small><span class="sp"></span>${rows.length ? `<button class="btn btn-ghost btn-sm" id="mprint">${ico('print')} طباعة</button>` : ''}</div>
-      ${rows.length ? `<div id="mtab">${table('<th>المندوب</th><th>الصنف</th><th class="n">حمّل</th><th class="n">باع</th><th class="n">نافق</th><th class="n">رجّع</th><th class="n">الباقي معاه</th><th>الحالة</th><th></th>',
-        drvIds.map(id => { const rs = rows.filter(r => r.driver_id === id), cl = closes.find(c => c.driver_id === id);
-          return rs.map((r, k) => `<tr>${k ? '<td></td>' : `<td rowspan="1"><b>${esc(pname(id))}</b></td>`}<td>${esc(prod(r.product_id)?.name || '')}</td><td class="n">${fmt(r.loaded)}</td><td class="n">${fmt(r.sold)}</td><td class="n text-danger">${fmt(r.dead)}</td><td class="n">${fmt(r.ret)}</td>
-            <td class="n"><b class="${+r.remaining < 0 ? 'text-danger' : +r.remaining > 0 ? 'text-warning' : 'text-success'}">${fmt(r.remaining)}</b></td>
-            <td>${k ? '' : cl ? badge('approved', 'اتقفل' + (rs.some(x => +x.remaining) ? ' بعجز' : '')) : badge('pending', 'مفتوح')}</td>
-            <td style="white-space:nowrap">${k ? '' : `<button class="btn btn-ghost btn-sm" data-det="${id}">التفاصيل</button> ${cl ? `<button class="btn btn-ghost btn-sm" data-reo="${id}">فتح التقفيل</button>` : `<button class="btn btn-success btn-sm" data-cls="${id}">تقفيل</button>`}`}</td></tr>`).join(''); }).join(''), { max: false })}</div>`
-      : empty('مفيش تحميل اليوم ده', 'سجّل تحميل الصبح لكل مندوب من فوق', 'box')}</div>`;
+    <div class="chips" style="margin-bottom:12px;display:flex;gap:6px;flex-wrap:wrap">${tabs.map(([k, t]) => `<button class="chip ${view === k ? 'on' : ''}" data-v="${k}">${t}</button>`).join('')}
+      ${drivers.map(p => `<button class="chip ${drvView === p.id ? 'on' : ''}" data-v="${p.id}">ورقة ${esc(p.name)}</button>`).join('')}</div>`;
+  const moveForm = `<div class="page-section"><div class="section-title">نافق / رجوع / تحميل زيادة</div>
+      <div class="row" style="align-items:flex-end;flex-wrap:wrap">
+        <div class="form-group"><label class="req">المندوب</label><select id="mdrv">${peopleOptions('driver', drvView)}</select></div>
+        <div class="form-group"><label class="req">الصنف</label><select id="mpr">${birds.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select></div>
+        <div class="form-group" style="flex:0 0 110px"><label class="req">العدد</label><input id="mq" type="number" min="1" inputmode="numeric"></div>
+        <div class="form-group" style="flex:2"><label>السبب</label><input id="mr" placeholder="مثلًا: نافق عند د/ فلان، نزل غلط..."></div>
+        <div class="btn-row" style="margin-bottom:14px;flex:0 0 auto;display:flex;flex-direction:row;flex-wrap:nowrap;gap:8px"><button class="btn btn-danger" data-k="dead">نافق</button><button class="btn btn-secondary" data-k="return">رجوع للشركة</button><button class="btn btn-ghost" data-k="load">${ico('plus')} تحميل زيادة</button></div></div>
+      <div class="muted" id="mleft"></div></div>`;
+  const cellCss = 'style="width:58px;min-width:58px;padding:4px;text-align:center"';
+  let body = '';
+  if (!birds.length) body = `<div class="alert alert-warning">مفيش أصناف طيور. دوس «إضافة صنف طيور».</div>`;
+  else if (view === 'sheet') {
+    body = `<div class="page-section"><div class="section-title">ورقة تسليم الكتاكيت للمناديب <small>اكتب اللي اتحمّل لكل مندوب من كل صنف ودوس حفظ</small><span class="sp"></span>
+        <button class="btn btn-ghost btn-sm" id="addb">${ico('plus')} إضافة صنف طيور</button><button class="btn btn-ghost btn-sm" id="shp">${ico('print')} طباعة</button><button class="btn btn-primary btn-sm" id="shs">${ico('check')} حفظ ورقة التوزيع</button></div>
+      <div class="tbl-wrap" style="overflow-x:auto"><table class="tbl sheet-grid" id="shg"><thead><tr><th style="min-width:110px">المندوب</th>${birds.map(p => `<th ${cellCss}><small>${esc(p.name)}</small></th>`).join('')}<th class="n">الإجمالي</th></tr>
+        <tr class="tot"><th>المجموع</th>${birds.map(p => `<th class="num" data-ct="${p.id}"></th>`).join('')}<th class="num" data-ct="all"></th></tr></thead>
+        <tbody>${drivers.map(dr => `<tr><td><b>${esc(dr.name)}</b>${closed(dr.id) ? ' ' + badge('approved', 'مقفول') : ''}</td>${birds.map(p => `<td style="padding:2px"><input class="sg" type="number" min="0" inputmode="numeric" data-d="${dr.id}" data-p="${p.id}" value="${n0(R(dr.id, p.id).loaded).replace(/,/g, '')}" ${closed(dr.id) ? 'disabled' : ''} style="width:56px;padding:4px;text-align:center"></td>`).join('')}<td class="n num" data-rt="${dr.id}"></td></tr>`).join('')}</tbody></table></div>
+      ${drivers.length ? '' : '<div class="alert alert-warning">مفيش سواقين. المدير يضيفهم من البيانات الأساسية ← السواقين والمناديب.</div>'}</div>` + moveForm;
+  } else if (view === 'report') {
+    const act = drivers.filter(dr => rows.some(r => r.driver_id === dr.id)), used = birds.filter(p => rows.some(r => r.product_id === p.id));
+    body = `<div class="page-section"><div class="section-title">الكشف التفصيلي للمناديب يوم ${d}<span class="sp"></span><button class="btn btn-ghost btn-sm" id="rpp">${ico('print')} طباعة</button></div>
+      ${act.length ? `<div id="rpt" style="overflow-x:auto">${table(`<th>المندوب</th><th></th>${used.map(p => `<th class="n"><small>${esc(p.name)}</small></th>`).join('')}<th class="n">الإجمالي</th>`,
+        act.map(dr => [['حمّل', 'loaded', ''], ['باع', 'sold', ''], ['نافق', 'dead', 'text-danger'], ['رجّع', 'ret', ''], ['الباقي معاه', 'remaining', 'b']].map(([t, f, c], k) => {
+          const tot = used.reduce((x, p) => x + +R(dr.id, p.id)[f], 0);
+          return `<tr${k === 4 ? ' style="border-bottom:2px solid #164A5B"' : ''}>${k ? '' : `<td rowspan="5" style="vertical-align:top"><b class="click" data-v="${dr.id}">${esc(dr.name)}</b><br>${closed(dr.id) ? badge('approved', 'مقفول') : badge('pending', 'مفتوح')}</td>`}<td class="${c === 'b' ? '' : 'muted'}">${t}</td>
+            ${used.map(p => { const v = +R(dr.id, p.id)[f]; return `<td class="n ${c === 'b' ? (v < 0 ? 'text-danger' : v > 0 ? 'text-warning' : '') : c}">${c === 'b' ? `<b>${n0(v)}</b>` : n0(v)}</td>`; }).join('')}<td class="n"><b>${fmt(tot)}</b></td></tr>`; }).join('')).join(''), { max: false })}</div>`
+      : empty('مفيش تحميل اليوم ده', 'اكتب التحميل في «ورقة التوزيع»', 'box')}</div>`;
+  } else if (drvView) {
+    const dr = byId(S.people, drvView) || { name: '' }, mine = invs.filter(i => i.driver_id === drvView);
+    const used = birds.filter(p => rows.some(r => r.driver_id === drvView && r.product_id === p.id));
+    const byCust = [...new Set(mine.map(i => i.customer_id))].map(c => ({ c, q: pid => ls.filter(l => l.product_id === pid && mine.some(i => i.id === l.invoice_id && i.customer_id === c)).reduce((t, l) => t + +l.qty, 0), nos: mine.filter(i => i.customer_id === c).map(i => i.invoice_no || '#' + i.id).join('، ') }))
+      .filter(x => used.some(p => x.q(p.id)));
+    const line = (t, f, cls = '') => `<tr class="${cls}"><td><b>${t}</b></td><td></td>${used.map(p => `<td class="n">${n0(f(p.id))}</td>`).join('')}<td class="n"><b>${fmt(used.reduce((x, p) => x + +f(p.id), 0))}</b></td></tr>`;
+    const mv = moves.filter(m => m.driver_id === drvView);
+    body = `<div class="page-section"><div class="section-title">ورقة توزيع ${esc(dr.name)} يوم ${d} ${closed(drvView) ? badge('approved', 'مقفول') : badge('pending', 'مفتوح')}<span class="sp"></span>
+        <button class="btn btn-ghost btn-sm" id="dsp">${ico('print')} طباعة</button>${closed(drvView) ? `<button class="btn btn-ghost btn-sm" data-reo="${drvView}">فتح التقفيل</button>` : used.length ? `<button class="btn btn-success btn-sm" data-cls="${drvView}">تقفيل اليوم</button>` : ''}</div>
+      ${used.length ? `<div id="dsh" style="overflow-x:auto">${table(`<th>العميل</th><th>الفاتورة</th>${used.map(p => `<th class="n"><small>${esc(p.name)}</small></th>`).join('')}<th class="n">الإجمالي</th>`,
+        line('المجموع (حمّل)', pid => R(drvView, pid).loaded, 'tot')
+        + byCust.map(x => `<tr><td>${esc(cname(x.c))}</td><td class="muted"><small>${esc(x.nos)}</small></td>${used.map(p => `<td class="n">${n0(x.q(p.id))}</td>`).join('')}<td class="n">${fmt(used.reduce((t, p) => t + x.q(p.id), 0))}</td></tr>`).join('')
+        + line('إجمالي اللي باعه', pid => R(drvView, pid).sold, 'tot') + line('نافق', pid => R(drvView, pid).dead) + line('رجّع للشركة', pid => R(drvView, pid).ret)
+        + line('الباقي معاه', pid => R(drvView, pid).remaining, 'tot'), { max: false })}</div>` : empty('مفيش تحميل على المندوب ده اليوم ده', '', 'box')}
+      ${mv.length ? `<div class="section-title" style="margin-top:14px">الحركات</div>` + table('<th>الوقت</th><th>النوع</th><th>الصنف</th><th class="n">العدد</th><th>السبب</th><th>سجّلها</th><th></th>', mv.map(m => `<tr class="${m.status === 'cancelled' ? 'faint' : ''}"><td class="num">${tm(m.created_at)}</td><td>${DMV_AR[m.kind]}</td><td>${esc(prod(m.product_id)?.name || '')}</td><td class="n">${fmt(m.qty)}</td><td><small>${esc(m.reason || '')}${m.status === 'cancelled' ? ` <span class="text-danger">(اتلغت: ${esc(m.cancel_reason || '')})</span>` : ''}</small></td><td>${esc(uname(m.created_by))}</td>
+          <td>${m.status === 'posted' && !closed(drvView) ? `<button class="btn btn-ghost btn-sm text-danger" data-cxm="${m.id}">إلغاء</button>` : ''}</td></tr>`).join(''), { max: false }) : ''}</div>` + moveForm;
+  }
+  el.innerHTML = head + body;
   $('#dd').onchange = e => { sessionStorage.drvDate = e.target.value; route(); };
+  // المجاميع في ورقة التوزيع بتتحسب وإنت بتكتب
+  const sums = () => { let all = 0;
+    birds.forEach(p => { const v = $$(`.sg[data-p="${p.id}"]`, el).reduce((t, i) => t + (Number(i.value) || 0), 0); all += v; const c = $(`[data-ct="${p.id}"]`, el); if (c) c.textContent = v ? fmt(v) : '0'; });
+    drivers.forEach(dr => { const c = $(`[data-rt="${dr.id}"]`, el); if (c) c.textContent = fmt($$(`.sg[data-d="${dr.id}"]`, el).reduce((t, i) => t + (Number(i.value) || 0), 0)); });
+    const a = $('[data-ct="all"]', el); if (a) a.textContent = fmt(all); };
+  if ($('#shg')) { sums(); el.addEventListener('input', e => { if (e.target.classList.contains('sg')) { S.dirty = true; sums(); } });
+    // Enter ينزل للخانة اللي تحتها زي الإكسل
+    el.addEventListener('keydown', e => { if (e.key !== 'Enter' || !e.target.classList.contains('sg')) return; e.preventDefault();
+      const all = $$('.sg', el), i = all.indexOf(e.target), nx = all[i + birds.length]; (nx || all[(i % birds.length) + 1])?.focus(); }); }
   const showLeft = async () => { const v = +$('#mdrv')?.value; if ($('#mleft')) $('#mleft').textContent = v ? await driverLeftText(v, d) : ''; };
   if ($('#mdrv')) { $('#mdrv').onchange = showLeft; showLeft(); }
-  $('#mprint') && ($('#mprint').onclick = () => printReport('الباقي مع المناديب', 'يوم ' + d, $('#mtab').innerHTML.replace(/<button[^>]*>.*?<\/button>/g, '')));
+  const printSheet = (title, html) => printReport(title, 'يوم ' + d, html.replace(/<input[^>]*value="([^"]*)"[^>]*>/g, '$1').replace(/<button[^>]*>.*?<\/button>/g, ''));
+  $('#shp') && ($('#shp').onclick = () => printSheet('ورقة تسليم الكتاكيت للمناديب', $('#shg').outerHTML));
+  $('#rpp') && ($('#rpp').onclick = () => printSheet('الكشف التفصيلي للمناديب', $('#rpt').innerHTML));
+  $('#dsp') && ($('#dsp').onclick = () => printSheet('ورقة توزيع ' + pname(drvView), $('#dsh').innerHTML));
   el.onclick = async e => {
+    const v = e.target.closest('[data-v]');
+    if (v) { if (S.dirty && view === 'sheet' && !(await ask('ورقة التوزيع', 'في أعداد اتكتبت ومتحفظتش. تسيبها؟', { ok: 'أيوه', danger: true }))) return; S.dirty = false; sessionStorage.drvView = v.dataset.v; return route(); }
+    if (e.target.closest('#shs')) return busy(e.target.closest('#shs'), async () => {
+      const cells = $$('.sg:not([disabled])', el).filter(i => (Number(i.value) || 0) !== (Number(R(+i.dataset.d, +i.dataset.p).loaded) || 0))
+        .map(i => ({ driver_id: +i.dataset.d, product_id: +i.dataset.p, qty: Number(i.value) || 0 }));
+      if (!cells.length) return toast('مفيش تغيير', 'warn');
+      if (cells.some(c => c.qty < 0)) return toast('مفيش أعداد بالسالب', 'err');
+      await q(sb.rpc('set_driver_loads', { p_date: d, p: cells })); S.dirty = false; toast(`اتحفظت ورقة التوزيع (${cells.length} خانة)`); route(); });
+    if (e.target.closest('#addb')) { const nm = await ask('إضافة صنف طيور', 'اسم الصنف الجديد (هيتحط في آخر الورقة):', { ok: 'إضافة', input: 'مثلًا: نعام' }); if (!nm) return;
+      await q(sb.rpc('add_bird_product', { p_name: nm })); await loadRefs(); toast('اتضاف ' + nm); return route(); }
     const kb = e.target.closest('[data-k]');
     if (kb) { const drv = +$('#mdrv').value, pr = +$('#mpr').value, n = Number($('#mq').value);
       if (!drv) { $('#mdrv').focus(); return toast('اختار المندوب', 'err'); }
       if (!(n > 0)) { $('#mq').focus(); return toast('اكتب العدد', 'err'); }
       const k = kb.dataset.k;
-      if (k !== 'load' && !(await ask(DMV_AR[k], `${DMV_AR[k]} <b class="num">${fmt(n)}</b> ${esc(prod(pr)?.name)} من <b>${esc(pname(drv))}</b>${k === 'dead' ? '<br>النافق بيتخصم من المخزون.' : ''}`, { ok: 'تسجيل', danger: k === 'dead' }))) return;
+      if (!(await ask(DMV_AR[k], `${DMV_AR[k]} <b class="num">${fmt(n)}</b> ${esc(prod(pr)?.name)} ${k === 'load' ? 'على' : 'من'} <b>${esc(pname(drv))}</b>${k === 'dead' ? '<br>النافق بيتخصم من المخزون.' : ''}`, { ok: 'تسجيل', danger: k === 'dead' }))) return;
       return busy(kb, async () => { await q(sb.rpc('add_driver_move', { p: { biz_date: d, driver_id: drv, product_id: pr, kind: k, qty: n, reason: $('#mr').value.trim() } }));
-        sessionStorage.drvLast = JSON.stringify({ drv, pr }); toast(`اتسجل ${DMV_AR[k]} ${fmt(n)} لـ ${pname(drv)}`); route(); }); }
-    const det = e.target.closest('[data-det]');
-    if (det) { const id = +det.dataset.det, mv = moves.filter(m => m.driver_id === id);
-      const invs = await q(sb.from('invoices').select('id,invoice_no,customer_id,status').eq('biz_date', d).eq('driver_id', id).neq('status', 'cancelled').order('id'));
-      const ls = invs.length ? await q(sb.from('invoice_lines').select('invoice_id,product_id,qty').in('invoice_id', invs.map(i => i.id)).eq('active', true)) : [];
-      const sold = invs.map(i => ({ i, L: ls.filter(l => l.invoice_id === i.id && prod(l.product_id)?.kind === 'طيور') })).filter(x => x.L.length);
-      return modal({ title: 'تفاصيل ' + pname(id) + ' يوم ' + d, wide: true, body:
-        `<div class="section-title">الحركات</div>` + (mv.length ? table('<th>الوقت</th><th>النوع</th><th>الصنف</th><th class="n">العدد</th><th>ملاحظة</th><th>سجّلها</th><th></th>', mv.map(m => `<tr class="${m.status === 'cancelled' ? 'faint' : ''}"><td class="num">${tm(m.created_at)}</td><td>${DMV_AR[m.kind]}</td><td>${esc(prod(m.product_id)?.name || '')}</td><td class="n">${fmt(m.qty)}</td><td><small>${esc(m.reason || '')}${m.status === 'cancelled' ? ` <span class="text-danger">(اتلغت: ${esc(m.cancel_reason || '')})</span>` : ''}</small></td><td>${esc(uname(m.created_by))}</td>
-          <td>${m.status === 'posted' ? `<button class="btn btn-ghost btn-sm text-danger" data-cxm="${m.id}">إلغاء</button>` : ''}</td></tr>`).join(''), { max: false }) : empty('مفيش حركات'))
-        + `<div class="section-title" style="margin-top:12px">باع لمين</div>` + (sold.length ? table('<th>الفاتورة</th><th>العميل</th><th>الأصناف</th><th>الحالة</th>', sold.map(x => `<tr><td class="num">${x.i.invoice_no || '#' + x.i.id}</td><td>${esc(cname(x.i.customer_id))}</td><td>${x.L.map(l => `${esc(prod(l.product_id)?.name || '')} <b class="num">${fmt(l.qty)}</b>`).join('، ')}</td><td>${stBadge(x.i.status)}</td></tr>`).join(''), { max: false }) : empty('مفيش فواتير بيع باسمه'))
-      }, (m, close) => { m.onclick = async ev => { const b = ev.target.closest('[data-cxm]'); if (!b) return;
-        const r = await ask('إلغاء الحركة', 'اكتب السبب (هيتسجل باسمك):', { ok: 'إلغاء الحركة', danger: true, input: 'السبب' }); if (!r) return;
-        await q(sb.rpc('cancel_driver_move', { p_id: +b.dataset.cxm, p_reason: r })); toast('اتلغت الحركة'); close(); route(); }; }); }
+        toast(`اتسجل ${DMV_AR[k]} ${fmt(n)} لـ ${pname(drv)}`); route(); }); }
+    const cx = e.target.closest('[data-cxm]');
+    if (cx) { const r = await ask('إلغاء الحركة', 'اكتب السبب (هيتسجل باسمك):', { ok: 'إلغاء الحركة', danger: true, input: 'السبب' }); if (!r) return;
+      await q(sb.rpc('cancel_driver_move', { p_id: +cx.dataset.cxm, p_reason: r })); toast('اتلغت الحركة'); return route(); }
     const cls = e.target.closest('[data-cls]');
-    if (cls) { const id = +cls.dataset.cls, rs = rows.filter(r => r.driver_id === id), sh = rs.filter(r => +r.remaining);
+    if (cls) { const id = +cls.dataset.cls, sh = rows.filter(r => r.driver_id === id && +r.remaining);
       const r = await ask('تقفيل يوم ' + pname(id), sh.length ? `لسه معاه: ${sh.map(x => `<b>${esc(prod(x.product_id)?.name)} ${fmt(x.remaining)}</b>`).join('، ')}<br>لو قفلت دلوقتي ده هيتسجل <b class="text-danger">عجز</b> ويتخصم من المخزون. لو رجّعهم سجّل «رجوع للشركة» الأول.<br>اكتب ملاحظة التقفيل:` : 'الحساب مظبوط (مفيش باقي). اكتب ملاحظة لو حابب:', { ok: 'تقفيل', danger: !!sh.length, input: 'ملاحظة' });
       if (!r) return; await q(sb.rpc('close_driver_day', { p_date: d, p_driver: id, p_notes: r })); toast('اتقفل يوم ' + pname(id)); return route(); }
     const reo = e.target.closest('[data-reo]');

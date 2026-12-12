@@ -382,3 +382,8 @@ input[type=checkbox]{width:18px;height:18px;accent-color:var(--primary)}
 .pdfwrap{position:fixed;left:-10000px;top:0}
 .pdfbox{width:794px;background:#fff;direction:rtl}
 .pdfbox .inv2{font-size:16px;padding:15mm 14mm;box-sizing:border-box;width:794px;page-break-inside:auto;break-inside:auto}
+
+/* ورقة توزيع المناديب */
+.tbl tr.tot td,.tbl tr.tot th{background:#eef4f6;font-weight:700}
+.sheet-grid th small{display:block;line-height:1.2;white-space:normal}
+.sheet-grid input.sg:focus{outline:2px solid #164A5B}
