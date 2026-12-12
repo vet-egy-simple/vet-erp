@@ -38,7 +38,7 @@ Deno.serve(async (req) => {
   if (b.action === 'create') {
     const username = String(b.username || '').trim().toLowerCase();
     if (!/^[a-z0-9._-]{3,}$/.test(username)) return json({ error: 'اسم دخول غلط' }, 400);
-    if (!['manager', 'accountant', 'warehouse', 'bookings', 'crm'].includes(b.role)) return json({ error: 'دور غلط' }, 400);
+    if (!['manager', 'accountant', 'warehouse', 'bookings', 'crm', 'reviewer'].includes(b.role)) return json({ error: 'دور غلط' }, 400);
     if (String(b.password || '').length < 8) return json({ error: 'كلمة السر قصيرة' }, 400);
     const { data, error } = await admin.auth.admin.createUser({ email: `${username}@${DOMAIN}`, password: b.password, email_confirm: true });
     if (error) return json({ error: error.message }, 400);

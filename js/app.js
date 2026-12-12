@@ -22,7 +22,7 @@ const accountOptions = (sel = defAccount()) => Object.entries(ACC_KIND).map(([k,
 const custodyOf = personId => (S.accounts || []).find(a => a.kind === 'custody' && a.holder_id === personId && a.active)?.id;
 const accName = id => (S.accounts || []).find(a => a.id === id)?.name || '';
 const methodOptions = () => Object.entries(METHOD).map(([k, v]) => `<option value="${k}">${v}</option>`).join('');
-const ROLE = { manager: 'المدير', accountant: 'محاسب', warehouse: 'أمين مخزن', bookings: 'مسؤول حجوزات', crm: 'خدمة عملاء' };
+const ROLE = { manager: 'المدير', accountant: 'محاسب', warehouse: 'أمين مخزن', bookings: 'مسؤول حجوزات', crm: 'خدمة عملاء', reviewer: 'مراجع' };
 const badge = (cls, t) => `<span class="status-badge st-${cls}">${esc(t)}</span>`;
 const stBadge = s => badge(s, STATUS[s]);
 
@@ -124,7 +124,7 @@ function stockState(s, staleDays = 30) {
 // ---------- التنقل حسب الدور ----------
 const G = {
   wh: ['المخزن', [['stock', 'المخزون', 'box'], ['stock/low', 'النواقص', 'alert'], ['receive', 'استلام المشتريات', 'truck'], ['back', 'راجعلك', 'undo']]],
-  inv: ['الفواتير', [['approve', 'اعتماد الفواتير', 'check'], ['history', 'سجل الفواتير', 'list'], ['purchase', 'فاتورة شراء', 'cart']]],
+  inv: ['الفواتير', [['returns', 'مرتجع آخر اليوم', 'undo'], ['approve', 'اعتماد الفواتير', 'check'], ['history', 'سجل الفواتير', 'list'], ['purchase', 'فاتورة شراء', 'cart']]],
   money: ['الأسعار والتحصيل', [['prices', 'أسعار البيع اليومية', 'tag'], ['payments', 'التحصيلات والخصومات', 'cash'], ['balances', 'الأرصدة وكشف الحساب', 'chart']]],
   cash: ['الحسابات والمصروفات', [['treasury', 'الخزن والمحافظ', 'db'], ['expenses', 'المصروفات', 'truck']]],
   rep: ['التقارير', [['reports', 'تقارير الفترة', 'chart']]],
@@ -139,6 +139,7 @@ const NAV = {
     ['التصفية', [['close', 'التصفية الشهرية', 'chart'], ['library', 'مكتبة الشهور', 'list']]],
     ['النظام', [['users', 'المستخدمين', 'key'], ['backup', 'النسخ الاحتياطي', 'db'], ['audit', 'سجل التعديلات', 'clock']]]],
   crm: [['خدمة العملاء', [['crm', 'متابعة العملاء', 'phone']]]],
+  reviewer: [['المراجعة', [['review', 'مراجعة فواتير المخزن', 'check'], ['history', 'سجل الفواتير', 'list']]]],
 };
 const allRoutes = () => NAV[S.me.role].flatMap(g => g[1]);
 
@@ -208,11 +209,12 @@ function renderShell() {
     <div class="main-col"><header class="topbar">
       <button class="icon-btn only-m" id="mnu" aria-label="القائمة">${ico('menu')}</button>
       <button class="icon-btn no-m" id="col" title="تصغير القائمة">${ico('collapse')}</button>
-      <button class="icon-btn flip" id="nvb" title="رجوع للشاشة اللي قبلها">${ico('chev')}</button><button class="icon-btn" id="nvf" title="الشاشة اللي بعدها">${ico('chev')}</button>
+      <button class="icon-btn flip" id="nvb" title="رجوع للشاشة اللي قبلها">${ico('chev')}</button><button class="icon-btn" id="nvf" title="الشاشة اللي بعدها">${ico('chev')}</button><button class="btn btn-ghost btn-sm" id="undo" title="ترجع عن عملية عملتها بالغلط">${ico('undo')} تراجع</button>
       <span class="crumb" id="crumb"></span><h1 id="ptitle"></h1><span class="sp"></span>
       <span id="inds"></span><span class="tb-date">${longDate()}</span><span class="tb-user"><span class="avatar">${esc((S.me.full_name || '?').trim()[0])}</span><div><b>${esc(S.me.full_name)}</b><small>${ROLE[S.me.role]}</small></div></span></header>
       <main class="main-content" id="main"></main><div class="foot">تصميم أ/ عبدالفتاح مجدي</div></div></div>`;
   $('#col').onclick = () => { const l = $('#lay'); l.classList.toggle('mini'); localStorage.sbMini = l.classList.contains('mini') ? '1' : '0'; };
+  $('#undo').onclick = undoDialog;
   $('#nvb').onclick = () => history.back(); $('#nvf').onclick = () => history.forward();
   $('#mnu').onclick = () => $('#lay').classList.add('open');
   $('#scrim').onclick = () => $('#lay').classList.remove('open');
@@ -240,6 +242,34 @@ async function indicators() {
     ${S.me.role === 'warehouse' ? `<a class="ind i" href="#back"><b>${back || 0}</b><span>راجعلك</span></a>` : ''}</span>`;
   const setCnt = (k, n) => { const b = $(`[data-cnt="${k}"]`); if (b) { b.hidden = !n; b.textContent = n; } };
   setCnt('back', back); setCnt('approve', pend.count); setCnt('pricereq', preq.count);
+}
+
+// ---------- التراجع عن عملية (لكل اليوزرات) ----------
+// بيعرض عملياتك انت النهارده، والتراجع = إلغاء العملية بسبب مسجل باسمك (مفيش مسح نهائي أبدًا)
+async function undoDialog() {
+  const r = S.me.role, me = S.me.id, t0 = today() + 'T00:00:00+02:00', ops = [];
+  const get = async (t, sel, f) => { try { const x = await sb.from(t).select(sel).eq('created_by', me).gte('created_at', t0).order('id', { ascending: false }).limit(15); return (x.data || []).filter(f); } catch { return []; } };
+  if (r === 'warehouse') (await get('invoices', '*', i => i.status === 'pending')).forEach(i => ops.push({ at: i.created_at, t: `فاتورة #${i.id} — ${cname(i.customer_id)}`, go: () => sb.rpc('cancel_warehouse_invoice', { p_id: i.id, p_reason: 'تراجع عن عملية' }) }));
+  if (r === 'reviewer' || r === 'manager') {
+    const x = (await sb.from('invoices').select('*').eq('return_requested_by', me).eq('status', 'pending')).data || [];
+    x.forEach(i => ops.push({ at: i.return_requested_at, t: `طلب رجوع فاتورة #${i.id} — ${cname(i.customer_id)}`, go: () => sb.rpc('withdraw_return', { p_ids: [i.id] }) }));
+  }
+  if (r === 'accountant' || r === 'manager') {
+    const ap = (await sb.from('invoices').select('*').eq('approved_by', me).eq('status', 'approved').gte('approved_at', t0).order('id', { ascending: false }).limit(15)).data || [];
+    ap.forEach(i => ops.push({ at: i.approved_at, t: `اعتماد فاتورة ${i.invoice_no || '#' + i.id} — ${cname(i.customer_id)} (المخزون والمديونية هيرجعوا)`, go: () => sb.rpc('cancel_invoice', { p_id: i.id, p_reason: 'تراجع عن عملية' }) }));
+    const P = [['customer_payments', 'customer', x => `تحصيل ${money(x.amount)} من ${cname(x.customer_id)}`], ['supplier_payments', 'supplier', x => `سداد ${money(x.amount)} لمورد ${byId(S.suppliers, x.supplier_id)?.name || ''}`],
+      ['expenses', 'expense', x => `مصروف ${money(x.amount)}`], ['cash_vouchers', 'voucher', x => `إشعار نقدية ${money(x.amount)}`], ['account_transfers', 'transfer', x => `تحويل ${money(x.amount)} بين الحسابات`]];
+    for (const [tb, k, lbl] of P) (await get(tb, '*', x => x.status === 'posted')).forEach(x => ops.push({ at: x.created_at, t: lbl(x), go: () => sb.rpc('cancel_payment', { p_table: k, p_id: x.id, p_reason: 'تراجع عن عملية' }) }));
+  }
+  ops.sort((a, b) => String(b.at).localeCompare(String(a.at)));
+  modal({ title: 'التراجع عن عملية', wide: true, body: ops.length ? `<p class="muted" style="margin-top:0">دي العمليات اللي عملتها النهارده. التراجع بيلغي العملية ويسجل إنك رجعت فيها، ومفيش حاجة بتتمسح.</p>` +
+      table('<th>العملية</th><th>الوقت</th><th></th>', ops.map((o, i) => `<tr><td>${esc(o.t)}</td><td class="num">${tm(o.at)}</td><td><button class="btn btn-ghost btn-sm text-danger" data-u="${i}">${ico('undo')} تراجع</button></td></tr>`).join(''))
+    : empty('مفيش عمليات النهارده تقدر ترجع فيها', r === 'bookings' ? 'المندوب تقدر تغيّره من الشاشة على طول' : '', 'check') }, (m, close) => m.addEventListener('click', async e => {
+    const b = e.target.closest('[data-u]'); if (!b) return; const o = ops[+b.dataset.u];
+    if (!(await ask('ترجع ولا لا؟', `هتتراجع عن: <b>${esc(o.t)}</b><br>العملية هتتلغي ومتسجلة باسمك. متأكد؟`, { ok: 'أيوه، ارجع', danger: true }))) return;
+    const { error } = await o.go(); if (error) return toast(error.message, 'err');
+    toast('اتراجعت عن العملية'); close(); indicators(); route();
+  }));
 }
 
 // تحديث لحظي: أي تعديل/إلغاء/اعتماد فاتورة بيظهر عند كل اليوزرات من غير ريفريش
@@ -671,12 +701,66 @@ SCREENS.receive = async (el) => {
 // ---------- راجعلك ----------
 SCREENS.back = async (el) => {
   const invs = await q(sb.from('invoices').select('*').eq('status', 'cancelled').is('delivered_ack_at', null).order('id'));
+  const bl = invs.length ? await q(sb.from('invoice_lines').select('invoice_id,product_id,qty').in('invoice_id', invs.map(i => i.id)).eq('active', true)) : [];
+  const items = id => bl.filter(l => l.invoice_id === id).map(l => `${esc(prod(l.product_id)?.name || '')} <b class="num">${fmt(l.qty)}</b>`).join('، ');
   const logs = invs.length ? await q(sb.from('audit_log').select('row_id,at,user_name,new_data').eq('table_name', 'invoices').in('row_id', invs.map(i => String(i.id))).order('id', { ascending: false })).catch(() => []) : [];
   const who = id => logs.find(l => l.row_id === String(id) && l.new_data?.status === 'cancelled');
   el.innerHTML = `<div class="page-section"><div class="section-title">فواتير اتلغت ومستنية تأكيدك <small>(${invs.length})</small></div>
-    ${invs.length ? table('<th>#</th><th>العميل</th><th>السبب</th><th>اتلغت</th><th></th>', invs.map(i => `<tr><td class="faint">${i.id}</td><td>${esc(cname(i.customer_id))}</td><td>${esc(i.cancel_reason)}</td><td class="num">${who(i.id) ? esc(who(i.id).user_name || '') + ' · ' + dt(who(i.id).at) : '—'}</td><td><button class="btn btn-success btn-sm" data-id="${i.id}">${ico('check')} استلمت</button></td></tr>`).join(''))
+    ${invs.length ? table('<th>#</th><th>العميل</th><th>السبب</th><th>اتلغت</th><th></th>', invs.map(i => `<tr><td class="faint">${i.id}</td><td>${esc(cname(i.customer_id))}</td><td>${esc(i.cancel_reason)}<br><small class="muted">${items(i.id)}</small></td><td class="num">${who(i.id) ? esc(who(i.id).user_name || '') + ' · ' + dt(who(i.id).at) : '—'}</td><td><button class="btn btn-success btn-sm" data-id="${i.id}">${ico('check')} استلمت</button></td></tr>`).join(''))
       : empty('مفيش حاجة راجعة', 'كل حاجة تمام', 'check')}</div>`;
   el.onclick = async e => { const b = e.target.closest('[data-id]'); if (!b) return; await q(sb.rpc('ack_invoice', { p_id: +b.dataset.id })); SCREENS.back(el); indicators(); };
+};
+
+// ---------- المراجع (يوسف): كل فواتير المخزن + طلب رجوع اللي متباعش آخر اليوم ----------
+const revState = i => i.status === 'approved' ? badge('approved', 'اعتمدت' + (i.approver_name ? ' · ' + i.approver_name : ''))
+  : i.status === 'merged' ? badge('approved', 'اتسحبت لفاتورة')
+  : i.status === 'cancelled' ? badge('cancelled', i.returned_at ? 'رجعت المخزن' : 'اتلغت')
+  : i.return_requested_at ? badge('low', 'مطلوب رجوعها') : badge('pending', 'لسه');
+SCREENS.review = async (el) => {
+  const d = sessionStorage.rvDate || today();
+  const invs = await q(sb.from('invoices').select('*').eq('source', 'warehouse').gte('created_at', d + 'T00:00:00+02:00').lt('created_at', addDays(d, 1) + 'T00:00:00+02:00').order('id'));
+  const lines = invs.length ? await q(sb.from('invoice_lines').select('invoice_id,qty,price').in('invoice_id', invs.map(i => i.id)).eq('active', true)) : [];
+  const tot = i => linesTotal(lines.filter(l => l.invoice_id === i.id)) - Number(i.discount || 0);
+  const c = f => invs.filter(f).length;
+  el.innerHTML = `<div class="page-header"><h2>مراجعة فواتير المخزن</h2><input type="date" id="rd" value="${d}" style="width:170px"></div>
+    <div class="stats"><div class="stat-card accent"><span class="lb">فواتير اليوم</span><span class="v">${invs.length}</span></div>
+      <div class="stat-card s-ok"><span class="lb">اعتمدت</span><span class="v text-success">${c(i => ['approved', 'merged'].includes(i.status))}</span></div>
+      <div class="stat-card s-warn"><span class="lb">لسه</span><span class="v text-warning">${c(i => i.status === 'pending' && !i.return_requested_at)}</span></div>
+      <div class="stat-card"><span class="lb">مطلوب رجوعها / رجعت</span><span class="v">${c(i => i.status === 'pending' && i.return_requested_at)} / ${c(i => i.returned_at)}</span></div></div>
+    <div class="page-section">${invs.length ? `<div class="btn-row" style="margin-bottom:10px;flex-wrap:wrap">
+      <button class="btn btn-ghost btn-sm" id="rp">تحديد اللي لسه متعتمدتش</button><span class="muted" id="rc">0 محدد</span><span class="sp"></span>
+      <button class="btn btn-secondary btn-sm" id="rpr">${ico('print')} طباعة المراجعة</button>
+      <button class="btn btn-danger btn-sm" id="rr">${ico('undo')} رجّع المحدد للمخزن</button></div>
+      ${table('<th style="width:36px"></th><th>#</th><th>العميل</th><th>المندوب</th><th>أمين المخزن</th><th class="n">الإجمالي</th><th>الحالة</th>', invs.map(i => `<tr><td>${i.status === 'pending' && !i.return_requested_at ? `<input type="checkbox" class="rck" value="${i.id}">` : ''}</td>
+        <td class="faint">${i.invoice_no || i.id}</td><td><b>${esc(cname(i.customer_id))}</b></td><td>${esc(pname(i.driver_id) || '—')}</td><td>${esc(uname(i.created_by))}</td><td class="n">${money(tot(i))}</td><td>${revState(i)}</td></tr>`).join(''))}
+      <p class="muted" style="font-size:12.5px">«رجّع للمخزن» بيبعت طلب للمحاسب (عمر / إبراهيم) يأكده. بعد التأكيد الفاتورة بتتقفل مرتجع والمخزون مش بيتأثر لأنها متباعتش، وبتظهر عند أمين المخزن في «راجعلك».</p>`
+      : empty('مفيش فواتير مخزن اليوم ده', '', 'file')}</div>`;
+  $('#rd').onchange = e => { sessionStorage.rvDate = e.target.value; route(); };
+  if (!invs.length) return;
+  const picked = () => $$('.rck:checked', el).map(x => +x.value);
+  el.addEventListener('change', e => { if (e.target.classList.contains('rck')) $('#rc').textContent = picked().length + ' محدد'; });
+  $('#rp').onclick = () => { $$('.rck', el).forEach(x => x.checked = true); $('#rc').textContent = picked().length + ' محدد'; };
+  $('#rpr').onclick = () => printReport('مراجعة فواتير المخزن — يوم ' + d, `${invs.length} فاتورة`, `<table class="sumt"><thead><tr><th>م</th><th>الاسم</th><th>المندوب</th><th>الإجمالي</th><th>الحالة</th></tr></thead><tbody>
+    ${invs.map((i, k) => `<tr><td>${k + 1}</td><td>${esc(cname(i.customer_id))}</td><td>${esc(pname(i.driver_id) || '')}</td><td>${money(tot(i))}</td><td>${revState(i).replace(/<[^>]+>/g, '')}</td></tr>`).join('')}</tbody></table>`);
+  $('#rr').onclick = async () => { const ids = picked(); if (!ids.length) return toast('حدد الفواتير الأول', 'warn');
+    if (!(await ask('ترجعها للمخزن؟', `${ids.length} فاتورة هتتبعت للمحاسب يأكد رجوعها للمخزن. تكمل؟`, { ok: 'أيوه، رجّعها' }))) return;
+    const n = await q(sb.rpc('request_return', { p_ids: ids })); toast(`اتبعت طلب رجوع ${n} فاتورة للمحاسب`); route(); };
+};
+
+// ---------- المحاسب: تأكيد مرتجع آخر اليوم ----------
+SCREENS.returns = async (el) => {
+  const invs = await q(sb.from('invoices').select('*').eq('status', 'pending').not('return_requested_at', 'is', null).order('id'));
+  const bl = invs.length ? await q(sb.from('invoice_lines').select('invoice_id,product_id,qty,price').in('invoice_id', invs.map(i => i.id)).eq('active', true)) : [];
+  el.innerHTML = `<div class="page-section"><div class="section-title">فواتير المراجع طالب رجوعها للمخزن <small>(${invs.length})</small><span class="sp"></span>
+      ${invs.length ? `<button class="btn btn-danger btn-sm" id="cfa">${ico('check')} تأكيد رجوع الكل</button>` : ''}</div>
+    ${invs.length ? table('<th>#</th><th>العميل</th><th>المندوب</th><th>الأصناف</th><th class="n">الإجمالي</th><th>طلبها</th><th></th>', invs.map(i => { const L = bl.filter(l => l.invoice_id === i.id);
+      return `<tr><td class="faint">${i.id}</td><td><b>${esc(cname(i.customer_id))}</b></td><td>${esc(pname(i.driver_id) || '—')}</td><td><small>${L.map(l => `${esc(prod(l.product_id)?.name || '')} <b class="num">${fmt(l.qty)}</b>`).join('، ')}</small></td>
+        <td class="n">${money(linesTotal(L) - Number(i.discount || 0))}</td><td class="num">${esc(uname(i.return_requested_by))} · ${tm(i.return_requested_at)}</td><td><button class="btn btn-ghost btn-sm" data-cf="${i.id}">تأكيد الرجوع</button></td></tr>`; }).join(''))
+      : empty('مفيش طلبات رجوع', 'المراجع بيطلب رجوع الفواتير اللي متباعتش آخر اليوم', 'check')}
+    <p class="muted" style="font-size:12.5px">التأكيد بيقفل الفاتورة «مرتجع للمخزن» من غير أي حركة مخزون (لأنها متعتمدتش أصلًا)، وبتظهر عند أمين المخزن عشان يستلم البضاعة.</p></div>`;
+  const go = async ids => { if (!(await ask('تأكيد الرجوع', `${ids.length} فاتورة هترجع للمخزن ومش هتتحسب مبيعات. متأكد؟`, { ok: 'أيوه، أكد' }))) return;
+    const n = await q(sb.rpc('confirm_return', { p_ids: ids })); toast(`رجعت ${n} فاتورة للمخزن`); route(); indicators(); };
+  el.onclick = e => { const b = e.target.closest('[data-cf]'); if (b) go([+b.dataset.cf]); if (e.target.closest('#cfa')) go(invs.map(i => i.id)); };
 };
 
 // ---------- مسؤول الحجوزات: فواتير اليوم + السواقين + الطباعة (زي «فواتير اليوم» في برنامج المخزن القديم) ----------
@@ -1113,7 +1197,14 @@ SCREENS.balances = async (el) => {
     <div class="stat-card click" data-tab="s"><span class="lb">علينا للموردين</span><span class="v text-danger">${money(sum(sbal))}</span><span class="d">${sbal.filter(x => x.balance > 0).length} مورد</span></div></div>
     <div class="page-section"><div class="row" style="align-items:center"><div class="chips" style="margin:0;flex:0 0 auto"><button class="chip" data-tab="c">العملاء</button><button class="chip" data-tab="s">الموردين</button></div>
       <div class="search-box" style="flex:2">${ico('search')}<input id="bq" placeholder="بحث بالاسم" style="padding-inline-start:40px"></div>
-      <label style="flex:0 0 auto;display:flex;gap:6px;align-items:center"><input type="checkbox" id="bz" checked> إخفاء الصفر</label></div><div id="bt" style="margin-top:12px"></div></div>`;
+      <label style="flex:0 0 auto;display:flex;gap:6px;align-items:center"><input type="checkbox" id="bz" checked> إخفاء الصفر</label>
+      <button class="btn btn-primary btn-sm" id="allc" style="flex:0 0 auto">${ico('print')} كل اللي لينا</button><button class="btn btn-danger btn-sm" id="alls" style="flex:0 0 auto">${ico('print')} كل اللي علينا</button></div><div id="bt" style="margin-top:12px"></div></div>`;
+  const allList = (rows, nameKey, title, who) => { const r = rows.filter(x => Number(x.balance) > 0).sort((a, b) => b.balance - a.balance);
+    printReport(title, `${r.length} ${who} · الإجمالي ${money(sum(r))} ج`, `<table class="sumt"><thead><tr><th>م</th><th>الاسم</th><th>التليفون</th><th>المبلغ</th></tr></thead><tbody>
+      ${r.map((x, i) => { const o = nameKey === 'c' ? byId(S.customers, x.customer_id) : byId(S.suppliers, x.supplier_id); return `<tr><td>${i + 1}</td><td>${esc(x.name)}</td><td dir="ltr">${esc(o?.phone || '')}</td><td>${money(x.balance)}</td></tr>`; }).join('')}
+      <tr><td></td><td><b>الإجمالي</b></td><td></td><td><b>${money(sum(r))}</b></td></tr></tbody></table>`); };
+  $('#allc').onclick = () => allList(cb, 'c', 'كل اللي لينا عند العملاء', 'عميل');
+  $('#alls').onclick = () => allList(sbal, 's', 'كل اللي علينا للموردين', 'مورد');
   const draw = () => {
     $$('.chip', el).forEach(c => c.classList.toggle('on', c.dataset.tab === tab));
     // الطرف اللي بيبيع ويشتري: رصيد واحد (عليه لينا − علينا له)
