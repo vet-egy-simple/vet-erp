@@ -787,6 +787,7 @@ async function invoicePdfLink(list) {
   if (error) throw new Error('رفع الـ PDF: ' + error.message);
   return sb.storage.from('invoice-pdf').getPublicUrl(path).data.publicUrl;
 }
+const waUrl = (ph, text) => (matchMedia('(pointer:coarse)').matches ? `https://api.whatsapp.com/send?phone=${ph}&text=` : `https://web.whatsapp.com/send?phone=${ph}&text=`) + encodeURIComponent(text);
 const waPhone = p => { let d = String(p || '').replace(/[^\d]/g, ''); if (d.startsWith('00')) d = d.slice(2); if (d.startsWith('0')) d = '2' + d; if (d.length === 10 && d.startsWith('1')) d = '20' + d; return d.length >= 11 ? d : ''; };
 SCREENS.wa = async (el) => {
   const d = sessionStorage.waDate || today();
@@ -799,7 +800,7 @@ SCREENS.wa = async (el) => {
   const groups = [...new Set(invs.map(i => i.customer_id))].map(cid => ({ c: byId(S.customers, cid) || { name: cname(cid) }, invs: invs.filter(i => i.customer_id === cid) }));
   const net = i => linesTotal(lines.filter(l => l.invoice_id === i.id)) - Number(i.discount || 0);
   const msgShort = (g, link) => { const bal = bals.find(b => b.customer_id === g.c.id);
-    return `مساء الخير يا دكتور ${g.c.name} 🌷
+    return `مساء الخير يا دكتور ${g.c.name}
 مع حضراتكم حسابات ${C.COMPANY}.
 
 فاتورة حضرتك ${g.invs.map(i => 'رقم ' + (i.invoice_no || i.id)).join(' و ')} بإجمالي ${money(g.invs.reduce((t, i) => t + net(i), 0))} ج.`
@@ -810,19 +811,19 @@ SCREENS.wa = async (el) => {
 ${link}
 
 لو في أي حاجة في الفاتورة، أو أي تعديل أو استفسار، إحنا تحت أمر حضرتك في أي وقت.
-شكرًا لثقتكم 🙏
+شكرًا لثقتكم
 ${C.COMPLAINTS || ''}`; };
   const msgFile = g => { const bal = bals.find(b => b.customer_id === g.c.id);
-    return `مساء الخير يا دكتور ${g.c.name} 🌷\nمع حضراتكم حسابات ${C.COMPANY}.\nمرفق فاتورة حضرتك ${g.invs.map(i => 'رقم ' + (i.invoice_no || i.id)).join(' و ')} بإجمالي ${money(g.invs.reduce((t, i) => t + net(i), 0))} ج.`
-      + (bal ? `\nرصيد حضرتك الحالي: ${money(bal.balance)} ج` : '') + `\n\nلو في أي حاجة في الفاتورة، أو أي تعديل أو استفسار، إحنا تحت أمر حضرتك في أي وقت.\nشكرًا لثقتكم 🙏`; };
+    return `مساء الخير يا دكتور ${g.c.name}\nمع حضراتكم حسابات ${C.COMPANY}.\nفاتورة حضرتك ${g.invs.map(i => 'رقم ' + (i.invoice_no || i.id)).join(' و ')} بإجمالي ${money(g.invs.reduce((t, i) => t + net(i), 0))} ج.`
+      + (bal ? `\nرصيد حضرتك الحالي: ${money(bal.balance)} ج` : '') + `\n\nلو في أي حاجة في الفاتورة، أو أي تعديل أو استفسار، إحنا تحت أمر حضرتك في أي وقت.\nشكرًا لثقتكم`; };
   const share = canShareFiles();
   const msg = g => {
     const parts = g.invs.map(i => { const L = lines.filter(l => l.invoice_id === i.id), paid = pays.filter(p => p.invoice_id === i.id).reduce((t, p) => t + Number(p.amount), 0);
-      return `🧾 فاتورة رقم ${i.invoice_no || i.id} بتاريخ ${i.biz_date || d}\n` + L.map(l => `• ${prod(l.product_id)?.name || ''} × ${fmt(l.qty)} = ${money(l.qty * l.price)}`).join('\n')
+      return `فاتورة رقم ${i.invoice_no || i.id} بتاريخ ${i.biz_date || d}\n` + L.map(l => `• ${prod(l.product_id)?.name || ''} × ${fmt(l.qty)} = ${money(l.qty * l.price)}`).join('\n')
         + (Number(i.discount) ? `\nخصم: ${money(i.discount)}` : '') + `\nإجمالي الفاتورة: ${money(net(i))} ج` + (paid ? `\nالمدفوع: ${money(paid)} ج` : ''); }).join('\n\n');
     const bal = bals.find(b => b.customer_id === g.c.id);
-    return `مساء الخير يا دكتور ${g.c.name} 🌷\nمع حضراتكم حسابات ${C.COMPANY}.\n\n${parts}\n` + (bal ? `\nرصيد حضرتك الحالي: ${money(bal.balance)} ج\n` : '')
-      + `\nلو في أي حاجة في الفاتورة، أو أي تعديل أو استفسار، إحنا تحت أمر حضرتك في أي وقت.\nشكرًا لثقتكم 🙏\n${C.COMPLAINTS || ''}`;
+    return `مساء الخير يا دكتور ${g.c.name}\nمع حضراتكم حسابات ${C.COMPANY}.\n\n${parts}\n` + (bal ? `\nرصيد حضرتك الحالي: ${money(bal.balance)} ج\n` : '')
+      + `\nلو في أي حاجة في الفاتورة، أو أي تعديل أو استفسار، إحنا تحت أمر حضرتك في أي وقت.\nشكرًا لثقتكم\n${C.COMPLAINTS || ''}`;
   };
   const sent = g => g.invs.every(i => i.wa_sent_at);
   const left = groups.filter(g => !sent(g)).length;
@@ -863,20 +864,21 @@ ${C.COMPLAINTS || ''}`; };
       }
       const u = URL.createObjectURL(g.file), dl = document.createElement('a'); dl.href = u; dl.download = g.file.name; document.body.appendChild(dl); dl.click(); dl.remove(); setTimeout(() => URL.revokeObjectURL(u), 60000);
       g.file = null; a.innerHTML = `${ico('file')} جهّز الفاتورة PDF`;
-      modal({ title: 'المشاركة موقفت', body: `<p>الموبايل رفض يفتح قايمة المشاركة${lastErr ? ` <small class="muted" dir="ltr">(${esc(lastErr.name || '')}: ${esc(lastErr.message || '')})</small>` : ''}.</p><p>نزّلتلك الفاتورة PDF على الجهاز (في التنزيلات). افتح شات العميل على الواتس ودوس 📎 واختار الملف.</p>${waPhone(g.c.phone) ? `<a class="btn btn-success" target="_blank" href="https://wa.me/${waPhone(g.c.phone)}?text=${encodeURIComponent(msgFile(g))}">افتح شات العميل</a>` : ''}` });
+      modal({ title: 'المشاركة موقفت', body: `<p>الموبايل رفض يفتح قايمة المشاركة${lastErr ? ` <small class="muted" dir="ltr">(${esc(lastErr.name || '')}: ${esc(lastErr.message || '')})</small>` : ''}.</p><p>نزّلتلك الفاتورة PDF على الجهاز (في التنزيلات). افتح شات العميل على الواتس ودوس 📎 واختار الملف.</p>${waPhone(g.c.phone) ? `<a class="btn btn-success" target="_blank" href="${waUrl(waPhone(g.c.phone), msgFile(g))}">افتح شات العميل</a>` : ''}` });
       return;
     }
     if (!ph) return;
     // العميل ليه رقم: ننزّل الـ PDF على الجهاز ونفتح شاته على طول بالرسالة، والمحاسب يرفق الملف بـ 📎
+    const fname = `invoice-${g.invs.map(i => i.invoice_no || i.id).join('-')}.pdf`;
     const w = window.open('', '_blank');   // بنفتح التاب فورًا عشان المتصفح ميمنعهوش، وبعدين نوديه للواتس
     try { a.disabled = true; a.textContent = 'بجهّز الـ PDF...';
       const blob = await invoicePdfBlob(await fetchInvoices(g.invs.map(i => i.id)));
-      const u = URL.createObjectURL(blob), dl = document.createElement('a'); dl.href = u; dl.download = `invoice-${g.invs.map(i => i.invoice_no || i.id).join('-')}.pdf`; document.body.appendChild(dl); dl.click(); dl.remove(); setTimeout(() => URL.revokeObjectURL(u), 60000);
+      const u = URL.createObjectURL(blob), dl = document.createElement('a'); dl.href = u; dl.download = fname; document.body.appendChild(dl); dl.click(); dl.remove(); setTimeout(() => URL.revokeObjectURL(u), 60000);
     } catch (err) { w?.close(); a.disabled = false; a.innerHTML = `${ico('phone')} ابعت PDF على رقمه`; return toast(err.message || String(err), 'err'); }
-    const url = `https://wa.me/${ph}?text=${encodeURIComponent(msgFile(g))}`;
+    const url = waUrl(ph, msgFile(g));
     if (w) w.location.href = url; else location.href = url;
     a.disabled = false; a.innerHTML = `${ico('phone')} ابعت تاني`;
-    toast('الفاتورة نزلت في التنزيلات، دوس 📎 في الشات واختارها');
+    modal({ title: 'الفاتورة نزلت، فاضل ترفقها', body: `<p>الفاتورة اتنزلت على الجهاز في «التنزيلات» باسم <b dir="ltr">${esc(fname)}</b>.</p><p>شات العميل اتفتح في تاب جديد والرسالة مكتوبة. الواتس مبيسمحش لأي برنامج يرفق الملف لوحده، فـ:</p><ul><li>على الكمبيوتر: اسحب الملف من شريط التنزيلات وارميه جوه الشات، أو دوس 📎 ← مستند واختاره.</li><li>على الموبايل: دوس 📎 ← مستند واختار الملف من التنزيلات.</li></ul><p>وبعدين دوس إرسال.</p>` });
     await markSent();
   };
 };
