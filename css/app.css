@@ -345,3 +345,4 @@ input[type=checkbox]{width:18px;height:18px;accent-color:var(--primary)}
   #print-area.a4 .duo-page .inv2{padding:0 0 3mm}
   #print-area.a4 .duo-page .inv2+.inv2{padding-top:4mm}
 }
+.icon-btn.flip svg{transform:scaleX(-1)}

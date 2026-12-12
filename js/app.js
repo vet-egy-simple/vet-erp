@@ -207,10 +207,12 @@ function renderShell() {
     <div class="main-col"><header class="topbar">
       <button class="icon-btn only-m" id="mnu" aria-label="القائمة">${ico('menu')}</button>
       <button class="icon-btn no-m" id="col" title="تصغير القائمة">${ico('collapse')}</button>
+      <button class="icon-btn flip" id="nvb" title="رجوع للشاشة اللي قبلها">${ico('chev')}</button><button class="icon-btn" id="nvf" title="الشاشة اللي بعدها">${ico('chev')}</button>
       <span class="crumb" id="crumb"></span><h1 id="ptitle"></h1><span class="sp"></span>
       <span id="inds"></span><span class="tb-date">${longDate()}</span><span class="tb-user"><span class="avatar">${esc((S.me.full_name || '?').trim()[0])}</span><div><b>${esc(S.me.full_name)}</b><small>${ROLE[S.me.role]}</small></div></span></header>
       <main class="main-content" id="main"></main><div class="foot">تصميم أ/ عبدالفتاح مجدي</div></div></div>`;
   $('#col').onclick = () => { const l = $('#lay'); l.classList.toggle('mini'); localStorage.sbMini = l.classList.contains('mini') ? '1' : '0'; };
+  $('#nvb').onclick = () => history.back(); $('#nvf').onclick = () => history.forward();
   $('#mnu').onclick = () => $('#lay').classList.add('open');
   $('#scrim').onclick = () => $('#lay').classList.remove('open');
   $('#paper').onchange = e => localStorage.paper = e.target.value;
@@ -291,7 +293,7 @@ const table = (head, rows, { cls = '', foot = '', max = true } = {}) => `<div cl
 function printInvoices(list, { compact = false } = {}) {
   const paper = compact ? 'A4' : (localStorage.paper || 'A4');
   let st = $('#page-size'); if (!st) { st = document.createElement('style'); st.id = 'page-size'; document.head.append(st); }
-  st.textContent = `@page{size:${paper} portrait;margin:0}`; // من غير هوامش للمتصفح = مفيش لينك ولا تاريخ في الورقة، والهوامش جوه الفاتورة
+  st.textContent = `@page{size:${paper} portrait;margin:0;@top-left{content:""}@top-center{content:""}@top-right{content:""}@bottom-left{content:""}@bottom-center{content:""}@bottom-right{content:""}}`; // من غير هوامش للمتصفح = مفيش لينك ولا تاريخ في الورقة، والهوامش جوه الفاتورة
   const pa = $('#print-area'); pa.className = paper === 'A4' ? 'a4' : 'a5';
   // تليفون المحاسب من «السواقين والمناديب والمحاسبين» بالاسم
   // المطابقة بتتجاهل الهمزات والتاء المربوطة والياء، ولو مفيش تطابق كامل بتطابق بالاسم الأول
@@ -358,7 +360,7 @@ async function balanceOf(customerId) {
 // ---------- إشعار استلام / صرف نقدية (طباعة) ----------
 function printVoucher({ kind, no, date, party, amount, statement, method, notes }) {
   let st = $('#page-size'); if (!st) { st = document.createElement('style'); st.id = 'page-size'; document.head.append(st); }
-  st.textContent = '@page{size:A5 landscape;margin:0}';
+  st.textContent = '@page{size:A5 landscape;margin:0;@top-left{content:""}@top-center{content:""}@top-right{content:""}@bottom-left{content:""}@bottom-center{content:""}@bottom-right{content:""}}';
   const pa = $('#print-area'); pa.className = '';
   pa.innerHTML = `<div class="inv voucher"><div class="inv-h"><div class="co"><img src="img/logo.jpg"><div><b>${esc(C.COMPANY)}</b>أمانة · ضمان · جودة</div></div>
     <div class="no"><b>${kind === 'in' ? 'إشعار استلام نقدية' : 'إشعار صرف نقدية'}</b>رقم: ${esc(no)}<br>التاريخ: ${esc(date)}</div></div>
@@ -740,8 +742,8 @@ SCREENS.approve = async (el) => {
   const defAcct = accts.some(a => a.name === localStorage.approver) ? localStorage.approver : (S.me.role === 'accountant' ? S.me.full_name : (accts.length === 1 ? accts[0].name : ''));
   const hourAgo = Date.now() - 3600e3;
 
-  el.innerHTML = `<div class="split-3"><div class="page-section queue" id="qwrap"><div class="tabs"><button data-t="inv">فواتير (<span id="qi"></span>)</button><button data-t="bk">حجوزات (<span id="qb"></span>)</button></div><div id="qu"></div></div>
-    <div class="page-section"><div class="drop" id="drop">${ico('inbox')} اسحب فاتورة أو حجز هنا عشان يتضاف للفاتورة المفتوحة، أو دوس عليه من القائمة</div>
+  el.innerHTML = `<div class="split-3"><div class="page-section queue" id="qwrap"><div class="tabs"><button data-t="inv">فواتير (<span id="qi"></span>)</button><span id="qb" hidden></span></div><div id="qu"></div></div>
+    <div class="page-section"><div class="drop" id="drop">${ico('inbox')} اسحب فاتورة من المخزن هنا عشان يتضاف للفاتورة المفتوحة، أو دوس عليه من القائمة</div>
       <div class="ws-head"><h3 id="wt">فاتورة جديدة</h3><span id="wst"></span><div class="meta" id="wm"></div><span style="flex:1"></span><button class="btn btn-success btn-sm" id="eqp">${ico('cash')} سداد سريع</button><button class="btn btn-ghost btn-sm" id="eclr">${ico('plus')} فاتورة جديدة</button></div>
       <div id="walert"></div>
       <div class="row"><div class="form-group" style="flex:2"><label class="req">العميل</label><input id="ec" list="ecl" placeholder="اسم العميل أو التليفون"><datalist id="ecl">${customerOptions()}</datalist></div>
@@ -795,7 +797,7 @@ SCREENS.approve = async (el) => {
         <td class="n faint">${o ? fmt(o.qty) : '—'}</td><td class="${qc ? 'changed' : ''}" style="width:110px"><input type="number" data-f="qty" data-i="${i}" value="${l.qty}"></td>
         <td class="${pc ? 'changed' : ''}" style="width:120px"><input type="number" data-f="price" data-i="${i}" value="${l.price}"></td>
         <td class="n">${money(l.qty * l.price)}</td><td style="width:40px"><button class="icon-btn" data-del="${i}">${ico('x')}</button></td></tr>`; }).join(''), { max: false })
-      : empty('الفاتورة فاضية', 'اختار فاتورة أو حجز من القائمة، أو ضيف أصناف بالبحث', 'file');
+      : empty('الفاتورة فاضية', 'اختار فاتورة من المخزن من القائمة، أو ضيف أصناف بالبحث', 'file');
     totals(); drawQ();
     S.dirty = E.lines.length > 0;
   };
@@ -1134,7 +1136,7 @@ async function suppMoves(id) {
 const flip = m => ({ open: -m.open, rows: m.rows.map(r => ({ ...r, dr: r.cr, cr: r.dr })) });
 function printReport(title, sub, html) {
   let st = $('#page-size'); if (!st) { st = document.createElement('style'); st.id = 'page-size'; document.head.append(st); }
-  st.textContent = '@page{size:A4;margin:0}';
+  st.textContent = '@page{size:A4;margin:0;@top-left{content:""}@top-center{content:""}@top-right{content:""}@bottom-left{content:""}@bottom-center{content:""}@bottom-right{content:""}}';
   const pa = $('#print-area'); pa.className = 'a4';
   pa.innerHTML = `<div class="inv rep"><div class="inv-h"><div class="co"><img src="img/logo.jpg"><div><b>${esc(C.COMPANY)}</b>أمانة · ضمان · جودة</div></div><div class="no"><b>${esc(title)}</b>${sub}<br>طُبع: ${dt(new Date())}</div></div>${html}</div>`;
   setTimeout(() => window.print(), 80);
