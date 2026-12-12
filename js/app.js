@@ -133,7 +133,7 @@ const G = {
 const NAV = {
   warehouse: [['العمل اليومي', [['invoice', 'فاتورة جديدة', 'plus'], ['today', 'فواتير اليوم', 'file'], ['history', 'سجل الفواتير', 'list']]],
     ['المخزن', [['stock', 'المخزون', 'box'], ['receive', 'استلام المشتريات', 'truck'], ['back', 'راجعلك', 'undo']]]],
-  bookings: [['الحجوزات', [['bookings', 'الحجوزات والسواقين', 'calendar'], ['history', 'سجل الفواتير', 'list']]]],
+  bookings: [['العمل اليومي', [['bookings', 'فواتير اليوم والسواقين', 'file'], ['history', 'سجل الفواتير', 'list']]]],
   accountant: [G.inv, G.money, G.cash, G.rep, ['المخزن', [['stock', 'المخزون', 'box'], ['opening', 'الجرد الافتتاحي', 'list']]], G.master],
   manager: [['الإدارة', [['dash', 'لوحة التحكم', 'home'], ['pricereq', 'اعتماد أسعار الجملة', 'tag']]], G.inv, G.money, G.cash, G.rep, ['المخزن', [['stock', 'المخزون', 'box'], ['opening', 'الجرد الافتتاحي', 'list']]], G.master,
     ['التصفية', [['close', 'التصفية الشهرية', 'chart'], ['library', 'مكتبة الشهور', 'list']]],
@@ -288,8 +288,8 @@ const whHide = p => S.me?.role === 'warehouse' && isBird(p);
 const linesTotal = lines => lines.reduce((s, l) => s + Number(l.qty) * Number(l.price), 0);
 const table = (head, rows, { cls = '', foot = '', max = true } = {}) => `<div class="table-wrap" ${max ? '' : 'style="max-height:none"'}><table class="data-table ${cls}"><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>${foot}`;
 
-function printInvoices(list) {
-  const paper = localStorage.paper || 'A4';
+function printInvoices(list, { compact = false } = {}) {
+  const paper = compact ? 'A4' : (localStorage.paper || 'A4');
   let st = $('#page-size'); if (!st) { st = document.createElement('style'); st.id = 'page-size'; document.head.append(st); }
   st.textContent = `@page{size:${paper} portrait;margin:${paper === 'A4' ? '12mm' : '9mm'}}`;
   const pa = $('#print-area'); pa.className = paper === 'A4' ? 'a4' : 'a5';
@@ -301,7 +301,7 @@ function printInvoices(list) {
     const hit = accs.find(p => nz(p.name) === n) || accs.find(p => nz(p.name).startsWith(n + ' ') || n.startsWith(nz(p.name) + ' '))
       || (accs.filter(p => nz(p.name).split(' ')[0] === n.split(' ')[0]).length === 1 ? accs.find(p => nz(p.name).split(' ')[0] === n.split(' ')[0]) : null);
     return hit?.phone || ''; };
-  pa.innerHTML = list.map(({ inv, lines, prevBalance, paid = 0 }) => {
+  const html = list.map(({ inv, lines, prevBalance, paid = 0 }) => {
     const sub = linesTotal(lines), net = sub - (inv.discount || 0), c = byId(S.customers, inv.customer_id) || {}, acc = inv.approver_name || uname(inv.created_by) || '', accT = inv.approver_name ? 'المحاسب' : 'أمين المخزن';
     const row = (k, v, cls = '') => `<div class="${cls}"><span>${k}</span><b>${v}</b></div>`;
     return `<div class="inv2"><div class="i2-h"><div class="i2-co"><img src="img/logo.jpg"><b>${esc(C.COMPANY)}</b></div><div class="i2-title">فاتورة بيع${inv.sale_type === 'قطاعي' ? ' (قطاعي)' : ''}</div></div>
@@ -316,24 +316,27 @@ function printInvoices(list) {
         ${prevBalance != null ? row('رصيد سابق', money(prevBalance)) + row('الرصيد الحالي', money(prevBalance + net - paid) + ' ج', 'bal') : ''}</div></div>
       <div class="i2-sp"></div>
       <div class="i2-f"><div class="i2-acc">${accT}: <b>${esc(acc)}</b>${accPhone(acc) ? ` · <b dir="ltr">${esc(accPhone(acc))}</b>` : ''}</div><div class="i2-cm">${esc(C.COMPLAINTS || '')}</div></div></div>`;
-  }).join('');
+  });
+  if (!compact) pa.innerHTML = html.join('');
+  else { // الفاتورة الصغيرة (لحد 9 أصناف) تتحط اتنين في ورقة A4، والكبيرة لوحدها
+    const out = []; let pair = [];
+    const flush = () => { if (pair.length) out.push(`<div class="duo-page">${pair.join('')}</div>`); pair = []; };
+    list.forEach((x, k) => { if (x.lines.length <= 9) { pair.push(html[k]); if (pair.length === 2) flush(); } else { flush(); out.push(html[k]); } });
+    flush(); pa.innerHTML = out.join('');
+  }
   setTimeout(() => window.print(), 80);
 }
 
-// الورقة المجمعة: إجمالي كل صنف في الفواتير المحددة (لتجهيز الطلبيات) + قايمة الفواتير بالسواق
-function printSummary(list) {
-  const agg = new Map();
-  list.forEach(({ inv, lines }) => lines.forEach(l => { const a = agg.get(l.product_id) || { qty: 0, n: new Set() }; a.qty += Number(l.qty); a.n.add(inv.id); agg.set(l.product_id, a); }));
-  const items = [...agg.entries()].map(([pid, a]) => ({ p: prod(pid), qty: a.qty, n: a.n.size })).sort((a, b) => (a.p?.name || '').localeCompare(b.p?.name || '', 'ar'));
-  const byDrv = [...new Set(list.map(x => x.inv.driver_id || 0))].sort((a, b) => (pname(a) || '').localeCompare(pname(b) || '', 'ar'));
-  printReport('الورقة المجمعة', `${list.length} فاتورة`, `
-    <p>التاريخ: <b>${today()}</b> · عدد الفواتير: <b>${list.length}</b> · عدد الأصناف: <b>${items.length}</b> · طبعها: <b>${esc(S.me.full_name)}</b></p>
-    <h3>إجمالي الأصناف</h3><table><thead><tr><th>م</th><th>الصنف</th><th class="n">إجمالي الكمية</th><th class="n">في كام فاتورة</th><th>تم</th></tr></thead><tbody>
-    ${items.map((x, i) => `<tr><td>${i + 1}</td><td>${esc(x.p?.name || '')}</td><td class="n"><b>${fmt(x.qty)}</b></td><td class="n">${x.n}</td><td>☐</td></tr>`).join('')}</tbody></table>
-    <h3>الفواتير</h3>${byDrv.map(d => { const L = list.filter(x => (x.inv.driver_id || 0) === d);
-      return `<h4>${esc(pname(d) || 'من غير سواق')} (${L.length})</h4><table><thead><tr><th>#</th><th>العميل</th><th>التليفون</th><th>العنوان</th><th class="n">الأصناف</th><th class="n">الصافي</th></tr></thead><tbody>
-      ${L.map(({ inv, lines }) => { const c = byId(S.customers, inv.customer_id) || {}; return `<tr><td>${inv.invoice_no || inv.id}</td><td>${esc(c.name || '')}</td><td dir="ltr">${esc(c.phone || '')}</td><td>${esc(c.address || '')}</td><td class="n">${lines.length}</td><td class="n">${money(linesTotal(lines) - (inv.discount || 0))}</td></tr>`; }).join('')}
-      <tr><td colspan="5"><b>الإجمالي</b></td><td class="n"><b>${money(L.reduce((t, { inv, lines }) => t + linesTotal(lines) - (inv.discount || 0), 0))}</b></td></tr></tbody></table>`; }).join('')}`);
+// الورقة المجمعة (زي البرنامج القديم): صف لكل فاتورة — م، تأكيد، الاسم، السواق، الإجمالي، بيض، فرشة، ملاحظات
+function printSummary(list, day) {
+  const qtyOf = (lines, re) => lines.filter(l => re.test(prod(l.product_id)?.name || '')).reduce((t, l) => t + Number(l.qty), 0);
+  const rows = list.map(({ inv, lines }) => ({ inv, total: linesTotal(lines) - Number(inv.discount || 0), egg: qtyOf(lines, /طبق|اطباق|أطباق|(^|\s)بيض/), bed: qtyOf(lines, /فرش/) }));
+  const sum = k => rows.reduce((t, r) => t + r[k], 0);
+  const pad = Math.max(0, 30 - rows.length);
+  printReport(`الورقة المجمعة — يوم ${day || today()}`, `عدد الفواتير: ${rows.length} • إجمالي اليوم: ${money(sum('total'))} • أطباق البيض: ${fmt(sum('egg'))} • الفرشة: ${fmt(sum('bed'))}`,
+    `<table class="sumt"><thead><tr><th style="width:5%">م</th><th style="width:6%">تأكيد</th><th>الاسم</th><th style="width:14%">السواق</th><th style="width:11%">الإجمالي</th><th style="width:7%">بيض</th><th style="width:7%">فرشة</th><th style="width:22%">ملاحظات</th></tr></thead><tbody>
+    ${rows.map((r, i) => `<tr><td>${i + 1}</td><td></td><td>${esc(cname(r.inv.customer_id))}</td><td>${esc(pname(r.inv.driver_id) || '')}</td><td>${money(r.total)}</td><td>${r.egg ? fmt(r.egg) : ''}</td><td>${r.bed ? fmt(r.bed) : ''}</td><td></td></tr>`).join('')}
+    ${Array.from({ length: pad }, (_, i) => `<tr><td>${rows.length + i + 1}</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>`).join('')}</tbody></table>`);
 }
 
 async function fetchInvoices(ids) {
@@ -671,81 +674,48 @@ SCREENS.back = async (el) => {
   el.onclick = async e => { const b = e.target.closest('[data-id]'); if (!b) return; await q(sb.rpc('ack_invoice', { p_id: +b.dataset.id })); SCREENS.back(el); indicators(); };
 };
 
-// ---------- الحجوزات والسواقين ----------
+// ---------- مسؤول الحجوزات: فواتير اليوم + السواقين + الطباعة (زي «فواتير اليوم» في برنامج المخزن القديم) ----------
 SCREENS.bookings = async (el) => {
-  const d = sessionStorage.bkDate || addDays(today(), 1);
-  const [bks, invs] = await Promise.all([
-    q(sb.from('bookings').select('*').eq('booking_date', d).neq('status', 'cancelled').order('id')),
-    q(sb.from('invoices').select('*').eq('status', 'pending').order('id')),
-  ]);
-  const bl = bks.length ? await q(sb.from('booking_lines').select('*').in('booking_id', bks.map(b => b.id))) : [];
-  let term = '', onlyFree = false, group = false;
-  const drv = (kind, id, sel, dis) => `<select class="sm" data-kind="${kind}" data-id="${id}" ${dis ? 'disabled' : ''} style="min-width:130px">${peopleOptions('driver', sel)}</select>`;
-  el.innerHTML = `<div class="page-header"><h2>حجوزات يوم</h2><input type="date" id="bd" value="${d}" style="width:170px"><span class="sp"></span>
-      <div class="meta"><span>${bks.length} حجز</span><span class="text-warning">${bks.filter(b => !b.driver_id).length} من غير سواق</span></div></div>
-    <div class="split"><div>
-      <div class="page-section"><div class="row" style="align-items:center"><div class="search-box" style="flex:2">${ico('search')}<input id="bq" placeholder="بحث بالعميل" style="padding-inline-start:40px"></div>
-        <label style="flex:0 0 auto;display:flex;gap:6px;align-items:center"><input type="checkbox" id="bf"> من غير سواق بس</label>
-        <label style="flex:0 0 auto;display:flex;gap:6px;align-items:center"><input type="checkbox" id="bg"> تجميع بالسواق</label></div><div id="bt" style="margin-top:12px"></div></div>
-      <div class="page-section"><div class="section-title">فواتير المخزن <small>(${invs.length} · ${invs.filter(i => !i.driver_id).length} من غير سواق · ${invs.filter(i => !i.printed_at).length} لسه متطبعتش)</small></div>
-        ${invs.length ? `<div class="btn-row" style="margin-bottom:10px;flex-wrap:wrap">
-          <button class="btn btn-ghost btn-sm" id="ia">تحديد الكل</button><button class="btn btn-ghost btn-sm" id="inp">اللي متطبعتش بس</button><button class="btn btn-ghost btn-sm" id="in0">إلغاء التحديد</button>
-          <span class="sp"></span><span class="muted" id="ic">0 محدد</span>
-          <button class="btn btn-primary btn-sm" id="ipr">${ico('print')} طباعة المحدد</button><button class="btn btn-info btn-sm" id="isum">${ico('file')} الورقة المجمعة</button></div>
-          ${table('<th style="width:36px"></th><th>#</th><th>العميل</th><th>اتعملت</th><th>السواق</th><th>الطباعة</th>', invs.map(i => `<tr><td><input type="checkbox" class="ick" value="${i.id}"></td><td class="faint">${i.id}</td><td>${esc(cname(i.customer_id))}</td><td class="num">${dt(i.created_at)}</td><td>${drv('invoice', i.id, i.driver_id)}</td><td>${i.printed_at ? badge('approved', 'اتطبعت' + (i.print_count > 1 ? ' ×' + i.print_count : '')) : badge('pending', 'لسه')}</td></tr>`).join(''))}` : empty('مفيش فواتير مستنية')}</div></div>
-    <div class="page-section sticky"><div class="section-title">${ico('plus')} حجز جديد</div>
-      <div class="form-group"><label class="req">العميل</label><input id="bc" list="bcl" placeholder="اسم العميل أو التليفون"><datalist id="bcl">${customerOptions()}</datalist></div>
-      <div class="form-group"><label>السواق</label><select id="bdr">${peopleOptions('driver')}</select></div>
-      <label class="lbl req">الطلبية</label><div id="bls"></div><button class="btn btn-ghost btn-sm" id="addl">${ico('plus')} صنف تاني</button>
-      <datalist id="bpl">${productOptions()}</datalist>
-      <div class="form-group" style="margin-top:8px"><label>ملاحظات</label><input id="bn"></div>
-      <button class="btn btn-primary btn-block" id="bsave">حفظ الحجز</button></div></div>`;
-  const drawT = () => {
-    let rows = bks.filter(b => cname(b.customer_id).includes(term) && (!onlyFree || !b.driver_id));
-    if (group) rows.sort((a, b) => pname(a.driver_id).localeCompare(pname(b.driver_id), 'ar'));
-    let lastD = null;
-    $('#bt').innerHTML = rows.length ? table('<th>العميل</th><th>التليفون</th><th>الطلبية</th><th class="n">الكمية</th><th>السواق</th><th>الحالة</th>', rows.map(b => {
-      const ls = bl.filter(l => l.booking_id === b.id), c = byId(S.customers, b.customer_id) || {};
-      const hdr = group && lastD !== b.driver_id ? `<tr><td colspan="6" style="background:var(--primary-light);font-weight:700">${esc(pname(b.driver_id) || 'من غير سواق')}</td></tr>` : ''; lastD = b.driver_id;
-      return `${hdr}<tr><td><b>${esc(c.name)}</b>${b.notes ? `<br><small class="muted">${esc(b.notes)}</small>` : ''}</td><td dir="ltr" class="num" style="text-align:right">${esc(c.phone || '')}</td>
-        <td>${ls.map(l => `${esc(prod(l.product_id)?.name)} <b class="num">${fmt(l.qty)}</b>`).join('، ')}</td><td class="n">${fmt(ls.reduce((a, l) => a + Number(l.qty), 0))}</td>
-        <td>${drv('booking', b.id, b.driver_id, b.status !== 'open')}</td><td>${b.status === 'open' ? (b.driver_id ? badge('info', 'مفتوح') : badge('pending', 'محتاج سواق')) : badge('approved', 'اتعمله فاتورة')}</td></tr>`;
-    }).join('')) : empty('مفيش حجوزات لليوم ده', 'ضيف حجز من الفورم اللي جنبك', 'calendar');
-  };
-  const addLine = () => $('#bls').insertAdjacentHTML('beforeend', `<div class="row" style="margin-bottom:6px"><input list="bpl" placeholder="الصنف" class="lp" style="flex:3"><input type="number" min="1" placeholder="العدد" class="lq" style="flex:1;min-width:80px"></div>`);
-  addLine(); drawT();
-  // تحديد وطباعة فواتير المخزن + الورقة المجمعة
+  const d = sessionStorage.bkDate || today();
+  const invs = await q(sb.from('invoices').select('*').eq('source', 'warehouse').neq('status', 'cancelled')
+    .gte('created_at', d + 'T00:00:00+02:00').lt('created_at', addDays(d, 1) + 'T00:00:00+02:00').order('id'));
+  const lines = invs.length ? await q(sb.from('invoice_lines').select('invoice_id,qty,price').in('invoice_id', invs.map(i => i.id)).eq('active', true)) : [];
+  const tot = id => linesTotal(lines.filter(l => l.invoice_id === id)) - Number(invs.find(i => i.id === id)?.discount || 0);
+  const drv = i => i.status === 'pending' ? `<select class="sm" data-id="${i.id}" style="min-width:140px">${peopleOptions('driver', i.driver_id)}</select>` : `<b>${esc(pname(i.driver_id) || '—')}</b>`;
+  el.innerHTML = `<div class="page-header"><h2>فواتير يوم</h2><input type="date" id="bd" value="${d}" style="width:170px"><span class="sp"></span>
+      <div class="meta"><span>${invs.length} فاتورة</span><span>${money(invs.reduce((t, i) => t + tot(i.id), 0))} ج</span>
+      <span class="text-warning">${invs.filter(i => !i.driver_id).length} من غير سواق</span><span>${invs.filter(i => !i.printed_at).length} لسه متطبعتش</span></div></div>
+    <div class="page-section">${invs.length ? `<div class="btn-row" style="margin-bottom:10px;flex-wrap:wrap">
+        <label style="display:flex;gap:6px;align-items:center;font-weight:700"><input type="checkbox" id="ia"> تحديد الكل</label>
+        <button class="btn btn-ghost btn-sm" id="inp">اللي متطبعتش بس</button><span class="muted" id="ic">0 محدد</span><span class="sp"></span>
+        <button class="btn btn-secondary btn-sm" id="ipr">${ico('print')} تصدير المحدد (PDF)</button>
+        <button class="btn btn-primary btn-sm" id="icp">${ico('print')} طباعة مجمعة (توفير ورق)</button>
+        <button class="btn btn-info btn-sm" id="isum">${ico('file')} طلب الورقة المجمعة</button></div>
+      ${table('<th style="width:36px"></th><th>#</th><th>العميل</th><th>الوقت</th><th class="n">الإجمالي</th><th>السواق</th><th>الحالة</th><th>الطباعة</th>', invs.map(i => `<tr><td><input type="checkbox" class="ick" value="${i.id}"></td><td class="faint">${i.id}</td>
+        <td><b>${esc(cname(i.customer_id))}</b>${i.notes ? `<br><small class="muted">${esc(i.notes)}</small>` : ''}</td><td class="num">${tm(i.created_at)}</td><td class="n">${money(tot(i.id))}</td>
+        <td>${drv(i)}</td><td>${stBadge(i.status)}</td><td>${i.printed_at ? badge('approved', 'اتطبعت' + (i.print_count > 1 ? ' ×' + i.print_count : '')) : badge('pending', 'لسه')}</td></tr>`).join(''))}`
+      : empty('مفيش فواتير من المخزن اليوم ده', 'أول ما أمين المخزن يعمل فاتورة هتظهر هنا', 'file')}</div>`;
   const picked = () => $$('.ick:checked', el).map(c => +c.value);
   const cnt = () => { const n = $('#ic'); if (n) n.textContent = picked().length + ' محدد'; };
-  const setAll = f => { $$('.ick', el).forEach(c => { c.checked = f(invs.find(i => i.id === +c.value)); }); cnt(); };
-  if (invs.length) {
-    $('#ia').onclick = () => setAll(() => true); $('#in0').onclick = () => setAll(() => false); $('#inp').onclick = () => setAll(i => !i.printed_at);
-    el.addEventListener('change', e => { if (e.target.classList.contains('ick')) cnt(); });
-    const after = async ids => { await q(sb.rpc('mark_printed', { p_ids: ids })); ids.forEach(id => { const i = invs.find(x => x.id === id); if (i) { i.printed_at = i.printed_at || new Date().toISOString(); i.print_count = (i.print_count || 0) + 1; } }); };
-    $('#ipr').onclick = e => busy(e.currentTarget, async () => { const ids = picked(); if (!ids.length) return toast('حدد الفواتير الأول', 'warn'); printInvoices(await fetchInvoices(ids)); await after(ids); toast(`اتبعت ${ids.length} فاتورة للطباعة`); setTimeout(() => location.hash === '#bookings' && SCREENS.bookings(el), 1500); });
-    $('#isum').onclick = e => busy(e.currentTarget, async () => { const ids = picked(); if (!ids.length) return toast('حدد الفواتير الأول', 'warn'); printSummary(await fetchInvoices(ids)); });
-  }
-  $('#addl').onclick = addLine;
-  $('#bq').oninput = e => { term = e.target.value.trim(); drawT(); };
-  $('#bf').onchange = e => { onlyFree = e.target.checked; drawT(); };
-  $('#bg').onchange = e => { group = e.target.checked; drawT(); };
   $('#bd').onchange = e => { sessionStorage.bkDate = e.target.value; SCREENS.bookings(el); };
+  if (!invs.length) return;
+  $('#ia').onchange = e => { $$('.ick', el).forEach(c => c.checked = e.target.checked); cnt(); };
+  $('#inp').onclick = () => { $$('.ick', el).forEach(c => c.checked = !invs.find(i => i.id === +c.value).printed_at); cnt(); };
   el.addEventListener('change', async e => {
-    const s = e.target; if (!s.dataset.kind) return;
-    await q(sb.rpc('set_driver', { p_kind: s.dataset.kind, p_id: +s.dataset.id, p_driver: s.value ? +s.value : null }));
-    const arr = s.dataset.kind === 'booking' ? bks : invs; const o = arr.find(x => x.id === +s.dataset.id); if (o) o.driver_id = s.value ? +s.value : null;
-    toast('اتسجل السواق'); if (s.dataset.kind === 'booking') drawT();
+    const t = e.target;
+    if (t.classList.contains('ick')) return cnt();
+    if (t.tagName === 'SELECT' && t.dataset.id) {
+      await q(sb.rpc('set_driver', { p_kind: 'invoice', p_id: +t.dataset.id, p_driver: t.value ? +t.value : null }));
+      const i = invs.find(x => x.id === +t.dataset.id); if (i) i.driver_id = t.value ? +t.value : null; toast('اتسجل السواق');
+    }
   });
-  $('#bsave').onclick = async e => {
-    const cv = $('#bc').value.trim(); if (!cv) return toast('اختار العميل', 'err');
-    const lines = $$('#bls .row').map(r => ({ p: S.products.find(x => x.name === $('.lp', r).value.trim()), qty: Number($('.lq', r).value) })).filter(l => l.p && l.qty > 0)
-      .map(l => ({ product_id: l.p.id, qty: l.qty }));
-    if (!lines.length) return toast('اكتب الطلبية (الصنف والعدد)', 'err');
-    const c = findCustomer(cv);
-    const p = { booking_date: d, driver_id: $('#bdr').value || null, notes: $('#bn').value, lines };
-    if (c) p.customer_id = c.id; else p.customer = { name: cv.split(' | ')[0] };
-    await busy(e.currentTarget, async () => { await q(sb.rpc('create_booking', { p })); toast('اتسجل الحجز'); await loadRefs(); SCREENS.bookings(el); });
-  };
+  const need = () => { const ids = picked(); if (!ids.length) toast('حدد الفواتير الأول', 'warn'); return ids; };
+  const go = async (btn, compact) => busy(btn, async () => { const ids = need(); if (!ids.length) return;
+    printInvoices(await fetchInvoices(ids), { compact }); await q(sb.rpc('mark_printed', { p_ids: ids }));
+    setTimeout(() => location.hash === '#bookings' && SCREENS.bookings(el), 1500); });
+  $('#ipr').onclick = e => go(e.currentTarget, false);
+  $('#icp').onclick = e => go(e.currentTarget, true);
+  $('#isum').onclick = e => busy(e.currentTarget, async () => { const ids = need(); if (!ids.length) return; printSummary(await fetchInvoices(ids), d); });
 };
 
 // ---------- المحاسب: اعتماد الفواتير ----------
@@ -1732,7 +1702,7 @@ SCREENS.users = async (el) => {
     ${table('<th>الاسم</th><th>اسم الدخول</th><th>الدور</th><th>الحالة</th><th>آخر نشاط</th><th></th>', us.map(u => `<tr><td><b>${esc(u.full_name)}</b></td><td dir="ltr" style="text-align:right">${esc(u.username)}</td><td>${ROLE[u.role]}</td>
       <td>${u.active ? badge('approved', 'شغال') : badge('cancelled', 'متوقف')}</td><td class="num">${dt(lastAt(u.id)) || '—'}</td>
       <td>${u.id !== S.me.id ? `<button class="btn btn-ghost btn-sm" data-tg="${u.id}">${u.active ? 'إيقاف' : 'تشغيل'}</button><button class="btn btn-ghost btn-sm" data-pw="${u.id}">كلمة سر جديدة</button>` : '<span class="faint">انت</span>'}</td></tr>`).join(''))}
-    <div class="alert alert-info" style="margin-top:12px">كل دور بيشوف شاشاته بس: أمين المخزن (الفواتير والمخزون)، الحجوزات (الحجوزات والسواقين)، المحاسب (الاعتماد والمشتريات والتحصيل والأرصدة)، خدمة العملاء (متابعة العملاء من غير مديونيات)، المدير (كل حاجة).</div></div>
+    <div class="alert alert-info" style="margin-top:12px">كل دور بيشوف شاشاته بس: أمين المخزن (الفواتير والمخزون)، الحجوزات (فواتير اليوم والسواقين والطباعة)، المحاسب (الاعتماد والمشتريات والتحصيل والأرصدة)، خدمة العملاء (متابعة العملاء من غير مديونيات)، المدير (كل حاجة).</div></div>
     <div class="page-section sticky"><div class="section-title">${ico('plus')} مستخدم جديد</div>
       <div class="form-group"><label class="req">الاسم</label><input id="un"></div><div class="form-group"><label class="req">اسم الدخول (إنجليزي من غير مسافات)</label><input id="uu" dir="ltr"></div>
       <div class="form-group"><label>الدور</label><select id="ur">${Object.entries(ROLE).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></div>

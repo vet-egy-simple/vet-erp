@@ -322,3 +322,15 @@ input[type=checkbox]{width:18px;height:18px;accent-color:var(--primary)}
   .i2-f{margin-top:36px;padding-top:10px;border-top:2px solid #164A5B;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
   .i2-acc{font-size:1.05em}.i2-cm{font-size:.9em;color:#333}
 }
+/* طباعة مجمعة: فاتورتين صغيرتين في ورقة A4 */
+@media print{
+  .duo-page{height:271mm;display:flex;flex-direction:column;page-break-after:always;break-after:page;page-break-inside:avoid;break-inside:avoid}
+  .duo-page:last-child{page-break-after:auto;break-after:auto}
+  #print-area.a4 .duo-page .inv2{height:50%;overflow:hidden;font-size:11.5px;line-height:1.35;page-break-after:auto;break-after:auto;padding-bottom:3mm}
+  .duo-page .inv2+.inv2{border-top:1.5px dashed #777;padding-top:4mm}
+  .duo-page .i2-h{padding-bottom:5px;margin-bottom:7px}.duo-page .i2-co img{width:44px;height:44px}
+  .duo-page .i2-info{padding:5px 10px;margin-bottom:7px}.duo-page .inv2 th,.duo-page .inv2 td{padding:3px 6px}
+  .duo-page .i2-bottom{margin-top:7px}.duo-page .i2-t div{padding:3px 10px}.duo-page .i2-f{margin-top:8px;padding-top:5px}
+  .sumt{width:100%;border-collapse:collapse;font-size:12.5px}.sumt th,.sumt td{border:1px solid #333;padding:3px 6px;height:20px;text-align:center}
+  .sumt td:nth-child(3){text-align:right}.sumt th{background:#E7EDF2!important;color:#111!important}
+}
