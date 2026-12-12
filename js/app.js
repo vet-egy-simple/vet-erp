@@ -849,12 +849,21 @@ ${C.COMPLAINTS || ''}`; };
       if (!g.file) {
         try { a.disabled = true; a.textContent = 'بجهّز الـ PDF...';
           const blob = await invoicePdfBlob(await fetchInvoices(g.invs.map(i => i.id)));
-          g.file = new File([blob], `فاتورة ${g.invs.map(i => i.invoice_no || i.id).join('-')} - ${g.c.name}.pdf`, { type: 'application/pdf' });
+          g.file = new File([blob], `invoice-${g.invs.map(i => i.invoice_no || i.id).join('-')}.pdf`, { type: 'application/pdf' });
         } catch (err) { a.disabled = false; a.innerHTML = `${ico('file')} جهّز الفاتورة PDF`; return toast(err.message || String(err), 'err'); }
         a.disabled = false; a.innerHTML = `${ico('phone')} ابعت PDF على الواتس`; return;
       }
-      try { await navigator.share({ files: [g.file], text: msgFile(g) }); await markSent(); a.innerHTML = `${ico('phone')} ابعت تاني`; }
-      catch (err) { if (err?.name !== 'AbortError') toast('المشاركة موقفت: ' + (err.message || err), 'err'); }
+      // بعض الأجهزة/التطبيقات بترفض ملف + نص مع بعض، فبنجرب الملف لوحده، ولو فشل بننزّل الملف على الجهاز
+      const tries = [{ files: [g.file], text: msgFile(g) }, { files: [g.file] }];
+      let lastErr;
+      for (const data of tries) {
+        if (navigator.canShare && !navigator.canShare(data)) continue;
+        try { await navigator.share(data); await markSent(); a.innerHTML = `${ico('phone')} ابعت تاني`; return; }
+        catch (err) { if (err?.name === 'AbortError') return; lastErr = err; console.warn('share', err); if (err?.name === 'NotAllowedError') break; }
+      }
+      const u = URL.createObjectURL(g.file), dl = document.createElement('a'); dl.href = u; dl.download = g.file.name; document.body.appendChild(dl); dl.click(); dl.remove(); setTimeout(() => URL.revokeObjectURL(u), 60000);
+      g.file = null; a.innerHTML = `${ico('file')} جهّز الفاتورة PDF`;
+      modal({ title: 'المشاركة موقفت', body: `<p>الموبايل رفض يفتح قايمة المشاركة${lastErr ? ` <small class="muted" dir="ltr">(${esc(lastErr.name || '')}: ${esc(lastErr.message || '')})</small>` : ''}.</p><p>نزّلتلك الفاتورة PDF على الجهاز (في التنزيلات). افتح شات العميل على الواتس ودوس 📎 واختار الملف.</p>${waPhone(g.c.phone) ? `<a class="btn btn-success" target="_blank" href="https://wa.me/${waPhone(g.c.phone)}?text=${encodeURIComponent(msgFile(g))}">افتح شات العميل</a>` : ''}` });
       return;
     }
     const w = window.open('', '_blank');   // بنفتح التاب فورًا عشان المتصفح ميمنعهوش، وبعدين نوديه للواتس
