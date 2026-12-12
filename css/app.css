@@ -353,3 +353,32 @@ input[type=checkbox]{width:18px;height:18px;accent-color:var(--primary)}
 .wa-h{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;font-size:1.05em}
 @media (max-width:600px){.wa-list{grid-template-columns:1fr}.wa-card .btn{flex:1;justify-content:center}}
 @media (max-width:600px){.page-header{flex-wrap:wrap}.page-header input[type=date]{width:100%!important}.page-header .meta{flex-wrap:wrap}.topbar{min-width:0;overflow:hidden}.topbar h1{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}
+
+/* نفس شكل الفاتورة المطبوعة، للـ PDF اللي بيتبعت واتساب */
+.pdfbox .inv2{box-sizing:border-box;width:100%;display:flex;flex-direction:column;color:#111;font-size:15px;line-height:1.5;page-break-after:always;break-after:page;page-break-inside:avoid;break-inside:avoid;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.pdfbox .inv2:last-child{page-break-after:auto;break-after:auto}
+.pdfbox .i2-h{display:flex;justify-content:space-between;align-items:center;padding-bottom:10px;border-bottom:3px solid #164A5B;margin-bottom:14px}
+.pdfbox .i2-co{display:flex;align-items:center;gap:12px}.i2-co img{width:72px;height:72px;border-radius:50%}.i2-co b{font-size:1.65em;color:#164A5B}
+.pdfbox .i2-title{font-size:1.5em;font-weight:800;color:#164A5B}
+.pdfbox .i2-info{display:grid;grid-template-columns:1.4fr 1fr;gap:6px 18px;border:1.5px solid #164A5B;border-radius:8px;padding:10px 14px;margin-bottom:14px}
+.pdfbox .i2-info div{display:flex;gap:6px}.i2-info span{color:#555;min-width:70px}.i2-info b{font-weight:700}
+.pdfbox .inv2 table{width:100%;border-collapse:collapse;border:1.5px solid #164A5B}
+.pdfbox .inv2 th{background:#E7EDF2;color:#164A5B;border:1px solid #9fb3bf;padding:8px 8px;text-align:right;font-weight:800}
+.pdfbox .inv2 td{border:1px solid #c9d3da;padding:7px 8px}
+.pdfbox .inv2 tbody tr:nth-child(even) td{background:#F7F9FB}
+.pdfbox .inv2 tr{page-break-inside:avoid}
+.pdfbox .inv2 .n{text-align:left;font-variant-numeric:tabular-nums;white-space:nowrap;width:17%}
+.pdfbox .inv2 td.c{text-align:center;width:34px;color:#555}
+.pdfbox .i2-bottom{display:flex;gap:16px;align-items:flex-start;margin-top:14px}
+.pdfbox .i2-n{flex:1;border:1px dashed #9fb3bf;border-radius:8px;padding:8px 12px;min-height:3em}
+.pdfbox .i2-t{width:46%;margin-inline-start:auto;border:1.5px solid #164A5B;border-radius:8px;overflow:hidden}
+.pdfbox .i2-t div{display:flex;justify-content:space-between;padding:6px 12px;border-bottom:1px solid #dde4e9;font-variant-numeric:tabular-nums}
+.pdfbox .i2-t div:last-child{border-bottom:0}
+.pdfbox .i2-t .net{background:#164A5B;color:#fff;font-weight:800;font-size:1.15em}
+.pdfbox .i2-t .bal{background:#E7EDF2;font-weight:800}
+.pdfbox .i2-sp{flex:1}
+.pdfbox .i2-f{margin-top:36px;padding-top:10px;border-top:2px solid #164A5B;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.pdfbox .i2-acc{font-size:1.05em}.i2-cm{font-size:.9em;color:#333}
+.pdfwrap{position:fixed;left:-10000px;top:0}
+.pdfbox{width:794px;background:#fff;direction:rtl}
+.pdfbox .inv2{font-size:16px;padding:15mm 14mm;box-sizing:border-box;width:794px;page-break-inside:auto;break-inside:auto}

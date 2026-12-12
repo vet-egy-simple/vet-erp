@@ -336,11 +336,12 @@ const whHide = p => S.me?.role === 'warehouse' && isBird(p);
 const linesTotal = lines => lines.reduce((s, l) => s + Number(l.qty) * Number(l.price), 0);
 const table = (head, rows, { cls = '', foot = '', max = true } = {}) => `<div class="table-wrap" ${max ? '' : 'style="max-height:none"'}><table class="data-table ${cls}"><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>${foot}`;
 
-function printInvoices(list, { compact = false } = {}) {
+function printInvoices(list, { compact = false, onlyHtml = false } = {}) {
   const paper = compact ? 'A4' : (localStorage.paper || 'A4');
-  let st = $('#page-size'); if (!st) { st = document.createElement('style'); st.id = 'page-size'; document.head.append(st); }
+  if (!onlyHtml) { let st = $('#page-size'); if (!st) { st = document.createElement('style'); st.id = 'page-size'; document.head.append(st); }
   st.textContent = `@page{size:${paper} portrait;margin:0;@top-left{content:""}@top-center{content:""}@top-right{content:""}@bottom-left{content:""}@bottom-center{content:""}@bottom-right{content:""}}`; // من غير هوامش للمتصفح = مفيش لينك ولا تاريخ في الورقة، والهوامش جوه الفاتورة
-  const pa = $('#print-area'); pa.className = paper === 'A4' ? 'a4' : 'a5';
+  }
+  const pa = $('#print-area'); if (!onlyHtml) pa.className = paper === 'A4' ? 'a4' : 'a5';
   // تليفون المحاسب من «السواقين والمناديب والمحاسبين» بالاسم
   // المطابقة بتتجاهل الهمزات والتاء المربوطة والياء، ولو مفيش تطابق كامل بتطابق بالاسم الأول
   const nz = t => String(t || '').replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/\s+/g, ' ').trim();
@@ -365,6 +366,7 @@ function printInvoices(list, { compact = false } = {}) {
       <div class="i2-sp"></div>
       <div class="i2-f"><div class="i2-acc">${accT}: <b>${esc(acc)}</b>${accPhone(acc) ? ` · <b dir="ltr">${esc(accPhone(acc))}</b>` : ''}</div><div class="i2-cm">${esc(C.COMPLAINTS || '')}</div></div></div>`;
   });
+  if (onlyHtml) return html;
   if (!compact) pa.innerHTML = html.join('');
   else { // الفاتورة الصغيرة (لحد 9 أصناف) تتحط اتنين في ورقة A4، والكبيرة لوحدها
     const out = []; let pair = [];
@@ -748,6 +750,38 @@ SCREENS.review = async (el) => {
 };
 
 // ---------- واتساب آخر اليوم: رسالة جاهزة لكل عميل بفاتورته ورصيده (wa.me ببلاش) ----------
+// PDF الفاتورة (نفس شكل الطباعة) ← Supabase Storage بلينك عشوائي طويل مستحيل يتخمن
+// بنرسم الفاتورة بمحرك المتصفح نفسه (SVG foreignObject) عشان العربي يطلع مظبوط، وبعدين jsPDF يجمّع الصفحات
+let _jspdf = null, _css = null, _logo = null;
+const loadJsPDF = () => _jspdf ||= new Promise((ok, no) => { const x = document.createElement('script'); x.src = 'https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js'; x.onload = () => ok(window.jspdf.jsPDF); x.onerror = () => { _jspdf = null; no(new Error('مقدرتش أحمّل أداة الـ PDF، اتأكد من النت')); }; document.head.append(x); });
+const toDataURL = blob => new Promise(r => { const f = new FileReader(); f.onload = () => r(f.result); f.readAsDataURL(blob); });
+async function pageImage(html, W, H) {
+  _css ||= (await (await fetch('css/app.css?v=' + Date.now())).text()).replace(/@import[^;]+;/g, '');
+  _logo ||= await toDataURL(await (await fetch('img/logo.jpg')).blob());
+  const host = document.createElement('div'); host.className = 'pdfwrap';
+  host.innerHTML = `<div class="pdfbox">${html.replace(/src="img\/logo\.jpg"/g, `src="${_logo}"`)}</div>`; document.body.append(host);
+  const node = host.firstElementChild;
+  const xhtml = new XMLSerializer().serializeToString(node);
+  host.remove();
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}"><foreignObject width="100%" height="100%"><div xmlns="http://www.w3.org/1999/xhtml" dir="rtl" style="background:#fff;width:${W}px;height:${H}px;font-family:'Segoe UI',Tahoma,Arial,sans-serif"><style>${_css.replace(/</g, '&lt;')}</style>${xhtml}</div></foreignObject></svg>`;
+  const img = new Image(); img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+  await img.decode();
+  const k = 2, cv = document.createElement('canvas'); cv.width = W * k; cv.height = H * k;
+  const cx = cv.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, cv.width, cv.height); cx.scale(k, k); cx.drawImage(img, 0, 0);
+  return cv.toDataURL('image/jpeg', 0.85);
+}
+async function invoicePdfLink(list) {
+  const jsPDF = await loadJsPDF();
+  const pages = printInvoices(list, { onlyHtml: true });
+  const pdf = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait' });
+  for (let k = 0; k < pages.length; k++) { if (k) pdf.addPage(); pdf.addImage(await pageImage(pages[k], 794, 1123), 'JPEG', 0, 0, 210, 297); }
+  const blob = pdf.output('blob');
+  const rnd = [...crypto.getRandomValues(new Uint8Array(24))].map(b => b.toString(16).padStart(2, '0')).join('');
+  const path = `${today()}/${rnd}.pdf`;
+  const { error } = await sb.storage.from('invoice-pdf').upload(path, blob, { contentType: 'application/pdf', upsert: false });
+  if (error) throw new Error('رفع الـ PDF: ' + error.message);
+  return sb.storage.from('invoice-pdf').getPublicUrl(path).data.publicUrl;
+}
 const waPhone = p => { let d = String(p || '').replace(/[^\d]/g, ''); if (d.startsWith('00')) d = d.slice(2); if (d.startsWith('0')) d = '2' + d; if (d.length === 10 && d.startsWith('1')) d = '20' + d; return d.length >= 11 ? d : ''; };
 SCREENS.wa = async (el) => {
   const d = sessionStorage.waDate || today();
@@ -759,6 +793,20 @@ SCREENS.wa = async (el) => {
     q(sb.from('customer_payments').select('invoice_id,amount').in('invoice_id', ids).eq('status', 'posted'))]) : [[], [], []];
   const groups = [...new Set(invs.map(i => i.customer_id))].map(cid => ({ c: byId(S.customers, cid) || { name: cname(cid) }, invs: invs.filter(i => i.customer_id === cid) }));
   const net = i => linesTotal(lines.filter(l => l.invoice_id === i.id)) - Number(i.discount || 0);
+  const msgShort = (g, link) => { const bal = bals.find(b => b.customer_id === g.c.id);
+    return `مساء الخير يا دكتور ${g.c.name} 🌷
+مع حضراتكم حسابات ${C.COMPANY}.
+
+فاتورة حضرتك ${g.invs.map(i => 'رقم ' + (i.invoice_no || i.id)).join(' و ')} بإجمالي ${money(g.invs.reduce((t, i) => t + net(i), 0))} ج.`
+      + (bal ? `
+رصيد حضرتك الحالي: ${money(bal.balance)} ج` : '') + `
+
+📄 الفاتورة PDF:
+${link}
+
+لو في أي حاجة في الفاتورة، أو أي تعديل أو استفسار، إحنا تحت أمر حضرتك في أي وقت.
+شكرًا لثقتكم 🙏
+${C.COMPLAINTS || ''}`; };
   const msg = g => {
     const parts = g.invs.map(i => { const L = lines.filter(l => l.invoice_id === i.id), paid = pays.filter(p => p.invoice_id === i.id).reduce((t, p) => t + Number(p.amount), 0);
       return `🧾 فاتورة رقم ${i.invoice_no || i.id} بتاريخ ${i.biz_date || d}\n` + L.map(l => `• ${prod(l.product_id)?.name || ''} × ${fmt(l.qty)} = ${money(l.qty * l.price)}`).join('\n')
@@ -775,7 +823,7 @@ SCREENS.wa = async (el) => {
       ${groups.map((g, k) => { const ph = waPhone(g.c.phone), done = sent(g);
         return `<div class="wa-card ${done ? 'done' : ''}" data-k="${k}"><div class="wa-h"><b>${esc(g.c.name)}</b>${done ? badge('approved', 'اتبعت') : ''}</div>
           <div class="muted">${g.invs.map(i => 'فاتورة ' + (i.invoice_no || i.id)).join('، ')} · ${money(g.invs.reduce((t, i) => t + net(i), 0))} ج · <span dir="ltr">${esc(g.c.phone || 'مفيش رقم')}</span></div>
-          <div class="btn-row" style="margin-top:8px">${ph ? `<a class="btn btn-success btn-sm" target="_blank" rel="noopener" data-send="${k}" href="https://wa.me/${ph}?text=${encodeURIComponent(msg(g))}">${ico('phone')} إرسال على الواتس</a>` : `<span class="text-danger">ضيف رقم العميل الأول</span>`}
+          <div class="btn-row" style="margin-top:8px">${ph ? `<button class="btn btn-success btn-sm" data-send="${k}">${ico('phone')} إرسال الفاتورة PDF على الواتس</button>` : `<span class="text-danger">ضيف رقم العميل الأول</span>`}
           <button class="btn btn-ghost btn-sm" data-show="${k}">شوف الرسالة</button></div></div>`; }).join('')}</div>`
       : empty('مفيش فواتير اتعتمدت اليوم ده', '', 'phone')}</div>`;
   $('#wd').onchange = e => { sessionStorage.waDate = e.target.value; route(); };
@@ -784,7 +832,16 @@ SCREENS.wa = async (el) => {
   el.onclick = async e => {
     const sh = e.target.closest('[data-show]'); if (sh) return modal({ title: 'الرسالة', body: `<pre style="white-space:pre-wrap;font-family:inherit;margin:0">${esc(msg(groups[+sh.dataset.show]))}</pre>` });
     const a = e.target.closest('[data-send]'); if (!a) return;
-    const g = groups[+a.dataset.send];
+    const g = groups[+a.dataset.send], ph = waPhone(g.c.phone);
+    const w = window.open('', '_blank');   // بنفتح التاب فورًا عشان المتصفح ميمنعهوش، وبعدين نوديه للواتس
+    let link;
+    try { a.disabled = true; a.textContent = 'بجهّز الـ PDF...';
+      const full = await fetchInvoices(g.invs.map(i => i.id));
+      link = await invoicePdfLink(full);
+    } catch (err) { w?.close(); a.disabled = false; a.innerHTML = `${ico('phone')} إرسال الفاتورة PDF على الواتس`; return toast(err.message || String(err), 'err'); }
+    const url = `https://wa.me/${ph}?text=${encodeURIComponent(msgShort(g, link))}`;
+    if (w) w.location.href = url; else location.href = url;
+    a.disabled = false; a.innerHTML = `${ico('phone')} إرسال تاني`;
     try { await q(sb.rpc('mark_wa_sent', { p_ids: g.invs.map(i => i.id) })); g.invs.forEach(i => i.wa_sent_at = new Date().toISOString()); } catch (err) { console.warn(err); }
     const card = a.closest('.wa-card'); card.classList.add('done'); if (!card.querySelector('.status-badge')) card.querySelector('.wa-h').insertAdjacentHTML('beforeend', badge('approved', 'اتبعت'));
   };
