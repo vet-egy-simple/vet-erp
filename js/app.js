@@ -779,10 +779,10 @@ async function invoicePdfBlob(list) {
 }
 // الموبايل يقدر يشارك ملفات؟ (أندرويد/آيفون: أيوه — الكمبيوتر غالبًا لأ)
 const canShareFiles = () => { try { return !!navigator.canShare && navigator.canShare({ files: [new File(['x'], 'x.pdf', { type: 'application/pdf' })] }); } catch { return false; } };
-async function invoicePdfLink(list) {
+async function invoicePdfLink(list, fname = 'invoice.pdf') {
   const blob = await invoicePdfBlob(list);
   const rnd = [...crypto.getRandomValues(new Uint8Array(24))].map(b => b.toString(16).padStart(2, '0')).join('');
-  const path = `${today()}/${rnd}.pdf`;
+  const path = `${today()}/${rnd}/${fname}`;   // اسم الملف مفهوم والفولدر عشوائي محدش يخمّنه
   const { error } = await sb.storage.from('invoice-pdf').upload(path, blob, { contentType: 'application/pdf', upsert: false });
   if (error) throw new Error('رفع الـ PDF: ' + error.message);
   return sb.storage.from('invoice-pdf').getPublicUrl(path).data.publicUrl;
@@ -807,7 +807,7 @@ SCREENS.wa = async (el) => {
       + (bal ? `
 رصيد حضرتك الحالي: ${money(bal.balance)} ج` : '') + `
 
-📄 الفاتورة PDF:
+الفاتورة PDF (دوس على اللينك تفتح):
 ${link}
 
 لو في أي حاجة في الفاتورة، أو أي تعديل أو استفسار، إحنا تحت أمر حضرتك في أي وقت.
@@ -829,12 +829,12 @@ ${C.COMPLAINTS || ''}`; };
   const left = groups.filter(g => !sent(g)).length;
   el.innerHTML = `<div class="page-header"><h2>واتساب آخر اليوم</h2><input type="date" id="wd" value="${d}" style="width:170px"><span class="sp"></span>
       <div class="meta"><span>${groups.length} عميل</span><span class="text-warning">${left} لسه متبعتلهمش</span></div></div>
-    <div class="alert alert-info" style="margin-bottom:12px">العميل اللي ليه رقم: دوسة واحدة، الفاتورة PDF بتنزل على الجهاز وشات العميل بيفتح على طول بالرسالة، دوس 📎 واختار الملف من التنزيلات.${share ? ' العميل اللي ملوش رقم: «جهّز الفاتورة» وبعدين «ابعت PDF» واختار واتساب والعميل بإيدك.' : ''}</div>
+    <div class="alert alert-info" style="margin-bottom:12px">العميل اللي ليه رقم: دوسة واحدة، شاته بيفتح على طول والرسالة فيها لينك الفاتورة، العميل يدوس عليه تفتحله PDF. دوس إرسال وخلاص.${share ? ' العميل اللي ملوش رقم: «جهّز الفاتورة» وبعدين «ابعت PDF» واختار واتساب والعميل بإيدك.' : ''}</div>
     <div class="page-section">${groups.length ? `<label style="display:flex;gap:6px;align-items:center;margin-bottom:10px"><input type="checkbox" id="wl" ${sessionStorage.waLeft === '1' ? 'checked' : ''}> اللي لسه متبعتلهمش بس</label><div class="wa-list">
       ${groups.map((g, k) => { const ph = waPhone(g.c.phone), done = sent(g);
         return `<div class="wa-card ${done ? 'done' : ''}" data-k="${k}"><div class="wa-h"><b>${esc(g.c.name)}</b>${done ? badge('approved', 'اتبعت') : ''}</div>
           <div class="muted">${g.invs.map(i => 'فاتورة ' + (i.invoice_no || i.id)).join('، ')} · ${money(g.invs.reduce((t, i) => t + net(i), 0))} ج · <span dir="ltr">${esc(g.c.phone || 'مفيش رقم')}</span></div>
-          <div class="btn-row" style="margin-top:8px">${ph ? `<button class="btn btn-success btn-sm" data-send="${k}">${ico('phone')} ابعت PDF على رقمه</button>` : share ? `<button class="btn btn-success btn-sm" data-send="${k}">${ico('file')} جهّز الفاتورة PDF</button>` : `<span class="text-danger">ضيف رقم العميل الأول</span>`}
+          <div class="btn-row" style="margin-top:8px">${ph ? `<button class="btn btn-success btn-sm" data-send="${k}">${ico('phone')} ابعت الفاتورة على رقمه</button>` : share ? `<button class="btn btn-success btn-sm" data-send="${k}">${ico('file')} جهّز الفاتورة PDF</button>` : `<span class="text-danger">ضيف رقم العميل الأول</span>`}
           <button class="btn btn-ghost btn-sm" data-show="${k}">شوف الرسالة</button></div></div>`; }).join('')}</div>`
       : empty('مفيش فواتير اتعتمدت اليوم ده', '', 'phone')}</div>`;
   $('#wd').onchange = e => { sessionStorage.waDate = e.target.value; route(); };
@@ -868,17 +868,26 @@ ${C.COMPLAINTS || ''}`; };
       return;
     }
     if (!ph) return;
-    // العميل ليه رقم: ننزّل الـ PDF على الجهاز ونفتح شاته على طول بالرسالة، والمحاسب يرفق الملف بـ 📎
+    // العميل ليه رقم: دوسة واحدة، الـ PDF بيترفع ويتفتح شاته برسالة فيها لينك الفاتورة
     const fname = `invoice-${g.invs.map(i => i.invoice_no || i.id).join('-')}.pdf`;
     const w = window.open('', '_blank');   // بنفتح التاب فورًا عشان المتصفح ميمنعهوش، وبعدين نوديه للواتس
-    try { a.disabled = true; a.textContent = 'بجهّز الـ PDF...';
-      const blob = await invoicePdfBlob(await fetchInvoices(g.invs.map(i => i.id)));
-      const u = URL.createObjectURL(blob), dl = document.createElement('a'); dl.href = u; dl.download = fname; document.body.appendChild(dl); dl.click(); dl.remove(); setTimeout(() => URL.revokeObjectURL(u), 60000);
-    } catch (err) { w?.close(); a.disabled = false; a.innerHTML = `${ico('phone')} ابعت PDF على رقمه`; return toast(err.message || String(err), 'err'); }
-    const url = waUrl(ph, msgFile(g));
+    let full, link;
+    try { a.disabled = true; a.textContent = 'بجهّز الفاتورة...';
+      full = await fetchInvoices(g.invs.map(i => i.id));
+      link = await invoicePdfLink(full, fname);
+    } catch (err) {
+      console.warn(err);
+      // لو الرفع فشل: ننزّل الملف ونفتح الشات، والمحاسب يرفقه بإيده
+      try { if (!full) throw err; saveBlob(await invoicePdfBlob(full), fname); }
+      catch (e2) { w?.close(); a.disabled = false; a.innerHTML = `${ico('phone')} ابعت الفاتورة على رقمه`; return toast(e2.message || String(e2), 'err'); }
+      if (w) w.location.href = waUrl(ph, msgFile(g)); else location.href = waUrl(ph, msgFile(g));
+      a.disabled = false; a.innerHTML = `${ico('phone')} ابعت تاني`;
+      modal({ title: 'اللينك متعملش، فنزّلنا الملف', body: `<p>معرفناش نرفع الفاتورة على السيرفر (${esc(err.message || String(err))}).</p><p>الفاتورة نزلت على الجهاز باسم <b dir="ltr">${esc(fname)}</b>، وشات العميل اتفتح. ارفقها بـ 📎 أو اسحبها جوه الشات.</p>` });
+      return markSent();
+    }
+    const url = waUrl(ph, msgShort(g, link));
     if (w) w.location.href = url; else location.href = url;
     a.disabled = false; a.innerHTML = `${ico('phone')} ابعت تاني`;
-    modal({ title: 'الفاتورة نزلت، فاضل ترفقها', body: `<p>الفاتورة اتنزلت على الجهاز في «التنزيلات» باسم <b dir="ltr">${esc(fname)}</b>.</p><p>شات العميل اتفتح في تاب جديد والرسالة مكتوبة. الواتس مبيسمحش لأي برنامج يرفق الملف لوحده، فـ:</p><ul><li>على الكمبيوتر: اسحب الملف من شريط التنزيلات وارميه جوه الشات، أو دوس 📎 ← مستند واختاره.</li><li>على الموبايل: دوس 📎 ← مستند واختار الملف من التنزيلات.</li></ul><p>وبعدين دوس إرسال.</p>` });
     await markSent();
   };
 };
