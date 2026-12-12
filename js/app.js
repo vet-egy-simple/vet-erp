@@ -135,7 +135,8 @@ const NAV = {
   bookings: [['الحجوزات', [['bookings', 'الحجوزات والسواقين', 'calendar'], ['history', 'سجل الفواتير', 'list']]]],
   accountant: [G.inv, G.money, G.cash, G.rep, ['المخزن', [['stock', 'المخزون', 'box']]], G.master],
   manager: [['الإدارة', [['dash', 'لوحة التحكم', 'home'], ['pricereq', 'اعتماد أسعار الجملة', 'tag']]], G.inv, G.money, G.cash, G.rep, ['المخزن', [['stock', 'المخزون', 'box']]], G.master,
-    ['النظام', [['users', 'المستخدمين', 'key'], ['audit', 'سجل التعديلات', 'clock']]]],
+    ['التصفية', [['close', 'التصفية الشهرية', 'chart'], ['library', 'مكتبة الشهور', 'list']]],
+    ['النظام', [['users', 'المستخدمين', 'key'], ['backup', 'النسخ الاحتياطي', 'db'], ['audit', 'سجل التعديلات', 'clock']]]],
   crm: [['خدمة العملاء', [['crm', 'متابعة العملاء', 'phone']]]],
 };
 const allRoutes = () => NAV[S.me.role].flatMap(g => g[1]);
@@ -1315,7 +1316,7 @@ async function accStatement(id, after) {
 
 // ---------- تقارير الفترة (زي قايمة تقارير البرنامج القديم) ----------
 SCREENS.reports = async (el) => {
-  const tabs = [['sales', 'المبيعات'], ['purch', 'المشتريات'], ['item', 'صنف خلال فترة'], ['cust', 'عميل خلال فترة'], ['top', 'أكثر الأصناف والعملاء'], ...(isMgr() ? [['profit', 'ربح الفترة']] : [])];
+  const tabs = [['sales', 'المبيعات'], ['purch', 'المشتريات'], ['item', 'صنف خلال فترة'], ['cust', 'عميل خلال فترة'], ['top', 'أكثر الأصناف والعملاء'], ['drivers', 'السواقين'], ...(isMgr() ? [['pitem', 'ربح الأصناف'], ['pcust', 'ربح العملاء'], ['profit', 'ربح الفترة']] : [])];
   let tab = sessionStorage.repTab && tabs.some(t => t[0] === sessionStorage.repTab) ? sessionStorage.repTab : 'sales', html = '', title = '';
   el.innerHTML = `<div class="page-section"><div class="chips" id="rt">${tabs.map(([k, v]) => `<button class="chip" data-t="${k}">${v}</button>`).join('')}</div>
     <div class="row" style="align-items:flex-end"><div class="form-group"><label>من</label><input type="date" id="r1" value="${today().slice(0, 8)}01"></div><div class="form-group"><label>إلى</label><input type="date" id="r2" value="${today()}"></div>
@@ -1367,6 +1368,33 @@ SCREENS.reports = async (el) => {
       invs.forEach(i => { const v = linesTotal(ls.filter(l => l.invoice_id === i.id)) - i.discount; const o = Cu.get(i.customer_id) || { v: 0, n: 0 }; o.v += v; o.n++; Cu.set(i.customer_id, o); });
       html = `<div class="cols-2"><div><div class="section-title">أكثر الأصناف</div>${table('<th>م</th><th>الصنف</th><th class="n">الكمية</th><th class="n">القيمة</th>', [...P].sort((x, y) => y[1].v - x[1].v).slice(0, 30).map(([k, o], i) => `<tr><td class="idx">${i + 1}</td><td>${esc(prod(k)?.name)}</td><td class="n">${fmt(o.q)}</td><td class="n">${money(o.v)}</td></tr>`).join(''), { max: false })}</div>
         <div><div class="section-title">أكثر العملاء</div>${table('<th>م</th><th>العميل</th><th class="n">الفواتير</th><th class="n">القيمة</th>', [...Cu].sort((x, y) => y[1].v - x[1].v).slice(0, 30).map(([k, o], i) => `<tr><td class="idx">${i + 1}</td><td>${esc(cname(k))}</td><td class="n">${o.n}</td><td class="n">${money(o.v)}</td></tr>`).join(''), { max: false })}</div></div>`;
+    } else if (tab === 'pitem' || tab === 'pcust') {
+      const { invs, ls } = await sales(a, b); const M = new Map(), inv = new Map(invs.map(i => [i.id, i]));
+      ls.forEach(l => { const k = tab === 'pitem' ? l.product_id : inv.get(l.invoice_id)?.customer_id; const o = M.get(k) || { q: 0, v: 0, c: 0, inv: new Set() };
+        o.q += Number(l.qty); o.v += l.qty * l.price; o.c += l.qty * Number(l.cost || 0); o.inv.add(l.invoice_id); M.set(k, o); });
+      if (tab === 'pcust') invs.forEach(i => { const o = M.get(i.customer_id); if (o) o.v -= Number(i.discount || 0); });
+      const rows = [...M].sort((x, y) => (y[1].v - y[1].c) - (x[1].v - x[1].c)); const T = rows.reduce((t, [, o]) => ({ v: t.v + o.v, c: t.c + o.c }), { v: 0, c: 0 });
+      html = `<div class="alert alert-info">المكسب هنا = سعر البيع − سعر الجملة وقت البيع، لكل ${tab === 'pitem' ? 'صنف' : 'عميل'}.</div>` + table(`<th>م</th><th>${tab === 'pitem' ? 'الصنف' : 'العميل'}</th>${tab === 'pitem' ? '<th class="n">الكمية</th>' : '<th class="n">الفواتير</th>'}<th class="n">المبيعات</th><th class="n">التكلفة</th><th class="n">المكسب</th><th class="n">%</th>`,
+        rows.map(([k, o], i) => { const pr = o.v - o.c; return `<tr><td class="idx">${i + 1}</td><td>${esc(tab === 'pitem' ? prod(k)?.name : cname(k))}</td><td class="n">${tab === 'pitem' ? fmt(o.q) : o.inv.size}</td><td class="n">${money(o.v)}</td><td class="n">${money(o.c)}</td><td class="n ${pr < 0 ? 'text-danger' : 'text-success'}"><b>${money(pr)}</b></td><td class="n">${o.v ? (pr / o.v * 100).toFixed(1) : '0'}%</td></tr>`; }).join(''),
+        { max: false, foot: `<div class="tbl-foot"><span>${rows.length}</span><span>المبيعات <b class="num">${money(T.v)}</b> · التكلفة <b class="num">${money(T.c)}</b> · المكسب <b class="num">${money(T.v - T.c)}</b></span></div>` });
+    } else if (tab === 'drivers') {
+      const { invs, ls } = await sales(a, b);
+      const pays = await q(sb.from('customer_payments').select('collector_id,amount').eq('status', 'posted').eq('kind', 'payment').gte('pay_date', a).lte('pay_date', b).not('collector_id', 'is', null));
+      const cb = await sb.from('v_account_balance').select('holder_id,kind,balance'); const custody = new Map((cb.data || []).filter(x => x.kind === 'custody').map(x => [x.holder_id, Number(x.balance)]));
+      const D = new Map();
+      invs.forEach(i => { if (!i.driver_id) return; const o = D.get(i.driver_id) || { days: new Set(), cust: new Set(), n: 0, v: 0, birds: 0, coll: 0, byDay: new Map() };
+        const il = ls.filter(l => l.invoice_id === i.id); o.days.add(i.biz_date); o.cust.add(i.customer_id); o.n++; o.v += linesTotal(il) - Number(i.discount || 0);
+        o.birds += il.filter(l => prod(l.product_id)?.kind === 'طيور').reduce((x, l) => x + Number(l.qty), 0);
+        const dd = o.byDay.get(i.biz_date) || []; dd.push({ c: i.customer_id, items: il.map(l => `${prod(l.product_id)?.name} ${fmt(l.qty)}`).join('، ') }); o.byDay.set(i.biz_date, dd); D.set(i.driver_id, o); });
+      pays.forEach(p => { const o = D.get(p.collector_id); if (o) o.coll += Number(p.amount); else D.set(p.collector_id, { days: new Set(), cust: new Set(), n: 0, v: 0, birds: 0, coll: Number(p.amount), byDay: new Map() }); });
+      const rows = [...D].sort((x, y) => y[1].v - x[1].v);
+      html = `<div class="alert alert-info">«حمّل / نافق / رجّع / عجز» هيظهروا هنا لما نعمل شاشة تحميل الكتاكيت الصبح على السواقين.</div>` + table('<th>السواق</th><th class="n">أيام الشغل</th><th class="n">المكاتب</th><th class="n">الفواتير</th><th class="n">طيور اتباعت</th><th class="n">قيمة المبيعات</th><th class="n">حصّل</th><th class="n">معاه دلوقتي (عهدة)</th>',
+        rows.map(([k, o]) => `<tr class="click" data-drv="${k}"><td><b>${esc(pname(k))}</b></td><td class="n">${o.days.size}</td><td class="n">${o.cust.size}</td><td class="n">${o.n}</td><td class="n">${fmt(o.birds)}</td><td class="n">${money(o.v)}</td><td class="n">${money(o.coll)}</td><td class="n">${custody.has(+k) ? money(custody.get(+k)) : '—'}</td></tr>`).join(''), { max: false })
+        + `<div id="drvd" style="margin-top:12px"></div>`;
+      $('#rr').innerHTML = html;
+      $('#rr').onclick = e => { const tr = e.target.closest('[data-drv]'); if (!tr) return; const o = D.get(+tr.dataset.drv);
+        $('#drvd').innerHTML = `<div class="section-title">راح فين يوم إيه: ${esc(pname(+tr.dataset.drv))}</div>` + table('<th>اليوم</th><th>العميل</th><th>الأصناف</th>', [...o.byDay].sort().flatMap(([d, xs]) => xs.map(x => `<tr><td class="num">${d}</td><td>${esc(cname(x.c))}</td><td><small>${esc(x.items)}</small></td></tr>`)).join(''), { max: false }); };
+      return;
     } else if (tab === 'profit') {
       const [{ invs, ls }, { ps, ls: pl }, ex] = await Promise.all([sales(a, b), purch(a, b), q(sb.from('expenses').select('amount,item_id').eq('status', 'posted').gte('exp_date', a).lte('exp_date', b))]);
       const sale = invs.reduce((x, i) => x + linesTotal(ls.filter(l => l.invoice_id === i.id)) - i.discount, 0);
@@ -1383,6 +1411,151 @@ SCREENS.reports = async (el) => {
   $('#rgo').onclick = run;
   $('#rpr').onclick = () => html && printReport(title, `من ${$('#r1').value} إلى ${$('#r2').value}`, $('#rr').innerHTML);
   sync(); if (!['item', 'cust'].includes(tab)) run(); else $('#rr').innerHTML = empty(tab === 'item' ? 'اختار الصنف واضغط عرض' : 'اختار العميل واضغط عرض');
+};
+
+// =====================================================================
+// التصفية الشهرية (المدير): ربح وخسارة الشهر + توزيع الأرباح + قفل الشهر
+// =====================================================================
+const monthEnd = m => { const d = new Date(m + 'T12:00:00Z'); d.setUTCMonth(d.getUTCMonth() + 1); d.setUTCDate(0); return d.toISOString().slice(0, 10); };
+const monthName = m => new Date(m + 'T12:00:00Z').toLocaleDateString('ar-EG', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+async function computeMonth(m) {
+  const a = m, b = monthEnd(m);
+  const [invs, ps, ex, disc, rules] = await Promise.all([
+    q(sb.from('invoices').select('id,biz_date,discount,customer_id,driver_id').eq('status', 'approved').gte('biz_date', a).lte('biz_date', b).limit(20000)),
+    q(sb.from('purchases').select('id,purchase_date,discount,supplier_id').eq('status', 'posted').gte('purchase_date', a).lte('purchase_date', b)),
+    q(sb.from('expenses').select('exp_date,item_id,amount,vehicle_id').eq('status', 'posted').gte('exp_date', a).lte('exp_date', b)),
+    q(sb.from('customer_payments').select('pay_date,amount').eq('status', 'posted').eq('kind', 'discount').gte('pay_date', a).lte('pay_date', b)),
+    q(sb.from('profit_rules').select('*').eq('active', true).order('sort').order('id'))]);
+  const chunk = async (t, col, ids, sel) => { const out = []; for (let i = 0; i < ids.length; i += 300) out.push(...await q(sb.from(t).select(sel).in(col, ids.slice(i, i + 300)))); return out; };
+  const ls = (await chunk('invoice_lines', 'invoice_id', invs.map(i => i.id), 'invoice_id,product_id,qty,price,cost,active')).filter(l => l.active);
+  const pl = await chunk('purchase_lines', 'purchase_id', ps.map(p => p.id), 'purchase_id,qty,cost');
+  const items = await q(sb.from('expense_items').select('id,name'));
+  const days = new Map(), day = d => days.get(d) || days.set(d, { d, sales: 0, purch: 0, exp: 0 }).get(d);
+  const invTot = new Map(); ls.forEach(l => invTot.set(l.invoice_id, (invTot.get(l.invoice_id) || 0) + l.qty * l.price));
+  invs.forEach(i => day(i.biz_date).sales += (invTot.get(i.id) || 0) - Number(i.discount || 0));
+  ps.forEach(p => day(p.purchase_date).purch += pl.filter(l => l.purchase_id === p.id).reduce((x, l) => x + l.qty * l.cost, 0) - Number(p.discount || 0));
+  const expBy = new Map(); ex.forEach(e => { day(e.exp_date).exp += Number(e.amount); const n = items.find(i => i.id === e.item_id)?.name || '—'; expBy.set(n, (expBy.get(n) || 0) + Number(e.amount)); });
+  disc.forEach(d => { day(d.pay_date).exp += Number(d.amount); expBy.set('خصومات للعملاء', (expBy.get('خصومات للعملاء') || 0) + Number(d.amount)); });
+  const itemsBy = new Map(); ls.forEach(l => { const o = itemsBy.get(l.product_id) || { name: prod(l.product_id)?.name || '#' + l.product_id, q: 0, v: 0, c: 0 }; o.q += Number(l.qty); o.v += l.qty * l.price; o.c += l.qty * Number(l.cost || 0); itemsBy.set(l.product_id, o); });
+  const T = [...days.values()].reduce((t, x) => ({ sales: t.sales + x.sales, purch: t.purch + x.purch, exp: t.exp + x.exp }), { sales: 0, purch: 0, exp: 0 });
+  const cost = ls.reduce((x, l) => x + l.qty * Number(l.cost || 0), 0);
+  return { month: m, from: a, to: b, computed_at: new Date().toISOString(), invoices: invs.length, purchases: ps.length,
+    totals: { ...T, gross: T.sales - T.purch, net: T.sales - T.purch - T.exp, cost, goodsProfit: T.sales - cost },
+    daily: [...days.values()].sort((x, y) => x.d.localeCompare(y.d)), expenses: [...expBy].sort((x, y) => y[1] - x[1]).map(([name, v]) => ({ name, v })),
+    items: [...itemsBy.values()].sort((x, y) => y.v - x.v), adjustments: [], rules: rules.map(r => ({ name: r.name, pct: Number(r.pct), rem: r.is_remainder })) };
+}
+// توزيع الأرباح: كل بند بنسبته من الصافي بعد الإضافات، والباقي بالتساوي على بنود «الباقي»
+function distribute(D) {
+  const base = D.totals.net + (D.adjustments || []).reduce((x, a) => x + Number(a.v || 0), 0);
+  const fixed = D.rules.filter(r => !r.rem).map(r => ({ name: r.name, pct: r.pct, v: base * r.pct / 100 }));
+  const rest = base - fixed.reduce((x, r) => x + r.v, 0), rem = D.rules.filter(r => r.rem);
+  return { base, rows: [...fixed, ...rem.map(r => ({ name: r.name, pct: null, v: rem.length ? rest / rem.length : 0 }))], rest };
+}
+function renderMonth(D, { editable = false } = {}) {
+  const t = D.totals, dist = distribute(D);
+  const k = (lb, v, cls = '') => `<div class="stat-card ${cls}"><span class="lb">${lb}</span><span class="v">${money(v)}</span></div>`;
+  return `<div class="stats">${k('المبيعات', t.sales, 's-ok')}${k('المشتريات', t.purch, 's-warn')}${k('مجمل الربح (بيع − شراء)', t.gross, 's-info')}${k('المصروفات', t.exp, 's-danger')}${k('صافي الربح', t.net, t.net < 0 ? 's-danger' : 's-ok')}</div>
+    <div class="alert alert-info">للمقارنة: مكسب البضاعة اللي اتباعت فعلًا (بيع − تكلفتها) = <b class="num">${money(t.goodsProfit)}</b> · ${D.invoices} فاتورة بيع · ${D.purchases} فاتورة شراء</div>
+    <div class="cols-2"><div class="page-section"><div class="section-title">قائمة الدخل</div>
+      ${table('<th>البند</th><th class="n">المبلغ</th>', `<tr><td>المبيعات</td><td class="n">${money(t.sales)}</td></tr><tr><td>(−) المشتريات</td><td class="n">${money(t.purch)}</td></tr><tr><td><b>مجمل الربح</b></td><td class="n"><b>${money(t.gross)}</b></td></tr>
+        ${D.expenses.map(e => `<tr><td>(−) ${esc(e.name)}</td><td class="n">${money(e.v)}</td></tr>`).join('')}<tr><td><b>صافي الربح</b></td><td class="n"><b>${money(t.net)}</b></td></tr>
+        ${(D.adjustments || []).map((a, i) => `<tr><td>(${a.v < 0 ? '−' : '+'}) ${esc(a.name)}${editable ? ` <button class="icon-btn" data-adel="${i}">${ico('x')}</button>` : ''}</td><td class="n">${money(Math.abs(a.v))}</td></tr>`).join('')}
+        <tr><td><b>الصافي للتوزيع</b></td><td class="n"><b>${money(dist.base)}</b></td></tr>`, { max: false })}
+      ${editable ? `<div class="row" style="margin-top:8px;align-items:flex-end"><div class="form-group" style="flex:2"><label>إضافة يدوية (زي أرباح أمان)</label><input id="adn" placeholder="البيان"></div><div class="form-group"><label>المبلغ (+ أو −)</label><input id="adv" type="number"></div><div class="form-group" style="flex:0"><button class="btn btn-secondary" id="adadd">إضافة</button></div></div>` : ''}</div>
+    <div class="page-section"><div class="section-title">توزيع الأرباح</div>
+      ${dist.rows.length ? table('<th>البند / الشريك</th><th class="n">النسبة</th><th class="n">المبلغ</th>', dist.rows.map(r => `<tr><td>${esc(r.name)}</td><td class="n">${r.pct == null ? 'من الباقي' : r.pct + '%'}</td><td class="n"><b>${money(r.v)}</b></td></tr>`).join(''), { max: false })
+        : empty('مفيش قواعد توزيع', editable ? 'ضيفها من «قواعد التوزيع» تحت' : '')}</div></div>
+    <div class="cols-2"><div class="page-section"><div class="section-title">المصروفات بالبنود</div>${table('<th>البند</th><th class="n">المبلغ</th><th class="n">%</th>', D.expenses.map(e => `<tr><td>${esc(e.name)}</td><td class="n">${money(e.v)}</td><td class="n">${t.exp ? (e.v / t.exp * 100).toFixed(1) : 0}%</td></tr>`).join(''), { max: false })}</div>
+      <div class="page-section"><div class="section-title">المبيعات بالأصناف</div>${table('<th>الصنف</th><th class="n">الكمية</th><th class="n">المبيعات</th><th class="n">المكسب</th>', D.items.slice(0, 40).map(i => `<tr><td>${esc(i.name)}</td><td class="n">${fmt(i.q)}</td><td class="n">${money(i.v)}</td><td class="n">${money(i.v - i.c)}</td></tr>`).join(''))}</div></div>
+    <div class="page-section"><div class="section-title">الحركة اليومية</div>${table('<th>اليوم</th><th class="n">المبيعات</th><th class="n">المشتريات</th><th class="n">المصروفات</th><th class="n">ربح اليوم</th>',
+      D.daily.map(x => `<tr><td class="num">${x.d}</td><td class="n">${money(x.sales)}</td><td class="n">${money(x.purch)}</td><td class="n">${money(x.exp)}</td><td class="n ${x.sales - x.purch - x.exp < 0 ? 'text-danger' : ''}">${money(x.sales - x.purch - x.exp)}</td></tr>`).join(''),
+      { max: false, foot: `<div class="tbl-foot"><span>${D.daily.length} يوم</span><span>الصافي <b class="num">${money(t.net)}</b></span></div>` })}</div>`;
+}
+// Excel (ملف بكذا شيت يفتح في Excel)
+function exportExcel(name, sheets) {
+  const x = v => String(v ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const cell = v => typeof v === 'number' ? `<Cell><Data ss:Type="Number">${Math.round(v * 100) / 100}</Data></Cell>` : `<Cell><Data ss:Type="String">${x(v)}</Data></Cell>`;
+  const xml = `<?xml version="1.0" encoding="UTF-8"?><?mso-application progid="Excel.Sheet"?><Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">` +
+    sheets.map(sh => `<Worksheet ss:Name="${x(sh.name).slice(0, 30)}" ss:RightToLeft="1"><Table>${sh.rows.map(r => `<Row>${r.map(cell).join('')}</Row>`).join('')}</Table><WorksheetOptions xmlns="urn:schemas-microsoft-com:office:excel"><DisplayRightToLeft/></WorksheetOptions></Worksheet>`).join('') + `</Workbook>`;
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([xml], { type: 'application/vnd.ms-excel' })); a.download = name + '.xls'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+function monthSheets(D) {
+  const t = D.totals, dist = distribute(D);
+  return [{ name: 'الملخص', rows: [['البند', 'المبلغ'], ['المبيعات', t.sales], ['المشتريات', t.purch], ['مجمل الربح', t.gross], ...D.expenses.map(e => ['(−) ' + e.name, e.v]), ['صافي الربح', t.net], ...(D.adjustments || []).map(a => [a.name, a.v]), ['الصافي للتوزيع', dist.base]] },
+    { name: 'توزيع الأرباح', rows: [['البند', 'النسبة', 'المبلغ'], ...dist.rows.map(r => [r.name, r.pct == null ? 'من الباقي' : r.pct + '%', r.v])] },
+    { name: 'يومي', rows: [['اليوم', 'المبيعات', 'المشتريات', 'المصروفات', 'ربح اليوم'], ...D.daily.map(x => [x.d, x.sales, x.purch, x.exp, x.sales - x.purch - x.exp])] },
+    { name: 'الأصناف', rows: [['الصنف', 'الكمية', 'المبيعات', 'التكلفة', 'المكسب'], ...D.items.map(i => [i.name, i.q, i.v, i.c, i.v - i.c])] },
+    { name: 'المصروفات', rows: [['البند', 'المبلغ'], ...D.expenses.map(e => [e.name, e.v])] }];
+}
+SCREENS.close = async (el) => {
+  const cur = today().slice(0, 8) + '01', prev = addDays(cur, -1).slice(0, 8) + '01';
+  let m = sessionStorage.closeMonth || prev;
+  const closes = await q(sb.from('month_closes').select('month,status'));
+  const rules = await q(sb.from('profit_rules').select('*').order('sort').order('id'));
+  const st = closes.find(c => c.month === m)?.status;
+  el.innerHTML = `<div class="page-section"><div class="row" style="align-items:flex-end"><div class="form-group" style="flex:0 0 200px"><label>الشهر</label><input type="month" id="cm" value="${m.slice(0, 7)}"></div>
+    <div class="form-group" style="flex:2">${st === 'closed' ? `<div class="alert alert-info" style="margin:0">الشهر ده مقفول ومحفوظ في المكتبة. أي تعديل عليه ممنوع لحد ما تفتحه.</div>` : m >= cur ? `<div class="alert alert-warn" style="margin:0">الشهر لسه مخلصش؛ الأرقام لحد النهارده ومينفعش يتقفل.</div>` : ''}</div>
+    <span style="flex:1"></span><button class="btn btn-info" id="cpr" style="flex:0 0 auto">${ico('print')} طباعة</button><button class="btn btn-secondary" id="cxl" style="flex:0 0 auto">Excel</button>
+    ${st === 'closed' ? `<button class="btn btn-danger" id="creo" style="flex:0 0 auto">إعادة فتح الشهر</button>` : m < cur ? `<button class="btn btn-success" id="cclose" style="flex:0 0 auto">${ico('check')} قفل الشهر وحفظه</button>` : ''}</div></div>
+    <div id="cbody"><div class="loading">جاري حساب الشهر...</div></div>
+    <div class="page-section"><div class="section-title">قواعد توزيع الأرباح <small>(بتتطبق على أي شهر لسه ماتقفلش)</small></div>
+      ${table('<th>البند / الشريك</th><th>النسبة %</th><th>من الباقي بالتساوي</th><th>الترتيب</th><th>شغال</th><th></th>', rules.map(r => `<tr data-rid="${r.id}"><td><input data-k="name" value="${esc(r.name)}"></td><td><input data-k="pct" type="number" value="${r.pct}" style="width:90px"></td><td><input type="checkbox" data-k="is_remainder" ${r.is_remainder ? 'checked' : ''}></td><td><input data-k="sort" type="number" value="${r.sort}" style="width:70px"></td><td><input type="checkbox" data-k="active" ${r.active ? 'checked' : ''}></td><td><button class="btn btn-secondary btn-sm" data-rsv>حفظ</button></td></tr>`).join('')
+        + `<tr id="rnew"><td><input data-k="name" placeholder="مثلًا: تطوير"></td><td><input data-k="pct" type="number" value="0" style="width:90px"></td><td><input type="checkbox" data-k="is_remainder"></td><td><input data-k="sort" type="number" value="${rules.length + 1}" style="width:70px"></td><td></td><td><button class="btn btn-primary btn-sm" data-radd>إضافة</button></td></tr>`, { max: false })}
+      <p class="muted" style="font-size:12.5px">كل بند بنسبته من «الصافي للتوزيع». البنود اللي عليها علامة «من الباقي» بيتقسم عليها اللي فضل بالتساوي (زي المناصفة بين الشريكين).</p></div>`;
+  const D = await computeMonth(m); D.adjustments = JSON.parse(sessionStorage['adj_' + m] || '[]');
+  const draw = () => { $('#cbody').innerHTML = renderMonth(D, { editable: st !== 'closed' }); };
+  draw();
+  $('#cm').onchange = e => { sessionStorage.closeMonth = e.target.value + '-01'; SCREENS.close(el); };
+  $('#cpr').onclick = () => printReport('التصفية الشهرية: ' + monthName(m), `من ${D.from} إلى ${D.to}`, $('#cbody').innerHTML);
+  $('#cxl').onclick = () => exportExcel('تصفية ' + m.slice(0, 7), monthSheets(D));
+  if ($('#cclose')) $('#cclose').onclick = async e => {
+    if (!(await ask('قفل الشهر', `هيتحفظ ${monthName(m)} في مكتبة الشهور بالأرقام دي، و<b>أي حركة أو إلغاء بتاريخ في الشهر ده هيتمنع</b> لحد ما تفتحه تاني. صافي الربح <b class="num">${money(D.totals.net)}</b>.`, { ok: 'اقفل الشهر' }))) return;
+    await busy(e.currentTarget, async () => { await q(sb.rpc('close_month', { p_month: m, p_data: D, p_notes: null })); sessionStorage.removeItem('adj_' + m); toast('اتقفل الشهر واتحفظ في المكتبة'); SCREENS.close(el); });
+  };
+  if ($('#creo')) $('#creo').onclick = async () => { const r = await ask('إعادة فتح الشهر', 'الشهر هيتفتح للتعديل. لما تخلص اقفله تاني عشان النسخة في المكتبة تتحدث. اكتب السبب:', { ok: 'افتح الشهر', danger: true, input: 'السبب' }); if (!r) return;
+    await q(sb.rpc('reopen_month', { p_month: m, p_reason: r })); toast('اتفتح الشهر'); SCREENS.close(el); };
+  el.addEventListener('click', async e => {
+    if (e.target.closest('#adadd')) { const n = $('#adn').value.trim(), v = Number($('#adv').value); if (!n || !v) return toast('اكتب البيان والمبلغ', 'err'); D.adjustments.push({ name: n, v }); sessionStorage['adj_' + m] = JSON.stringify(D.adjustments); draw(); return; }
+    const ad = e.target.closest('[data-adel]'); if (ad) { D.adjustments.splice(+ad.dataset.adel, 1); sessionStorage['adj_' + m] = JSON.stringify(D.adjustments); draw(); return; }
+    const tr = e.target.closest('tr'); if (!tr || !e.target.closest('[data-rsv],[data-radd]')) return;
+    const o = {}; $$('[data-k]', tr).forEach(i => o[i.dataset.k] = i.type === 'checkbox' ? i.checked : i.type === 'number' ? Number(i.value) : i.value.trim());
+    if (!o.name) return toast('اكتب الاسم', 'err');
+    await busy(e.target.closest('button'), async () => { await q(tr.id === 'rnew' ? sb.from('profit_rules').insert(o) : sb.from('profit_rules').update(o).eq('id', +tr.dataset.rid)); toast('اتحفظ'); SCREENS.close(el); });
+  });
+};
+
+// ---------- مكتبة الشهور ----------
+SCREENS.library = async (el) => {
+  const rows = await q(sb.from('month_closes').select('*').order('month', { ascending: false }));
+  el.innerHTML = `<div class="page-section"><div class="section-title">الشهور المقفولة</div>
+    ${rows.length ? `<div class="stats">${rows.map(r => `<div class="stat-card click ${r.status === 'closed' ? 's-ok' : 's-warn'}" data-m="${r.month}"><span class="lb">${monthName(r.month)} ${r.status === 'closed' ? '' : '(مفتوح للتعديل)'}</span><span class="v">${money(r.data?.totals?.net)}</span><span class="d">صافي الربح · اتقفل ${dt(r.closed_at)}</span></div>`).join('')}</div>`
+      : empty('لسه مفيش شهور مقفولة', 'من «التصفية الشهرية» اختار الشهر واضغط «قفل الشهر وحفظه»', 'list')}</div><div id="lb"></div>`;
+  el.onclick = e => { const c = e.target.closest('[data-m]'); if (!c) return; const r = rows.find(x => x.month === c.dataset.m), D = r.data;
+    $$('[data-m]', el).forEach(x => x.classList.toggle('on', x === c));
+    $('#lb').innerHTML = `<div class="page-header"><h2>${monthName(r.month)}</h2>${r.status === 'closed' ? badge('approved', 'مقفول') : badge('pending', 'اتفتح: ' + (r.reopen_reason || ''))}<span class="sp"></span>
+      <button class="btn btn-info" id="lpr">${ico('print')} طباعة</button><button class="btn btn-secondary" id="lxl">Excel</button></div><div id="lbody">${renderMonth(D)}</div>`;
+    $('#lpr').onclick = () => printReport('التصفية الشهرية: ' + monthName(r.month), `من ${D.from} إلى ${D.to} · محفوظة ${dt(r.closed_at)}`, $('#lbody').innerHTML);
+    $('#lxl').onclick = () => exportExcel('تصفية ' + r.month.slice(0, 7), monthSheets(D)); };
+};
+
+// ---------- النسخ الاحتياطي على درايف ----------
+SCREENS.backup = async (el) => {
+  const { data: at } = await sb.rpc('backup_key_set_at');
+  el.innerHTML = `<div class="page-section"><div class="section-title">${ico('db')} النسخ الاحتياطي على جوجل درايف</div>
+    <p>كل ليلة الساعة 11:30 بيتعمل على درايف بتاعك فولدر «برنامج الحسابات»، وجواه فولدر بتاريخ اليوم فيه <b>نسخة احتياطية كاملة</b> و<b>فواتير اليوم PDF</b>. ولو مساحة درايف عدّت 70% بيجيلك إيميل.</p>
+    <div class="alert ${at ? 'alert-info' : 'alert-warn'}">${at ? 'مفتاح النسخ الاحتياطي متعمل ' + dt(at) : 'لسه مفيش مفتاح نسخ احتياطي'}</div>
+    <button class="btn btn-primary" id="bk">${at ? 'عمل مفتاح جديد (القديم هيبطل)' : 'عمل مفتاح النسخ الاحتياطي'}</button><div id="bkout" style="margin-top:12px"></div></div>`;
+  $('#bk').onclick = async e => {
+    if (at && !(await ask('مفتاح جديد', 'السكربت اللي على درايف هيقف لحد ما تحط المفتاح الجديد فيه. تكمل؟', { ok: 'كمل', danger: true }))) return;
+    await busy(e.currentTarget, async () => {
+      const key = [...crypto.getRandomValues(new Uint8Array(24))].map(b => b.toString(16).padStart(2, '0')).join('');
+      const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key)))].map(b => b.toString(16).padStart(2, '0')).join('');
+      await q(sb.rpc('set_backup_key_hash', { p_hash: hash }));
+      $('#bkout').innerHTML = `<div class="alert alert-warn">انسخ المفتاح ده دلوقتي وحطه في سكربت جوجل (خصائص النص البرمجي ← BACKUP_KEY). <b>مش هيظهر تاني</b>، والبرنامج مش بيحفظه.</div>
+        <div class="row"><input id="bkv" value="${key}" readonly dir="ltr" style="font-family:monospace"><button class="btn btn-secondary" id="bkc" style="flex:0 0 auto">نسخ</button></div>`;
+      $('#bkc').onclick = async () => { try { await navigator.clipboard.writeText(key); toast('اتنسخ'); } catch { $('#bkv').select(); } };
+    });
+  };
 };
 
 // ---------- المدير: اعتماد أسعار الجملة ----------
