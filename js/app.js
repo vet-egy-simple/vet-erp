@@ -291,7 +291,7 @@ const table = (head, rows, { cls = '', foot = '', max = true } = {}) => `<div cl
 function printInvoices(list, { compact = false } = {}) {
   const paper = compact ? 'A4' : (localStorage.paper || 'A4');
   let st = $('#page-size'); if (!st) { st = document.createElement('style'); st.id = 'page-size'; document.head.append(st); }
-  st.textContent = `@page{size:${paper} portrait;margin:${paper === 'A4' ? '12mm' : '9mm'}}`;
+  st.textContent = `@page{size:${paper} portrait;margin:0}`; // من غير هوامش للمتصفح = مفيش لينك ولا تاريخ في الورقة، والهوامش جوه الفاتورة
   const pa = $('#print-area'); pa.className = paper === 'A4' ? 'a4' : 'a5';
   // تليفون المحاسب من «السواقين والمناديب والمحاسبين» بالاسم
   // المطابقة بتتجاهل الهمزات والتاء المربوطة والياء، ولو مفيش تطابق كامل بتطابق بالاسم الأول
@@ -305,9 +305,9 @@ function printInvoices(list, { compact = false } = {}) {
     const sub = linesTotal(lines), net = sub - (inv.discount || 0), c = byId(S.customers, inv.customer_id) || {}, acc = inv.approver_name || uname(inv.created_by) || '', accT = inv.approver_name ? 'المحاسب' : 'أمين المخزن';
     const row = (k, v, cls = '') => `<div class="${cls}"><span>${k}</span><b>${v}</b></div>`;
     return `<div class="inv2"><div class="i2-h"><div class="i2-co"><img src="img/logo.jpg"><b>${esc(C.COMPANY)}</b></div><div class="i2-title">فاتورة بيع${inv.sale_type === 'قطاعي' ? ' (قطاعي)' : ''}</div></div>
-      <div class="i2-info"><div><span>العميل:</span><b>${esc(c.name || '')}</b></div><div><span>رقم الفاتورة:</span><b>${inv.invoice_no || 'مبدئية ' + inv.id}</b></div>
+      <div class="i2-info"><div><span>دكتور /</span><b>${esc(c.name || '')}</b></div><div><span>رقم الفاتورة:</span><b>${inv.invoice_no || 'مبدئية ' + inv.id}</b></div>
         <div><span>التليفون:</span><b dir="ltr">${esc(c.phone || '—')}</b></div><div><span>التاريخ:</span><b>${esc(inv.biz_date || today())}</b></div>
-        <div><span>العنوان:</span><b>${esc(c.address || '—')}</b></div><div><span>السواق:</span><b>${esc(pname(inv.driver_id) || '—')}</b></div></div>
+        <div><span>العنوان:</span><b>${esc(c.address || '—')}</b></div><div><span>المندوب:</span><b>${esc(pname(inv.driver_id) || '—')}</b></div></div>
       <table><thead><tr><th class="c" style="text-align:center">م</th><th>الصنف</th><th class="n">الكمية</th><th class="n">السعر</th><th class="n">الإجمالي</th></tr></thead><tbody>
       ${lines.map((l, i) => `<tr><td class="c">${i + 1}</td><td>${esc(prod(l.product_id)?.name)}</td><td class="n">${fmt(l.qty)}</td><td class="n">${money(l.price)}</td><td class="n">${money(l.qty * l.price)}</td></tr>`).join('')}</tbody></table>
       <div class="i2-bottom">${inv.notes ? `<div class="i2-n"><b>ملاحظات:</b> ${esc(inv.notes)}</div>` : '<div class="i2-sp"></div>'}
@@ -334,7 +334,7 @@ function printSummary(list, day) {
   const sum = k => rows.reduce((t, r) => t + r[k], 0);
   const pad = Math.max(0, 30 - rows.length);
   printReport(`الورقة المجمعة — يوم ${day || today()}`, `عدد الفواتير: ${rows.length} • إجمالي اليوم: ${money(sum('total'))} • أطباق البيض: ${fmt(sum('egg'))} • الفرشة: ${fmt(sum('bed'))}`,
-    `<table class="sumt"><thead><tr><th style="width:5%">م</th><th style="width:6%">تأكيد</th><th>الاسم</th><th style="width:14%">السواق</th><th style="width:11%">الإجمالي</th><th style="width:7%">بيض</th><th style="width:7%">فرشة</th><th style="width:22%">ملاحظات</th></tr></thead><tbody>
+    `<table class="sumt"><thead><tr><th style="width:5%">م</th><th style="width:6%">تأكيد</th><th>الاسم</th><th style="width:14%">المندوب</th><th style="width:11%">الإجمالي</th><th style="width:7%">بيض</th><th style="width:7%">فرشة</th><th style="width:22%">ملاحظات</th></tr></thead><tbody>
     ${rows.map((r, i) => `<tr><td>${i + 1}</td><td></td><td>${esc(cname(r.inv.customer_id))}</td><td>${esc(pname(r.inv.driver_id) || '')}</td><td>${money(r.total)}</td><td>${r.egg ? fmt(r.egg) : ''}</td><td>${r.bed ? fmt(r.bed) : ''}</td><td></td></tr>`).join('')}
     ${Array.from({ length: pad }, (_, i) => `<tr><td>${rows.length + i + 1}</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>`).join('')}</tbody></table>`);
 }
@@ -358,7 +358,7 @@ async function balanceOf(customerId) {
 // ---------- إشعار استلام / صرف نقدية (طباعة) ----------
 function printVoucher({ kind, no, date, party, amount, statement, method, notes }) {
   let st = $('#page-size'); if (!st) { st = document.createElement('style'); st.id = 'page-size'; document.head.append(st); }
-  st.textContent = '@page{size:A5 landscape;margin:8mm}';
+  st.textContent = '@page{size:A5 landscape;margin:0}';
   const pa = $('#print-area'); pa.className = '';
   pa.innerHTML = `<div class="inv voucher"><div class="inv-h"><div class="co"><img src="img/logo.jpg"><div><b>${esc(C.COMPANY)}</b>أمانة · ضمان · جودة</div></div>
     <div class="no"><b>${kind === 'in' ? 'إشعار استلام نقدية' : 'إشعار صرف نقدية'}</b>رقم: ${esc(no)}<br>التاريخ: ${esc(date)}</div></div>
@@ -1134,7 +1134,7 @@ async function suppMoves(id) {
 const flip = m => ({ open: -m.open, rows: m.rows.map(r => ({ ...r, dr: r.cr, cr: r.dr })) });
 function printReport(title, sub, html) {
   let st = $('#page-size'); if (!st) { st = document.createElement('style'); st.id = 'page-size'; document.head.append(st); }
-  st.textContent = '@page{size:A4;margin:10mm}';
+  st.textContent = '@page{size:A4;margin:0}';
   const pa = $('#print-area'); pa.className = 'a4';
   pa.innerHTML = `<div class="inv rep"><div class="inv-h"><div class="co"><img src="img/logo.jpg"><div><b>${esc(C.COMPANY)}</b>أمانة · ضمان · جودة</div></div><div class="no"><b>${esc(title)}</b>${sub}<br>طُبع: ${dt(new Date())}</div></div>${html}</div>`;
   setTimeout(() => window.print(), 80);

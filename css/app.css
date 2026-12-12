@@ -334,3 +334,14 @@ input[type=checkbox]{width:18px;height:18px;accent-color:var(--primary)}
   .sumt{width:100%;border-collapse:collapse;font-size:12.5px}.sumt th,.sumt td{border:1px solid #333;padding:3px 6px;height:20px;text-align:center}
   .sumt td:nth-child(3){text-align:right}.sumt th{background:#E7EDF2!important;color:#111!important}
 }
+/* هوامش جوه الورقة (الـ @page من غير هوامش عشان المتصفح ميطبعش اللينك والتاريخ) */
+@media print{
+  #print-area.a4 .inv2{padding:15mm 14mm}
+  #print-area.a5 .inv2{padding:11mm 10mm}
+  .inv2,.inv.rep,.voucher{-webkit-box-decoration-break:clone;box-decoration-break:clone}
+  .inv.rep{padding:14mm 13mm!important;box-sizing:border-box}
+  .voucher{padding:10mm 12mm!important;box-sizing:border-box}
+  .duo-page{height:297mm!important;padding:12mm 13mm;box-sizing:border-box}
+  #print-area.a4 .duo-page .inv2{padding:0 0 3mm}
+  #print-area.a4 .duo-page .inv2+.inv2{padding-top:4mm}
+}
