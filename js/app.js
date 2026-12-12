@@ -70,7 +70,9 @@ async function boot() {
   route();
 }
 
-function renderLogin(msg) {
+async function renderLogin(msg) {
+  const { data: setup } = await sb.rpc('needs_setup');
+  if (setup) return renderSetup();
   $('#app').innerHTML = `<div class="login card">
     <div class="brand"><img class="logo" src="img/logo.jpg" alt=""><div><b>${esc(C.COMPANY)}</b><small>الحسابات والمخزن</small></div></div>
     <form id="lf"><label>اسم المستخدم</label><input name="u" autocomplete="username" required>
@@ -82,6 +84,27 @@ function renderLogin(msg) {
     const f = e.target, u = f.u.value.trim().toLowerCase();
     const { error } = await sb.auth.signInWithPassword({ email: `${u}@${C.USER_DOMAIN}`, password: f.p.value });
     if (error) return renderLogin('اسم المستخدم أو كلمة السر غلط');
+    boot();
+  };
+}
+
+// إعداد أول مرة: المدير بيعمل حسابه بنفسه (مرة واحدة بس)
+function renderSetup(msg) {
+  $('#app').innerHTML = `<div class="login card">
+    <div class="brand"><img class="logo" src="img/logo.jpg" alt=""><div><b>${esc(C.COMPANY)}</b><small>تجهيز البرنامج لأول مرة: اعمل حساب المدير</small></div></div>
+    <form id="sf"><label>اسمك</label><input name="n" required>
+    <label>اسم الدخول (إنجليزي من غير مسافات)</label><input name="u" dir="ltr" required pattern="[a-zA-Z0-9._-]{3,}">
+    <label>كلمة السر (8 حروف على الأقل)</label><input name="p" type="password" autocomplete="new-password" minlength="8" required>
+    <label>كررها</label><input name="p2" type="password" autocomplete="new-password" required>
+    <button class="btn block">عمل حساب المدير</button></form><p class="red">${esc(msg || '')}</p></div>`;
+  $('#sf').onsubmit = async e => {
+    e.preventDefault(); const f = e.target;
+    if (f.p.value !== f.p2.value) return renderSetup('كلمتين السر مش زي بعض');
+    const u = f.u.value.trim().toLowerCase();
+    const { data, error } = await sb.functions.invoke('admin-users', { body: { action: 'bootstrap', username: u, full_name: f.n.value.trim(), password: f.p.value } });
+    if (error || data?.error) return renderSetup(data?.error || 'حصل خطأ، جرب تاني');
+    const r = await sb.auth.signInWithPassword({ email: `${u}@${C.USER_DOMAIN}`, password: f.p.value });
+    if (r.error) return renderLogin('اتعمل الحساب. سجل دخول');
     boot();
   };
 }

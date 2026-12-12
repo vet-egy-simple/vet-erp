@@ -13,13 +13,28 @@ Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors });
   const url = Deno.env.get('SUPABASE_URL')!;
   const admin = createClient(url, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!);
+  const b = await req.json();
+
+  // إعداد أول مرة: إنشاء المدير من صفحة البرنامج، ومسموح بس طالما مفيش ولا يوزر
+  if (b.action === 'bootstrap') {
+    const { count } = await admin.from('profiles').select('id', { count: 'exact', head: true });
+    if ((count ?? 1) > 0) return json({ error: 'البرنامج متجهز قبل كده' }, 403);
+    const username = String(b.username || '').trim().toLowerCase();
+    if (!/^[a-z0-9._-]{3,}$/.test(username)) return json({ error: 'اسم دخول غلط' }, 400);
+    if (String(b.password || '').length < 8) return json({ error: 'كلمة السر قصيرة' }, 400);
+    const { data, error } = await admin.auth.admin.createUser({ email: `${username}@${DOMAIN}`, password: b.password, email_confirm: true });
+    if (error) return json({ error: error.message }, 400);
+    const { error: e2 } = await admin.from('profiles').insert({ id: data.user.id, username, full_name: b.full_name || 'المدير', role: 'manager' });
+    if (e2) return json({ error: e2.message }, 400);
+    return json({ ok: true });
+  }
+
   const token = (req.headers.get('Authorization') || '').replace('Bearer ', '');
   const { data: { user } } = await admin.auth.getUser(token);
   if (!user) return json({ error: 'لازم تسجل دخول' }, 401);
   const { data: me } = await admin.from('profiles').select('role,active').eq('id', user.id).single();
   if (!me || me.role !== 'manager' || !me.active) return json({ error: 'المدير بس' }, 403);
 
-  const b = await req.json();
   if (b.action === 'create') {
     const username = String(b.username || '').trim().toLowerCase();
     if (!/^[a-z0-9._-]{3,}$/.test(username)) return json({ error: 'اسم دخول غلط' }, 400);
