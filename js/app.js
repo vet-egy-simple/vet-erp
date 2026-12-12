@@ -770,12 +770,17 @@ async function pageImage(html, W, H) {
   const cx = cv.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, cv.width, cv.height); cx.scale(k, k); cx.drawImage(img, 0, 0);
   return cv.toDataURL('image/jpeg', 0.85);
 }
-async function invoicePdfLink(list) {
+async function invoicePdfBlob(list) {
   const jsPDF = await loadJsPDF();
   const pages = printInvoices(list, { onlyHtml: true });
   const pdf = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait' });
   for (let k = 0; k < pages.length; k++) { if (k) pdf.addPage(); pdf.addImage(await pageImage(pages[k], 794, 1123), 'JPEG', 0, 0, 210, 297); }
-  const blob = pdf.output('blob');
+  return pdf.output('blob');
+}
+// الموبايل يقدر يشارك ملفات؟ (أندرويد/آيفون: أيوه — الكمبيوتر غالبًا لأ)
+const canShareFiles = () => { try { return !!navigator.canShare && navigator.canShare({ files: [new File(['x'], 'x.pdf', { type: 'application/pdf' })] }); } catch { return false; } };
+async function invoicePdfLink(list) {
+  const blob = await invoicePdfBlob(list);
   const rnd = [...crypto.getRandomValues(new Uint8Array(24))].map(b => b.toString(16).padStart(2, '0')).join('');
   const path = `${today()}/${rnd}.pdf`;
   const { error } = await sb.storage.from('invoice-pdf').upload(path, blob, { contentType: 'application/pdf', upsert: false });
@@ -807,6 +812,10 @@ ${link}
 لو في أي حاجة في الفاتورة، أو أي تعديل أو استفسار، إحنا تحت أمر حضرتك في أي وقت.
 شكرًا لثقتكم 🙏
 ${C.COMPLAINTS || ''}`; };
+  const msgFile = g => { const bal = bals.find(b => b.customer_id === g.c.id);
+    return `مساء الخير يا دكتور ${g.c.name} 🌷\nمع حضراتكم حسابات ${C.COMPANY}.\nمرفق فاتورة حضرتك ${g.invs.map(i => 'رقم ' + (i.invoice_no || i.id)).join(' و ')} بإجمالي ${money(g.invs.reduce((t, i) => t + net(i), 0))} ج.`
+      + (bal ? `\nرصيد حضرتك الحالي: ${money(bal.balance)} ج` : '') + `\n\nلو في أي حاجة في الفاتورة، أو أي تعديل أو استفسار، إحنا تحت أمر حضرتك في أي وقت.\nشكرًا لثقتكم 🙏`; };
+  const share = canShareFiles();
   const msg = g => {
     const parts = g.invs.map(i => { const L = lines.filter(l => l.invoice_id === i.id), paid = pays.filter(p => p.invoice_id === i.id).reduce((t, p) => t + Number(p.amount), 0);
       return `🧾 فاتورة رقم ${i.invoice_no || i.id} بتاريخ ${i.biz_date || d}\n` + L.map(l => `• ${prod(l.product_id)?.name || ''} × ${fmt(l.qty)} = ${money(l.qty * l.price)}`).join('\n')
@@ -819,11 +828,12 @@ ${C.COMPLAINTS || ''}`; };
   const left = groups.filter(g => !sent(g)).length;
   el.innerHTML = `<div class="page-header"><h2>واتساب آخر اليوم</h2><input type="date" id="wd" value="${d}" style="width:170px"><span class="sp"></span>
       <div class="meta"><span>${groups.length} عميل</span><span class="text-warning">${left} لسه متبعتلهمش</span></div></div>
+    <div class="alert alert-info" style="margin-bottom:12px">${share ? 'من الموبايل: دوس «جهّز الفاتورة» وبعدين «ابعت PDF»، هتفتحلك قايمة المشاركة. اختار واتساب واختار العميل، والفاتورة هتروح ملف PDF ومعاها الرسالة.' : 'الجهاز ده مبيبعتش ملفات للواتس مباشرة، فالفاتورة هتروح لينك PDF. افتح الشاشة دي من الموبايل عشان تبعتها ملف.'}</div>
     <div class="page-section">${groups.length ? `<label style="display:flex;gap:6px;align-items:center;margin-bottom:10px"><input type="checkbox" id="wl" ${sessionStorage.waLeft === '1' ? 'checked' : ''}> اللي لسه متبعتلهمش بس</label><div class="wa-list">
       ${groups.map((g, k) => { const ph = waPhone(g.c.phone), done = sent(g);
         return `<div class="wa-card ${done ? 'done' : ''}" data-k="${k}"><div class="wa-h"><b>${esc(g.c.name)}</b>${done ? badge('approved', 'اتبعت') : ''}</div>
           <div class="muted">${g.invs.map(i => 'فاتورة ' + (i.invoice_no || i.id)).join('، ')} · ${money(g.invs.reduce((t, i) => t + net(i), 0))} ج · <span dir="ltr">${esc(g.c.phone || 'مفيش رقم')}</span></div>
-          <div class="btn-row" style="margin-top:8px">${ph ? `<button class="btn btn-success btn-sm" data-send="${k}">${ico('phone')} إرسال الفاتورة PDF على الواتس</button>` : `<span class="text-danger">ضيف رقم العميل الأول</span>`}
+          <div class="btn-row" style="margin-top:8px">${share ? `<button class="btn btn-success btn-sm" data-send="${k}">${ico('file')} جهّز الفاتورة PDF</button>` : ph ? `<button class="btn btn-success btn-sm" data-send="${k}">${ico('phone')} إرسال الفاتورة PDF على الواتس</button>` : `<span class="text-danger">ضيف رقم العميل الأول</span>`}
           <button class="btn btn-ghost btn-sm" data-show="${k}">شوف الرسالة</button></div></div>`; }).join('')}</div>`
       : empty('مفيش فواتير اتعتمدت اليوم ده', '', 'phone')}</div>`;
   $('#wd').onchange = e => { sessionStorage.waDate = e.target.value; route(); };
@@ -833,6 +843,20 @@ ${C.COMPLAINTS || ''}`; };
     const sh = e.target.closest('[data-show]'); if (sh) return modal({ title: 'الرسالة', body: `<pre style="white-space:pre-wrap;font-family:inherit;margin:0">${esc(msg(groups[+sh.dataset.show]))}</pre>` });
     const a = e.target.closest('[data-send]'); if (!a) return;
     const g = groups[+a.dataset.send], ph = waPhone(g.c.phone);
+    const markSent = async () => { try { await q(sb.rpc('mark_wa_sent', { p_ids: g.invs.map(i => i.id) })); g.invs.forEach(i => i.wa_sent_at = new Date().toISOString()); } catch (err) { console.warn(err); }
+      const card = a.closest('.wa-card'); card.classList.add('done'); if (!card.querySelector('.status-badge')) card.querySelector('.wa-h').insertAdjacentHTML('beforeend', badge('approved', 'اتبعت')); };
+    if (share) {   // ملف PDF مرفق مباشرة عن طريق قايمة المشاركة في الموبايل
+      if (!g.file) {
+        try { a.disabled = true; a.textContent = 'بجهّز الـ PDF...';
+          const blob = await invoicePdfBlob(await fetchInvoices(g.invs.map(i => i.id)));
+          g.file = new File([blob], `فاتورة ${g.invs.map(i => i.invoice_no || i.id).join('-')} - ${g.c.name}.pdf`, { type: 'application/pdf' });
+        } catch (err) { a.disabled = false; a.innerHTML = `${ico('file')} جهّز الفاتورة PDF`; return toast(err.message || String(err), 'err'); }
+        a.disabled = false; a.innerHTML = `${ico('phone')} ابعت PDF على الواتس`; return;
+      }
+      try { await navigator.share({ files: [g.file], text: msgFile(g) }); await markSent(); a.innerHTML = `${ico('phone')} ابعت تاني`; }
+      catch (err) { if (err?.name !== 'AbortError') toast('المشاركة موقفت: ' + (err.message || err), 'err'); }
+      return;
+    }
     const w = window.open('', '_blank');   // بنفتح التاب فورًا عشان المتصفح ميمنعهوش، وبعدين نوديه للواتس
     let link;
     try { a.disabled = true; a.textContent = 'بجهّز الـ PDF...';
@@ -842,8 +866,7 @@ ${C.COMPLAINTS || ''}`; };
     const url = `https://wa.me/${ph}?text=${encodeURIComponent(msgShort(g, link))}`;
     if (w) w.location.href = url; else location.href = url;
     a.disabled = false; a.innerHTML = `${ico('phone')} إرسال تاني`;
-    try { await q(sb.rpc('mark_wa_sent', { p_ids: g.invs.map(i => i.id) })); g.invs.forEach(i => i.wa_sent_at = new Date().toISOString()); } catch (err) { console.warn(err); }
-    const card = a.closest('.wa-card'); card.classList.add('done'); if (!card.querySelector('.status-badge')) card.querySelector('.wa-h').insertAdjacentHTML('beforeend', badge('approved', 'اتبعت'));
+    await markSent();
   };
 };
 
