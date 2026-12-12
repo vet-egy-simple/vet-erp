@@ -124,7 +124,7 @@ function stockState(s, staleDays = 30) {
 // ---------- التنقل حسب الدور ----------
 const G = {
   wh: ['المخزن', [['stock', 'المخزون', 'box'], ['stock/low', 'النواقص', 'alert'], ['receive', 'استلام المشتريات', 'truck'], ['back', 'راجعلك', 'undo']]],
-  inv: ['الفواتير', [['wa', 'واتساب آخر اليوم', 'phone'], ['dlpdf', 'تنزيل فواتير اليوم PDF', 'file'], ['returns', 'مرتجع آخر اليوم', 'undo'], ['approve', 'اعتماد الفواتير', 'check'], ['history', 'سجل الفواتير', 'list'], ['purchase', 'فاتورة شراء', 'cart']]],
+  inv: ['الفواتير', [['drivers', 'تحميل المناديب', 'box'], ['wa', 'واتساب آخر اليوم', 'phone'], ['dlpdf', 'تنزيل فواتير اليوم PDF', 'file'], ['returns', 'مرتجع آخر اليوم', 'undo'], ['approve', 'اعتماد الفواتير', 'check'], ['history', 'سجل الفواتير', 'list'], ['purchase', 'فاتورة شراء', 'cart']]],
   money: ['الأسعار والتحصيل', [['prices', 'أسعار البيع اليومية', 'tag'], ['payments', 'التحصيلات والخصومات', 'cash'], ['balances', 'الأرصدة وكشف الحساب', 'chart']]],
   cash: ['الحسابات والمصروفات', [['treasury', 'الخزن والمحافظ', 'db'], ['expenses', 'المصروفات', 'truck']]],
   rep: ['التقارير', [['reports', 'تقارير الفترة', 'chart']]],
@@ -973,6 +973,77 @@ SCREENS.dlpdf = async (el) => {
     finally { btn.disabled = false; btn.innerHTML = `${ico('file')} تنزيل المحدد PDF`; }
   };
 };
+// ---------- المحاسب: تحميل الكتاكيت/الطيور على المناديب + الباقي مع كل مندوب + تقفيل اليوم ----------
+const DMV_AR = { load: 'تحميل', dead: 'نافق', return: 'رجوع للشركة' };
+async function driverLeftText(drv, d = today()) {
+  if (!drv) return '';
+  const { data } = await sb.rpc('driver_day', { d });
+  const rows = (data || []).filter(r => r.driver_id === drv);
+  if (!rows.length) return 'مفيش تحميل عليه النهارده';
+  return 'معاه دلوقتي: ' + rows.map(r => `${prod(r.product_id)?.name || ''} ${fmt(r.remaining)}`).join('، ') + (rows[0].closed ? ' (اليوم مقفول)' : '');
+}
+SCREENS.drivers = async (el) => {
+  const d = sessionStorage.drvDate || today();
+  const birds = S.products.filter(p => p.kind === 'طيور' && p.active !== false);
+  const [rows, moves, closes] = await Promise.all([q(sb.rpc('driver_day', { d })),
+    q(sb.from('driver_moves').select('*').eq('biz_date', d).order('id')),
+    q(sb.from('driver_closes').select('*').eq('biz_date', d).eq('status', 'closed'))]);
+  const drvIds = [...new Set(rows.map(r => r.driver_id))].sort((a, b) => pname(a).localeCompare(pname(b), 'ar'));
+  const T = rows.reduce((t, r) => ({ l: t.l + +r.loaded, s: t.s + +r.sold, dd: t.dd + +r.dead, r: t.r + +r.ret, m: t.m + +r.remaining }), { l: 0, s: 0, dd: 0, r: 0, m: 0 });
+  const last = JSON.parse(sessionStorage.drvLast || '{}');
+  el.innerHTML = `<div class="page-header"><h2>تحميل المناديب</h2><input type="date" id="dd" value="${d}" style="width:170px"><span class="sp"></span>
+      <div class="meta"><span>حمّلوا ${fmt(T.l)}</span><span>باعوا ${fmt(T.s)}</span><span class="text-danger">نافق ${fmt(T.dd)}</span><span>رجّعوا ${fmt(T.r)}</span><span class="text-warning">لسه معاهم ${fmt(T.m)}</span></div></div>
+    <div class="page-section"><div class="section-title">تسجيل حركة</div>
+      ${birds.length ? `<div class="row" style="align-items:flex-end;flex-wrap:wrap">
+        <div class="form-group"><label class="req">المندوب</label><select id="mdrv">${peopleOptions('driver', last.drv)}</select></div>
+        <div class="form-group"><label class="req">الصنف</label><select id="mpr">${birds.map(p => `<option value="${p.id}" ${+last.pr === p.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></div>
+        <div class="form-group" style="flex:0 0 120px"><label class="req">العدد</label><input id="mq" type="number" min="1" inputmode="numeric"></div>
+        <div class="form-group" style="flex:2"><label>ملاحظة / السبب</label><input id="mr" placeholder="مثلًا: نافق عند د/ فلان، نزل غلط..."></div>
+        <div class="btn-row" style="margin-bottom:14px;flex:0 0 auto;display:flex;flex-direction:row;flex-wrap:nowrap;gap:8px"><button class="btn btn-primary" data-k="load">${ico('plus')} تحميل</button><button class="btn btn-danger" data-k="dead">نافق</button><button class="btn btn-secondary" data-k="return">رجوع للشركة</button></div></div>
+        <div class="muted" id="mleft"></div>`
+      : `<div class="alert alert-warning">مفيش أصناف نوعها «طيور». المدير يضيف الكتاكيت من البيانات الأساسية ← الأصناف ويختار النوع «طيور».</div>`}</div>
+    <div class="page-section"><div class="section-title">الباقي مع كل مندوب <small>(حمّل − باع − نافق − رجّع)</small><span class="sp"></span>${rows.length ? `<button class="btn btn-ghost btn-sm" id="mprint">${ico('print')} طباعة</button>` : ''}</div>
+      ${rows.length ? `<div id="mtab">${table('<th>المندوب</th><th>الصنف</th><th class="n">حمّل</th><th class="n">باع</th><th class="n">نافق</th><th class="n">رجّع</th><th class="n">الباقي معاه</th><th>الحالة</th><th></th>',
+        drvIds.map(id => { const rs = rows.filter(r => r.driver_id === id), cl = closes.find(c => c.driver_id === id);
+          return rs.map((r, k) => `<tr>${k ? '<td></td>' : `<td rowspan="1"><b>${esc(pname(id))}</b></td>`}<td>${esc(prod(r.product_id)?.name || '')}</td><td class="n">${fmt(r.loaded)}</td><td class="n">${fmt(r.sold)}</td><td class="n text-danger">${fmt(r.dead)}</td><td class="n">${fmt(r.ret)}</td>
+            <td class="n"><b class="${+r.remaining < 0 ? 'text-danger' : +r.remaining > 0 ? 'text-warning' : 'text-success'}">${fmt(r.remaining)}</b></td>
+            <td>${k ? '' : cl ? badge('approved', 'اتقفل' + (rs.some(x => +x.remaining) ? ' بعجز' : '')) : badge('pending', 'مفتوح')}</td>
+            <td style="white-space:nowrap">${k ? '' : `<button class="btn btn-ghost btn-sm" data-det="${id}">التفاصيل</button> ${cl ? `<button class="btn btn-ghost btn-sm" data-reo="${id}">فتح التقفيل</button>` : `<button class="btn btn-success btn-sm" data-cls="${id}">تقفيل</button>`}`}</td></tr>`).join(''); }).join(''), { max: false })}</div>`
+      : empty('مفيش تحميل اليوم ده', 'سجّل تحميل الصبح لكل مندوب من فوق', 'box')}</div>`;
+  $('#dd').onchange = e => { sessionStorage.drvDate = e.target.value; route(); };
+  const showLeft = async () => { const v = +$('#mdrv')?.value; if ($('#mleft')) $('#mleft').textContent = v ? await driverLeftText(v, d) : ''; };
+  if ($('#mdrv')) { $('#mdrv').onchange = showLeft; showLeft(); }
+  $('#mprint') && ($('#mprint').onclick = () => printReport('الباقي مع المناديب', 'يوم ' + d, $('#mtab').innerHTML.replace(/<button[^>]*>.*?<\/button>/g, '')));
+  el.onclick = async e => {
+    const kb = e.target.closest('[data-k]');
+    if (kb) { const drv = +$('#mdrv').value, pr = +$('#mpr').value, n = Number($('#mq').value);
+      if (!drv) { $('#mdrv').focus(); return toast('اختار المندوب', 'err'); }
+      if (!(n > 0)) { $('#mq').focus(); return toast('اكتب العدد', 'err'); }
+      const k = kb.dataset.k;
+      if (k !== 'load' && !(await ask(DMV_AR[k], `${DMV_AR[k]} <b class="num">${fmt(n)}</b> ${esc(prod(pr)?.name)} من <b>${esc(pname(drv))}</b>${k === 'dead' ? '<br>النافق بيتخصم من المخزون.' : ''}`, { ok: 'تسجيل', danger: k === 'dead' }))) return;
+      return busy(kb, async () => { await q(sb.rpc('add_driver_move', { p: { biz_date: d, driver_id: drv, product_id: pr, kind: k, qty: n, reason: $('#mr').value.trim() } }));
+        sessionStorage.drvLast = JSON.stringify({ drv, pr }); toast(`اتسجل ${DMV_AR[k]} ${fmt(n)} لـ ${pname(drv)}`); route(); }); }
+    const det = e.target.closest('[data-det]');
+    if (det) { const id = +det.dataset.det, mv = moves.filter(m => m.driver_id === id);
+      const invs = await q(sb.from('invoices').select('id,invoice_no,customer_id,status').eq('biz_date', d).eq('driver_id', id).neq('status', 'cancelled').order('id'));
+      const ls = invs.length ? await q(sb.from('invoice_lines').select('invoice_id,product_id,qty').in('invoice_id', invs.map(i => i.id)).eq('active', true)) : [];
+      const sold = invs.map(i => ({ i, L: ls.filter(l => l.invoice_id === i.id && prod(l.product_id)?.kind === 'طيور') })).filter(x => x.L.length);
+      return modal({ title: 'تفاصيل ' + pname(id) + ' يوم ' + d, wide: true, body:
+        `<div class="section-title">الحركات</div>` + (mv.length ? table('<th>الوقت</th><th>النوع</th><th>الصنف</th><th class="n">العدد</th><th>ملاحظة</th><th>سجّلها</th><th></th>', mv.map(m => `<tr class="${m.status === 'cancelled' ? 'faint' : ''}"><td class="num">${tm(m.created_at)}</td><td>${DMV_AR[m.kind]}</td><td>${esc(prod(m.product_id)?.name || '')}</td><td class="n">${fmt(m.qty)}</td><td><small>${esc(m.reason || '')}${m.status === 'cancelled' ? ` <span class="text-danger">(اتلغت: ${esc(m.cancel_reason || '')})</span>` : ''}</small></td><td>${esc(uname(m.created_by))}</td>
+          <td>${m.status === 'posted' ? `<button class="btn btn-ghost btn-sm text-danger" data-cxm="${m.id}">إلغاء</button>` : ''}</td></tr>`).join(''), { max: false }) : empty('مفيش حركات'))
+        + `<div class="section-title" style="margin-top:12px">باع لمين</div>` + (sold.length ? table('<th>الفاتورة</th><th>العميل</th><th>الأصناف</th><th>الحالة</th>', sold.map(x => `<tr><td class="num">${x.i.invoice_no || '#' + x.i.id}</td><td>${esc(cname(x.i.customer_id))}</td><td>${x.L.map(l => `${esc(prod(l.product_id)?.name || '')} <b class="num">${fmt(l.qty)}</b>`).join('، ')}</td><td>${stBadge(x.i.status)}</td></tr>`).join(''), { max: false }) : empty('مفيش فواتير بيع باسمه'))
+      }, (m, close) => { m.onclick = async ev => { const b = ev.target.closest('[data-cxm]'); if (!b) return;
+        const r = await ask('إلغاء الحركة', 'اكتب السبب (هيتسجل باسمك):', { ok: 'إلغاء الحركة', danger: true, input: 'السبب' }); if (!r) return;
+        await q(sb.rpc('cancel_driver_move', { p_id: +b.dataset.cxm, p_reason: r })); toast('اتلغت الحركة'); close(); route(); }; }); }
+    const cls = e.target.closest('[data-cls]');
+    if (cls) { const id = +cls.dataset.cls, rs = rows.filter(r => r.driver_id === id), sh = rs.filter(r => +r.remaining);
+      const r = await ask('تقفيل يوم ' + pname(id), sh.length ? `لسه معاه: ${sh.map(x => `<b>${esc(prod(x.product_id)?.name)} ${fmt(x.remaining)}</b>`).join('، ')}<br>لو قفلت دلوقتي ده هيتسجل <b class="text-danger">عجز</b> ويتخصم من المخزون. لو رجّعهم سجّل «رجوع للشركة» الأول.<br>اكتب ملاحظة التقفيل:` : 'الحساب مظبوط (مفيش باقي). اكتب ملاحظة لو حابب:', { ok: 'تقفيل', danger: !!sh.length, input: 'ملاحظة' });
+      if (!r) return; await q(sb.rpc('close_driver_day', { p_date: d, p_driver: id, p_notes: r })); toast('اتقفل يوم ' + pname(id)); return route(); }
+    const reo = e.target.closest('[data-reo]');
+    if (reo) { const id = +reo.dataset.reo; const r = await ask('فتح تقفيل ' + pname(id), 'العجز اللي اتخصم هيرجع للمخزون لحد ما تقفل تاني. اكتب السبب:', { ok: 'فتح', input: 'السبب' }); if (!r) return;
+      await q(sb.rpc('reopen_driver_day', { p_date: d, p_driver: id, p_reason: r })); toast('اتفتح التقفيل'); route(); }
+  };
+};
 SCREENS.bookings = (el) => dayInvoices(el, 'bookings');
 async function dayInvoices(el, mode) {
   const wh = mode === 'warehouse', me = S.me.id;
@@ -1061,7 +1132,7 @@ SCREENS.approve = async (el) => {
       <div class="ws-head"><h3 id="wt">فاتورة جديدة</h3><span id="wst"></span><div class="meta" id="wm"></div><span style="flex:1"></span><button class="btn btn-success btn-sm" id="eqp">${ico('cash')} سداد سريع</button><button class="btn btn-ghost btn-sm" id="eclr">${ico('plus')} فاتورة جديدة</button></div>
       <div id="walert"></div>
       <div class="row"><div class="form-group" style="flex:2"><label class="req">العميل</label><input id="ec" list="ecl" placeholder="اسم العميل أو التليفون"><datalist id="ecl">${customerOptions()}</datalist></div>
-        <div class="form-group"><label>السواق</label><select id="ed">${peopleOptions('driver')}</select></div>
+        <div class="form-group"><label>المندوب</label><select id="ed">${peopleOptions('driver')}</select><small class="muted" id="edl"></small></div>
         <div class="form-group" style="flex:0 0 110px"><label>نوع البيع</label><select id="est"><option>جملة</option><option>قطاعي</option></select></div>
         <div class="form-group"><label class="req">المحاسب</label>${S.me.role === 'accountant' ? `<input id="ea" value="${esc(S.me.full_name)}" readonly title="الفاتورة بتتسجل باسمك تلقائي">` : `<select id="ea"><option value="">—</option>${accts.map(a => `<option ${defAcct === a.name ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select>`}</div></div>
       <div class="search-box" style="margin-bottom:12px">${ico('search')}<input id="ep" list="epl" placeholder="أضف صنف: اكتب الاسم واضغط Enter (F2)" style="padding-inline-start:40px"><datalist id="epl">${productOptions()}</datalist></div>
@@ -1092,7 +1163,7 @@ SCREENS.approve = async (el) => {
   const drawE = () => {
     const c = byId(S.customers, E.customer_id);
     $('#ec').value = c ? custLabel(c) : '';
-    $('#ed').value = E.driver_id || ''; $('#edi').value = E.discount; $('#en').value = E.notes;
+    $('#ed').value = E.driver_id || ''; drvLeft(); $('#edi').value = E.discount; $('#en').value = E.notes;
     $('#est').value = E.sale_type; $('#epd').value = E.paid; $('#epm').value = E.pay_account || '';
     const base = E.id ? invs.find(i => i.id === E.id) : null;
     $('#wt').textContent = base ? `فاتورة مخزن #${base.id}` : 'فاتورة جديدة';
@@ -1153,7 +1224,9 @@ SCREENS.approve = async (el) => {
   drop.ondragleave = () => drop.classList.remove('over');
   drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); const [t, id] = e.dataTransfer.getData('text').split(':'); if (t) take(t, +id); };
   $('#ec').onchange = e => { const c = findCustomer(e.target.value); E.customer_id = c?.id || null; if (!c && e.target.value) toast('العميل مش موجود، ضيفه من البيانات الأساسية الأول', 'err'); loadBal(); };
-  $('#ed').onchange = e => E.driver_id = e.target.value ? +e.target.value : null;
+  async function drvLeft() { const t = $('#edl'); if (t) t.textContent = E.driver_id ? await driverLeftText(E.driver_id) : ''; }
+  $('#ed').onchange = e => { E.driver_id = e.target.value ? +e.target.value : null; drvLeft(); };
+  const needDrv = () => { if (!E.driver_id && E.lines.some(l => prod(l.product_id)?.kind === 'طيور')) { $('#ed').focus(); toast('الفاتورة فيها كتاكيت/طيور: اختار المندوب عشان تتخصم من اللي معاه', 'err'); return true; } };
   $('#ea').onchange = e => localStorage.approver = e.target.value;
   $('#edi').oninput = e => { E.discount = Number(e.target.value) || 0; totals(); };
   $('#en').oninput = e => E.notes = e.target.value;
@@ -1176,6 +1249,7 @@ SCREENS.approve = async (el) => {
     if (!E.customer_id) { $('#ec').focus(); return toast('اختار العميل', 'err'); }
     if (!$('#ea').value) { $('#ea').focus(); return toast(accts.length ? 'اختار اسم المحاسب الشغال من القايمة' : 'مفيش محاسبين متسجلين: المدير يضيفهم من البيانات الأساسية ← السواقين والمناديب والمحاسبين (النوع: محاسب)', 'err'); }
     if (!E.lines.length || E.lines.some(l => !(l.qty > 0))) return toast('راجع الكميات', 'err');
+    if (needDrv()) return;
     if (E.paid < 0) return toast('المدفوع مينفعش يبقى بالسالب', 'err');
     const low = E.lines.filter(l => l.price < Number(prod(l.product_id)?.sale_price || 0));
     const net = linesTotal(E.lines) - E.discount;
@@ -1192,6 +1266,7 @@ SCREENS.approve = async (el) => {
   $('#esv').onclick = async e => {
     if (!E.customer_id) { $('#ec').focus(); return toast('اختار العميل', 'err'); }
     if (!E.lines.length || E.lines.some(l => !(l.qty > 0))) return toast('راجع الكميات', 'err');
+    if (needDrv()) return;
     await busy(e.currentTarget, async () => {
       const r = await q(sb.rpc('save_pending_invoice', { p: E }));
       toast(`اتحفظت فاتورة #${r.id} وفاضلة مستنية اعتماد`); S.dirty = false;
@@ -1768,7 +1843,7 @@ SCREENS.reports = async (el) => {
         const dd = o.byDay.get(i.biz_date) || []; dd.push({ c: i.customer_id, items: il.map(l => `${prod(l.product_id)?.name} ${fmt(l.qty)}`).join('، ') }); o.byDay.set(i.biz_date, dd); D.set(i.driver_id, o); });
       pays.forEach(p => { const o = D.get(p.collector_id); if (o) o.coll += Number(p.amount); else D.set(p.collector_id, { days: new Set(), cust: new Set(), n: 0, v: 0, birds: 0, coll: Number(p.amount), byDay: new Map() }); });
       const rows = [...D].sort((x, y) => y[1].v - x[1].v);
-      html = `<div class="alert alert-info">«حمّل / نافق / رجّع / عجز» هيظهروا هنا لما نعمل شاشة تحميل الكتاكيت الصبح على السواقين.</div>` + table('<th>السواق</th><th class="n">أيام الشغل</th><th class="n">المكاتب</th><th class="n">الفواتير</th><th class="n">طيور اتباعت</th><th class="n">قيمة المبيعات</th><th class="n">حصّل</th><th class="n">معاه دلوقتي (عهدة)</th>',
+      html = `<div class="alert alert-info">حمّل / نافق / رجّع / الباقي لكل مندوب يوم بيوم في شاشة «تحميل المناديب».</div>` + table('<th>السواق</th><th class="n">أيام الشغل</th><th class="n">المكاتب</th><th class="n">الفواتير</th><th class="n">طيور اتباعت</th><th class="n">قيمة المبيعات</th><th class="n">حصّل</th><th class="n">معاه دلوقتي (عهدة)</th>',
         rows.map(([k, o]) => `<tr class="click" data-drv="${k}"><td><b>${esc(pname(k))}</b></td><td class="n">${o.days.size}</td><td class="n">${o.cust.size}</td><td class="n">${o.n}</td><td class="n">${fmt(o.birds)}</td><td class="n">${money(o.v)}</td><td class="n">${money(o.coll)}</td><td class="n">${custody.has(+k) ? money(custody.get(+k)) : '—'}</td></tr>`).join(''), { max: false })
         + `<div id="drvd" style="margin-top:12px"></div>`;
       $('#rr').innerHTML = html;
