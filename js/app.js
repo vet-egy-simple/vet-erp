@@ -125,7 +125,7 @@ function stockState(s, staleDays = 30) {
 // ---------- التنقل حسب الدور ----------
 const G = {
   wh: ['المخزن', [['stock', 'المخزون', 'box'], ['stock/low', 'النواقص', 'alert'], ['receive', 'استلام المشتريات', 'truck'], ['back', 'راجعلك', 'undo']]],
-  inv: ['الفواتير', [['drivers', 'تحميل المناديب', 'box'], ['wa', 'واتساب آخر اليوم', 'phone'], ['dlpdf', 'تنزيل فواتير اليوم PDF', 'file'], ['returns', 'مرتجع آخر اليوم', 'undo'], ['approve', 'اعتماد الفواتير', 'check'], ['history', 'سجل الفواتير', 'list'], ['purchase', 'فاتورة شراء', 'cart']]],
+  inv: ['الفواتير', [['drivers', 'تحميل المناديب', 'box'], ['wa', 'واتساب آخر اليوم', 'phone'], ['dlpdf', 'تنزيل فواتير اليوم PDF', 'file'], ['approve', 'اعتماد الفواتير', 'check'], ['history', 'سجل الفواتير', 'list'], ['purchase', 'فاتورة شراء', 'cart']]],
   money: ['الأسعار والتحصيل', [['prices', 'أسعار البيع اليومية', 'tag'], ['payments', 'التحصيلات والخصومات', 'cash'], ['balances', 'الأرصدة وكشف الحساب', 'chart']]],
   cash: ['الحسابات والمصروفات', [['dcash', 'النقديات (نقدية السواقين)', 'cash'], ['custody', 'العهد', 'users'], ['treasury', 'الخزن والمحافظ', 'db'], ['expenses', 'المصروفات', 'truck'], ['vehicles', 'مصاريف العربيات', 'truck'], ['dayrev', 'مراجعة يوم', 'list']]],
   rep: ['التقارير', [['reports', 'تقارير الفترة', 'chart']]],
@@ -1746,7 +1746,7 @@ SCREENS.approve = async (el) => {
       <div class="btn-row" style="margin-top:12px"><button class="btn btn-success btn-lg" id="eok">${ico('check')} اعتماد وطباعة <span class="kbd">F9</span></button>
         <button class="btn btn-primary btn-lg" id="eok2" style="flex:0 0 auto">اعتماد بس <span class="kbd">F8</span></button>
         <button class="btn btn-secondary btn-lg" id="esv" style="flex:0 0 auto">${ico('save')} حفظ التعديلات <span class="kbd">F7</span></button>
-        <button class="btn btn-danger btn-lg" id="ecx" style="flex:0 0 auto" hidden>إلغاء الفاتورة</button></div></div></div>`;
+        <button class="btn btn-danger btn-lg" id="ecx" style="flex:0 0 auto" hidden title="الفاتورة مش هتتعتمد وهترجع لأمين المخزن في «راجعلك»">↩ رجّعها لأمين المخزن</button></div></div></div>`;
 
   let PD = sessionStorage.payDate || today(), PV = sessionStorage.payDrv || '';
   const drawPay = async () => {
@@ -1911,9 +1911,9 @@ SCREENS.approve = async (el) => {
   $('#el').onclick = e => { const d = e.target.closest('[data-del]'); if (d) { E.lines.splice(+d.dataset.del, 1); drawE(); } const lp = e.target.closest('[data-lp]'); if (lp) { const l = E.lines[+lp.dataset.lp]; l.price = LP.get(l.product_id).price; drawE(); } };
   $('#eclr').onclick = async () => { if (E.lines.length && !(await ask('فاتورة جديدة', 'الفاتورة المفتوحة هتتقفل من غير حفظ. متأكد؟', { ok: 'أيوه', danger: true }))) return; reset(); drawE(); };
   $('#ecx').onclick = async () => {
-    const r = await ask('إلغاء فاتورة المخزن', `هتتلغي فاتورة #${E.id} وهتظهر لأمين المخزن في «راجعلك». اكتب السبب:`, { ok: 'إلغاء الفاتورة', danger: true, input: 'سبب الإلغاء' });
+    const r = await ask('رجوع لأمين المخزن', `فاتورة #${E.id} مش هتتعتمد، وهترجع لأمين المخزن في «راجعلك» (من غير أي حركة مخزون). اكتب السبب:`, { ok: 'رجّعها', danger: true, input: 'السبب (مثلًا: متباعتش)' });
     if (!r) return;
-    await q(sb.rpc('cancel_invoice', { p_id: E.id, p_reason: r })); toast('اتلغت الفاتورة'); S.dirty = false; SCREENS.approve(el); indicators();
+    await q(sb.rpc('cancel_invoice', { p_id: E.id, p_reason: r })); toast('رجعت لأمين المخزن'); S.dirty = false; SCREENS.approve(el); indicators();
   };
   const approve = async (printIt, btn) => {
     if (!E.customer_id) { $('#ec').focus(); return toast('اختار العميل', 'err'); }
@@ -2880,7 +2880,7 @@ SCREENS.users = async (el) => {
     <div class="alert alert-info" style="margin-top:12px">كل دور بيشوف شاشاته بس: أمين المخزن (الفواتير والمخزون)، الحجوزات (فواتير اليوم والسواقين والطباعة)، المحاسب (الاعتماد والمشتريات والتحصيل والأرصدة)، خدمة العملاء (متابعة العملاء من غير مديونيات)، المدير (كل حاجة).</div></div>
     <div class="page-section sticky"><div class="section-title">${ico('plus')} مستخدم جديد</div>
       <div class="form-group"><label class="req">الاسم</label><input id="un"></div><div class="form-group"><label class="req">اسم الدخول (إنجليزي من غير مسافات)</label><input id="uu" dir="ltr"></div>
-      <div class="form-group"><label>الدور</label><select id="ur">${Object.entries(ROLE).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></div>
+      <div class="form-group"><label>الدور</label><select id="ur">${Object.entries(ROLE).filter(([k]) => k !== 'reviewer').map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></div>
       <div class="form-group"><label class="req">كلمة السر (8 حروف على الأقل)</label><input id="up" type="password" autocomplete="new-password"></div>
       <button class="btn btn-primary btn-block" id="uadd">إضافة</button></div></div>`;
   const call = async body => { const { data, error } = await sb.functions.invoke('admin-users', { body }); if (error || data?.error) { toast(data?.error || error.message, 'err'); throw error || data; } return data; };
