@@ -2971,7 +2971,7 @@ SCREENS.library = async (el) => {
 SCREENS.backup = async (el) => {
   const { data: at } = await sb.rpc('backup_key_set_at');
   el.innerHTML = `<div class="page-section"><div class="section-title">${ico('db')} النسخ الاحتياطي على جوجل درايف</div>
-    <p>كل ليلة الساعة 11:30 بيتعمل على درايف بتاعك فولدر «برنامج الحسابات»، وجواه فولدر بتاريخ اليوم فيه <b>نسخة احتياطية كاملة</b> و<b>فواتير اليوم PDF</b>. ولو مساحة درايف عدّت 70% بيجيلك إيميل.</p>
+    <p>كل ليلة الساعة 12 (على سيرفرات جوجل، مش محتاج اللاب يبقى مفتوح) بيتعمل على درايف بتاعك فولدر «برنامج الحسابات»، وجواه فولدر بتاريخ اليوم فيه <b>نسخة احتياطية كاملة</b> و<b>فواتير اليوم PDF</b>. ولو مساحة درايف عدّت 70% بيجيلك إيميل.</p>
     <div class="alert ${at ? 'alert-info' : 'alert-warn'}">${at ? 'مفتاح النسخ الاحتياطي متعمل ' + dt(at) : 'لسه مفيش مفتاح نسخ احتياطي'}</div>
     <button class="btn btn-primary" id="bk">${at ? 'عمل مفتاح جديد (القديم هيبطل)' : 'عمل مفتاح النسخ الاحتياطي'}</button><div id="bkout" style="margin-top:12px"></div></div>`;
   $('#bk').onclick = async e => {

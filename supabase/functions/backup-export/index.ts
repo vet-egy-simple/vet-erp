@@ -8,7 +8,9 @@ import { createClient } from 'npm:@supabase/supabase-js@2';
 
 const TABLES = ['profiles', 'warehouses', 'people', 'vehicles', 'products', 'customers', 'suppliers', 'bookings', 'booking_lines',
   'invoices', 'invoice_lines', 'purchases', 'purchase_lines', 'price_requests', 'stock_moves', 'customer_payments', 'supplier_payments',
-  'crm_calls', 'expense_items', 'expenses', 'cash_vouchers', 'accounts', 'account_transfers', 'profit_rules', 'month_closes', 'audit_log'];
+  'crm_calls', 'expense_items', 'expenses', 'cash_vouchers', 'accounts', 'account_transfers', 'profit_rules', 'month_closes', 'audit_log',
+  'driver_moves', 'driver_closes', 'driver_cash', 'invoice_edits', 'person_moves', 'price_sync_log'];
+// كل جداول البرنامج ما عدا app_secrets (بصمة المفتاح). أي جدول جديد لازم يتضاف هنا.
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-backup-key' };
 const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...cors, 'Content-Type': 'application/json; charset=utf-8' } });
 const sha256 = async (t: string) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)))).map(b => b.toString(16).padStart(2, '0')).join('');
@@ -36,7 +38,10 @@ Deno.serve(async (req) => {
     if (what === 'ping') { await db.from('profiles').select('id', { head: true, count: 'exact' }); return json({ ok: true, at: new Date().toISOString() }); }
     if (what === 'backup') {
       const res: Record<string, unknown> = { exported_at: new Date().toISOString() };
-      for (const t of TABLES) res[t] = await all(t);
+      const missing: string[] = [];
+      for (const t of TABLES) { try { res[t] = await all(t); } catch (e) { missing.push(t + ': ' + String((e as Error).message || e)); } }
+      res.counts = Object.fromEntries(TABLES.filter(t => Array.isArray(res[t])).map(t => [t, (res[t] as unknown[]).length]));
+      if (missing.length) res.missing = missing;
       return json(res);
     }
     if (what === 'invoices') {
