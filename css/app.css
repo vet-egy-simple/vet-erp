@@ -421,3 +421,55 @@ input[type=checkbox]{width:18px;height:18px;accent-color:var(--primary)}
 .ptabs button.on{color:var(--primary);border-bottom-color:var(--primary)}
 .cash-sheet td{white-space:nowrap}.cash-sheet td:nth-child(odd){border-inline-start:2px solid #90a4ae}
 .no-cash .acc-sel{display:none!important}
+
+/* =====================================================================
+   ثيم «كحلي وأحمر» (13/12): أوضح، أبيض للفواتير والجداول، وخطوط في كل مكان
+   ===================================================================== */
+:root{
+  --primary:#16264A;--primary-dark:#0E1A35;--primary-light:#E8EDF7;--primary-mid:#C9D3E6;
+  --brand-red:#C8102E;--red-dark:#A00C24;--red-light:#FDECEF;
+  --bg-main:#E9EDF4;--bg-surface:#FFFFFF;--bg-soft:#F6F8FC;--th:#16264A;--sb-active:#C8102E;--secondary-bg:#E4E9F2;--secondary-t:#16264A;
+  --text-primary:#111C33;--text-secondary:#4E5D78;--text-muted:#8591A8;
+  --border:#C9D2E0;--border-strong:#AEB9CC;
+  --info:#16264A;--info-bg:#E8EDF7;
+}
+body{background:var(--bg-main)}
+.sidebar{background:linear-gradient(180deg,#16264A 0%,#0E1A35 100%)}
+.sb-item.on{background:var(--brand-red);box-shadow:inset -4px 0 0 #fff}
+.sb-item:hover{background:rgba(200,16,46,.25)}
+.topbar{background:#fff;border-bottom:3px solid var(--brand-red)}
+.topbar h1{color:var(--primary)}
+/* الأزرار: الأساسي أحمر، والثانوي كحلي */
+.btn-primary{background:var(--brand-red);color:#fff;border-color:var(--red-dark)}.btn-primary:hover{background:var(--red-dark)}
+.btn-info{background:var(--primary);color:#fff;border-color:var(--primary-dark)}.btn-info:hover{background:var(--primary-dark)}
+.btn-secondary{background:#fff;color:var(--primary);border-color:var(--primary)}.btn-secondary:hover{background:var(--primary-light)}
+.btn-outline{border-color:var(--primary)}
+.btn-danger{background:#fff;color:var(--brand-red);border-color:var(--brand-red)}.btn-danger:hover{background:var(--red-light)}
+.btn-ghost{color:var(--primary)}
+/* كروت وأقسام بحدود واضحة */
+.page-section,.card,.stat-card,.summary,.qcard{border:1px solid var(--border-strong)!important}
+.page-section{border-top:3px solid var(--primary)!important}
+.stat-card{border-top:3px solid var(--brand-red)!important}
+.section-title{color:var(--primary);border-bottom:1px solid var(--border);padding-bottom:6px}
+/* الجداول: رأس كحلي، وخطوط في كل خلية */
+.data-table{border:1px solid var(--border-strong);border-radius:var(--radius-md);overflow:hidden}
+.data-table th{background:var(--primary);color:#fff;border-bottom:2px solid var(--brand-red);border-inline-start:1px solid rgba(255,255,255,.15)}
+.data-table th.sortable:hover{color:#ffd6dc}
+.data-table td{border-bottom:1px solid var(--border);border-inline-start:1px solid var(--border);background:#fff}
+.data-table tbody tr:nth-child(even) td{background:#F6F8FC}
+.data-table tbody tr:hover td{background:#FFF3F5}
+.data-table tr.tot td{background:var(--primary-light)!important;font-weight:700;border-top:2px solid var(--primary)}
+.table-wrap{border-radius:var(--radius-md)}
+/* الخانات */
+input,select,textarea{border-color:var(--border-strong)!important;background:#fff}
+input:focus,select:focus,textarea:focus{border-color:var(--brand-red)!important;box-shadow:0 0 0 3px rgba(200,16,46,.15)!important;outline:none}
+.form-group label,.lbl{color:var(--primary)}
+/* التابات */
+.ptabs button.on,.queue .tabs button.on{color:var(--brand-red);border-bottom-color:var(--brand-red);background:#fff}
+.modal-h{background:var(--primary);color:#fff}.modal-h h3{color:#fff}.modal-h .icon-btn{color:#fff}
+.summary .r.net b{color:var(--brand-red)}
+.chip{border-color:var(--primary-mid)}.chip:hover{border-color:var(--brand-red);color:var(--brand-red)}
+.pick.hl,.pick:hover{background:#FFF0F3}
+.sb-item.on .cnt{background:#fff;color:var(--brand-red)}
+.gm-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px}
+@media (max-width:640px){.gm-grid{grid-template-columns:1fr 1fr;gap:8px}}

@@ -22,12 +22,13 @@ const accountOptions = (sel = defAccount()) => Object.entries(ACC_KIND).map(([k,
 const custodyOf = personId => (S.accounts || []).find(a => a.kind === 'custody' && a.holder_id === personId && a.active)?.id;
 const accName = id => (S.accounts || []).find(a => a.id === id)?.name || '';
 const methodOptions = () => Object.entries(METHOD).map(([k, v]) => `<option value="${k}">${v}</option>`).join('');
-const ROLE = { manager: 'المدير', accountant: 'محاسب', warehouse: 'أمين مخزن', bookings: 'مسؤول حجوزات', crm: 'خدمة عملاء', reviewer: 'مراجع' };
+const ROLE = { manager: 'المدير', accountant: 'محاسب', warehouse: 'أمين مخزن', bookings: 'مسؤول حجوزات', crm: 'خدمة عملاء', reviewer: 'مراجع', gm: 'المدير العام' };
 const badge = (cls, t) => `<span class="status-badge st-${cls}">${esc(t)}</span>`;
 const stBadge = s => badge(s, STATUS[s]);
 
 // ---------- أيقونات SVG خفيفة ----------
 const P = {
+  download: '<path d="M12 3v12M7 10l5 5 5-5M5 21h14"/>',
   home: '<path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/>', plus: '<path d="M12 5v14M5 12h14"/>',
   file: '<path d="M14 3H6v18h12V7z"/><path d="M14 3v4h4M9 13h6M9 17h6"/>', list: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
   box: '<path d="M21 8l-9-5-9 5 9 5 9-5z"/><path d="M3 8v8l9 5 9-5V8"/>', truck: '<path d="M3 6h11v10H3zM14 10h4l3 3v3h-7"/><circle cx="7" cy="18" r="2"/><circle cx="17" cy="18" r="2"/>',
@@ -109,7 +110,7 @@ async function loadRefs() {
   ]);
   Object.assign(S, { products, customers, people, profiles });
   S.stock = new Map(stock.map(s => [s.product_id, s]));
-  if (['manager', 'accountant', 'warehouse'].includes(S.me.role))
+  if (['manager', 'accountant', 'warehouse', 'gm'].includes(S.me.role))
     S.suppliers = await q(sb.from('suppliers').select('*').order('name'));
   if (canMoney()) { const r = await sb.from('accounts').select('*').order('id'); S.accounts = r.error ? [] : r.data; }
 }
@@ -134,16 +135,32 @@ const G = {
 const CASH_ON = localStorage.cashOn === '1';
 document.documentElement.classList.toggle('no-cash', !CASH_ON);
 if (!CASH_ON) G.cash[1] = G.cash[1].filter(([k]) => !['dcash', 'treasury'].includes(k));
+// ---------- تنزيل البرنامج كتطبيق (PWA) ----------
+let _bip = null;
+const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); _bip = e; installBtn(); });
+addEventListener('appinstalled', () => { _bip = null; installBtn(); toast('البرنامج اتنزل على الجهاز'); });
+function installBtn() {
+  const b = document.getElementById('inst'); if (!b) return;
+  b.hidden = standalone() || !(_bip || isIOS);
+  b.onclick = async () => {
+    if (_bip) { _bip.prompt(); await _bip.userChoice; _bip = null; return installBtn(); }
+    modal({ title: 'تنزيل البرنامج على الآيفون', body: `<ol style="line-height:2"><li>افتح البرنامج من <b>Safari</b>.</li><li>دوس زرار المشاركة (المربع اللي طالع منه سهم) تحت.</li><li>اختار <b>«إضافة إلى الشاشة الرئيسية»</b> ثم «إضافة».</li></ol>` });
+  };
+}
 const NAV = {
   warehouse: [['العمل اليومي', [['invoice', 'فاتورة جديدة', 'plus'], ['today', 'فواتير اليوم', 'file'], ['history', 'سجل الفواتير', 'list']]],
     ['المخزن', [['stock', 'المخزون', 'box'], ['receive', 'استلام المشتريات', 'truck'], ['back', 'راجعلك', 'undo']]]],
   bookings: [['العمل اليومي', [['bookings', 'فواتير اليوم والسواقين', 'file'], ['history', 'سجل الفواتير', 'list']]]],
   accountant: [G.inv, G.money, G.cash, G.rep, ['المخزن', [['stock', 'المخزون', 'box'], ['opening', 'الجرد الافتتاحي', 'list']]], G.master],
-  manager: [['الإدارة', [['dash', 'لوحة التحكم', 'home'], ['pricereq', 'اعتماد أسعار الجملة', 'tag']]], G.inv, G.money, G.cash, G.rep, ['المخزن', [['stock', 'المخزون', 'box'], ['opening', 'الجرد الافتتاحي', 'list']]], G.master,
+  manager: [['الإدارة', [['dash', 'لوحة التحكم', 'home'], ['gm', 'لوحة المتابعة', 'chart'], ['pricereq', 'اعتماد أسعار الجملة', 'tag']]], G.inv, G.money, G.cash, G.rep, ['المخزن', [['stock', 'المخزون', 'box'], ['opening', 'الجرد الافتتاحي', 'list']]], G.master,
     ['التصفية', [['close', 'التصفية الشهرية', 'chart'], ['library', 'مكتبة الشهور', 'list']]],
     ['النظام', [['users', 'المستخدمين', 'key'], ['backup', 'النسخ الاحتياطي', 'db'], ['audit', 'سجل التعديلات', 'clock']]]],
   crm: [['خدمة العملاء', [['crm', 'متابعة العملاء', 'phone']]]],
   reviewer: [['المراجعة', [['review', 'مراجعة فواتير المخزن', 'check'], ['history', 'سجل الفواتير', 'list']]]],
+  gm: [['المتابعة', [['gm', 'لوحة المتابعة', 'chart'], ['history', 'سجل الفواتير', 'list'], ['stock', 'المخزون', 'box'], ['reports', 'تقارير الفترة', 'chart'], ['vehicles', 'مصاريف العربيات', 'truck']]]],
 };
 const allRoutes = () => NAV[S.me.role].flatMap(g => g[1]);
 
@@ -215,8 +232,9 @@ function renderShell() {
       <button class="icon-btn no-m" id="col" title="تصغير القائمة">${ico('collapse')}</button>
       <button class="icon-btn flip no-m" id="nvb" title="رجوع للشاشة اللي قبلها">${ico('chev')}</button><button class="icon-btn no-m" id="nvf" title="الشاشة اللي بعدها">${ico('chev')}</button><button class="btn btn-ghost btn-sm" id="undo" title="ترجع عن عملية عملتها بالغلط">${ico('undo')}<span class="no-m"> تراجع</span></button>
       <span class="crumb" id="crumb"></span><h1 id="ptitle"></h1><span class="sp"></span>
-      <span id="inds"></span><span class="tb-date">${longDate()}</span><span class="tb-user"><span class="avatar">${esc((S.me.full_name || '?').trim()[0])}</span><div><b>${esc(S.me.full_name)}</b><small>${ROLE[S.me.role]}</small></div></span></header>
+      <button class="btn btn-primary btn-sm" id="inst" hidden title="نزّل البرنامج كتطبيق على الجهاز">${ico('download')} تنزيل البرنامج</button><span id="inds"></span><span class="tb-date">${longDate()}</span><span class="tb-user"><span class="avatar">${esc((S.me.full_name || '?').trim()[0])}</span><div><b>${esc(S.me.full_name)}</b><small>${ROLE[S.me.role]}</small></div></span></header>
       <main class="main-content" id="main"></main><div class="foot">تصميم أ/ عبدالفتاح مجدي</div></div></div>`;
+  installBtn();
   $('#col').onclick = () => { const l = $('#lay'); l.classList.toggle('mini'); localStorage.sbMini = l.classList.contains('mini') ? '1' : '0'; };
   $('#undo').onclick = undoDialog;
   $('#nvb').onclick = () => history.back(); $('#nvf').onclick = () => history.forward();
@@ -2777,6 +2795,78 @@ SCREENS.dash = async (el) => {
       <div class="page-section" style="grid-column:span 2"><div class="section-title">آخر العمليات<span class="sp"></span><a href="#audit" class="btn btn-ghost btn-sm">سجل التعديلات</a></div>
         ${audit.length ? audit.map(a => `<div class="list-row"><div class="avatar" style="width:28px;height:28px;font-size:12px">${esc((a.user_name || '؟')[0])}</div><div class="grow"><b>${esc(a.user_name || 'النظام')}</b> · ${act(a)} ${AR[a.table_name] || ''} ${a.new_data?.id ? '#' + a.new_data.id : ''}</div><small class="num">${dt(a.at)}</small></div>`).join('') : empty('لسه مفيش عمليات')}</div></div>`;
 };
+
+// =====================================================================
+// لوحة متابعة المدير العام: ملخص كل حاجة، وكل كارت بيفتح التفاصيل (قراءة بس)
+// =====================================================================
+SCREENS.gm = async (el) => {
+  await loadRefs();
+  const t = today(), m1 = t.slice(0, 8) + '01';
+  const [invM, pend, purM, expM, cb, sbal, cust, preq, edits, canc, drv] = await Promise.all([
+    q(sb.from('invoices').select('id,customer_id,driver_id,biz_date,approver_name').eq('status', 'approved').gte('biz_date', m1).lte('biz_date', t)),
+    q(sb.from('invoices').select('id,customer_id,created_at,created_by,discount').eq('status', 'pending')),
+    q(sb.from('purchases').select('id,supplier_id,purchase_date,discount').eq('status', 'posted').gte('purchase_date', m1).lte('purchase_date', t)),
+    q(sb.from('expenses').select('id,item_id,amount,exp_date,vehicle_id').eq('status', 'posted').gte('exp_date', m1).lte('exp_date', t)),
+    q(sb.from('v_customer_balance').select('*')), q(sb.from('v_supplier_balance').select('*')),
+    sb.from('v_account_balance').select('*').eq('kind', 'custody').then(r => r.data || []),
+    q(sb.from('price_requests').select('*').eq('status', 'pending')),
+    sb.from('invoice_edits').select('*').gte('created_at', t + 'T00:00:00+02:00').then(r => r.data || []),
+    q(sb.from('invoices').select('id,invoice_no,customer_id,cancel_reason').eq('status', 'cancelled').gte('created_at', addDays(t, -7) + 'T00:00:00+02:00')),
+    sb.rpc('driver_day', { d: t }).then(r => r.data || []),
+  ]);
+  const ids = invM.map(i => i.id), pids = purM.map(p => p.id);
+  const [tot, pl, items] = await Promise.all([ids.length ? q(sb.from('v_invoice_totals').select('*').in('id', ids)) : [], pids.length ? q(sb.from('purchase_lines').select('purchase_id,qty,cost').in('purchase_id', pids)) : [],
+    q(sb.from('expense_items').select('id,name'))]);
+  const T = id => tot.find(x => x.id === id) || { total: 0, cost_total: 0 };
+  const invT = invM.filter(i => i.biz_date === t), purT = purM.filter(p => p.purchase_date === t);
+  const sumI = xs => xs.reduce((a, i) => a + +T(i.id).total, 0), costI = xs => xs.reduce((a, i) => a + +T(i.id).cost_total, 0);
+  const pTot = p => pl.filter(l => l.purchase_id === p.id).reduce((a, l) => a + l.qty * l.cost, 0) - Number(p.discount || 0), sumP = xs => xs.reduce((a, p) => a + pTot(p), 0);
+  const expT = expM.filter(x => x.exp_date === t), sumE = xs => xs.reduce((a, x) => a + +x.amount, 0);
+  const owed = cb.filter(x => +x.balance > 0), weOwe = sbal.filter(x => +x.balance > 0), cOut = cust.filter(x => Math.abs(+x.balance) >= 0.01);
+  let low = []; for (const s of S.stock.values()) { const [st] = stockState(s); if (st === 'low' || (st === 'out' && s.min_qty > 0)) low.push(s); }
+  const dRem = [...new Set(drv.map(x => x.driver_id))].map(id => ({ id, l: drv.filter(x => x.driver_id === id).reduce((a, x) => a + +x.loaded, 0), s: drv.filter(x => x.driver_id === id).reduce((a, x) => a + +x.sold, 0), r: drv.filter(x => x.driver_id === id).reduce((a, x) => a + +x.remaining, 0) }));
+  const profitM = sumI(invM) - costI(invM) - sumE(expM);
+  const iname = id => items.find(i => i.id === id)?.name || '—';
+  const group = (xs, key, val) => { const m = new Map(); xs.forEach(x => m.set(key(x), (m.get(key(x)) || 0) + val(x))); return [...m].sort((a, b) => b[1] - a[1]); };
+  const list = (head, rows) => table(head, rows.join(''), { max: false });
+  const C = [
+    ['sales', 'مبيعات النهارده', money(sumI(invT)), `${invT.length} فاتورة · الشهر ${money(sumI(invM))}`, 's-ok'],
+    ['profit', 'مكسب الشهر (تقريبي)', money(profitM), 'بيع − تكلفة الجملة − مصروفات', profitM >= 0 ? 's-ok' : 's-danger'],
+    ['owed', 'لينا عند العملاء', money(owed.reduce((a, x) => a + +x.balance, 0)), `${owed.length} عميل`, 's-info'],
+    ['weowe', 'علينا للموردين', money(weOwe.reduce((a, x) => a + +x.balance, 0)), `${weOwe.length} مورد`, 's-warn'],
+    ['purch', 'مشتريات النهارده', money(sumP(purT)), `الشهر ${money(sumP(purM))}`, ''],
+    ['exp', 'مصروفات الشهر', money(sumE(expM)), `النهارده ${money(sumE(expT))}`, 's-danger'],
+    ['pend', 'فواتير مستنية اعتماد', pend.length, 'من المخزن', pend.length ? 's-warn' : ''],
+    ['low', 'نواقص المخزن', low.length, 'تحت حد الطلب أو نفدت', low.length ? 's-danger' : ''],
+    ['drv', 'المناديب النهارده', dRem.length, `معاهم ${fmt(dRem.reduce((a, x) => a + x.r, 0))} طير لسه`, ''],
+    ['cust', 'عهد بره', money(cOut.reduce((a, x) => a + +x.balance, 0)), `${cOut.length} شخص`, ''],
+    ['alerts', 'تنبيهات', preq.length + edits.length + canc.length, 'أسعار وتعديلات وإلغاءات', (preq.length + edits.length + canc.length) ? 's-warn' : ''],
+  ];
+  const D = {
+    sales: () => ['مبيعات النهارده', list('<th>العميل</th><th>المندوب</th><th class="n">الصافي</th>', invT.sort((a, b) => T(b.id).total - T(a.id).total).map(i => `<tr><td>${esc(cname(i.customer_id))}</td><td>${esc(pname(i.driver_id) || '—')}</td><td class="n">${money(T(i.id).total)}</td></tr>`))
+      + '<div class="section-title" style="margin-top:12px">الشهر حسب المندوب</div>' + list('<th>المندوب</th><th class="n">المبيعات</th>', group(invM, i => pname(i.driver_id) || 'من غير مندوب', i => +T(i.id).total).map(([k, v]) => `<tr><td>${esc(k)}</td><td class="n">${money(v)}</td></tr>`))],
+    profit: () => ['مكسب الشهر', `<div class="summary"><div class="r"><span>المبيعات</span><b class="num">${money(sumI(invM))}</b></div><div class="r"><span>تكلفة الجملة</span><b class="num">${money(costI(invM))}</b></div><div class="r"><span>مجمل الربح</span><b class="num">${money(sumI(invM) - costI(invM))}</b></div><div class="r"><span>المصروفات</span><b class="num">${money(sumE(expM))}</b></div><div class="r net"><span>الصافي التقريبي</span><b>${money(profitM)}</b></div></div><small class="muted">من أول الشهر لحد النهارده. الرقم النهائي في التصفية الشهرية.</small>`],
+    owed: () => ['لينا عند العملاء', list('<th>العميل</th><th class="n">عليه</th>', owed.sort((a, b) => b.balance - a.balance).map(x => `<tr><td>${esc(x.name)}</td><td class="n">${money(x.balance)}</td></tr>`))],
+    weowe: () => ['علينا للموردين', list('<th>المورد</th><th class="n">ليه</th>', weOwe.sort((a, b) => b.balance - a.balance).map(x => `<tr><td>${esc(x.name)}</td><td class="n">${money(x.balance)}</td></tr>`))],
+    purch: () => ['مشتريات الشهر', list('<th>التاريخ</th><th>المورد</th><th class="n">الصافي</th>', purM.sort((a, b) => b.purchase_date.localeCompare(a.purchase_date)).map(p => `<tr><td class="num">${p.purchase_date}</td><td>${esc(byId(S.suppliers || [], p.supplier_id)?.name || '')}</td><td class="n">${money(pTot(p))}</td></tr>`))],
+    exp: () => ['مصروفات الشهر حسب البند', list('<th>البند</th><th class="n">المبلغ</th>', group(expM, x => iname(x.item_id), x => +x.amount).map(([k, v]) => `<tr><td>${esc(k)}</td><td class="n">${money(v)}</td></tr>`))],
+    pend: () => ['فواتير مستنية اعتماد', list('<th>#</th><th>العميل</th><th>أمين المخزن</th><th>إمتى</th>', pend.map(i => `<tr><td class="num">${i.id}</td><td>${esc(cname(i.customer_id))}</td><td>${esc(uname(i.created_by))}</td><td class="num">${dt(i.created_at)}</td></tr>`))],
+    low: () => ['نواقص المخزن', list('<th>الصنف</th><th class="n">المتاح</th><th class="n">حد الطلب</th>', low.map(s => `<tr><td>${esc(prod(s.product_id)?.name)}</td><td class="n">${fmt(s.available)}</td><td class="n">${fmt(s.min_qty)}</td></tr>`))],
+    drv: () => ['المناديب النهارده', list('<th>المندوب</th><th class="n">حمّل</th><th class="n">باع</th><th class="n">باقي معاه</th>', dRem.map(x => `<tr><td>${esc(pname(x.id))}</td><td class="n">${fmt(x.l)}</td><td class="n">${fmt(x.s)}</td><td class="n"><b>${fmt(x.r)}</b></td></tr>`))],
+    cust: () => ['العهد اللي بره', list('<th>مع مين</th><th class="n">معاه</th><th>آخر حركة</th>', cOut.map(b => `<tr><td>${esc(pname(b.holder_id) || b.name)}</td><td class="n">${money(b.balance)}</td><td class="num">${b.last_move || ''}</td></tr>`))],
+    alerts: () => ['تنبيهات', (preq.length ? `<div class="section-title">أسعار جملة مستنية اعتماد (${preq.length})</div>` + list('<th>الصنف</th><th class="n">القديم</th><th class="n">الجديد</th>', preq.map(r => `<tr><td>${esc(prod(r.product_id)?.name)}</td><td class="n">${money(r.old_price)}</td><td class="n">${money(r.new_price)}</td></tr>`)) : '')
+      + (edits.length ? `<div class="section-title" style="margin-top:12px">فواتير اتعدلت النهارده (${edits.length})</div>` + list('<th>النوع</th><th>مين</th><th>السبب</th><th class="n">قبل</th><th class="n">بعد</th>', edits.map(r => `<tr><td>${r.kind === 'sale' ? 'بيع' : 'شراء'} #${r.doc_id}</td><td>${esc(uname(r.created_by))}</td><td>${esc(r.reason)}</td><td class="n">${money(r.old_total)}</td><td class="n">${money(r.new_total)}</td></tr>`)) : '')
+      + (canc.length ? `<div class="section-title" style="margin-top:12px">فواتير اتلغت آخر 7 أيام (${canc.length})</div>` + list('<th>الفاتورة</th><th>العميل</th><th>السبب</th>', canc.map(i => `<tr><td class="num">${i.invoice_no || '#' + i.id}</td><td>${esc(cname(i.customer_id))}</td><td>${esc(i.cancel_reason || '')}</td></tr>`)) : '')
+      || empty('مفيش تنبيهات')],
+  };
+  el.innerHTML = `<div class="page-header"><h2>لوحة المتابعة</h2><span class="muted">${longDate()}</span><span class="sp"></span><button class="btn btn-secondary btn-sm" id="gmr">${ico('undo')} تحديث</button></div>
+    <div class="gm-grid">${C.map(([k, lb, v, d, cls]) => `<div class="stat-card click ${cls}" data-gm="${k}"><span class="lb">${lb}</span><span class="v">${v}</span><span class="d">${d}</span></div>`).join('')}</div>
+    <p class="muted" style="font-size:12px;margin-top:10px">دوس على أي كارت عشان تشوف التفاصيل.</p>`;
+  $('#gmr').onclick = () => route();
+  el.onclick = e => { const c = e.target.closest('[data-gm]'); if (!c) return; const [title, body] = D[c.dataset.gm]();
+    modal({ wide: true, title, body, foot: `<button class="btn btn-info" id="gmp">${ico('print')} طباعة</button>` }, m => { $('#gmp', m).onclick = () => printReport(title, longDate(), body); }); };
+};
+
 
 // ---------- المدير: المستخدمين ----------
 SCREENS.users = async (el) => {
