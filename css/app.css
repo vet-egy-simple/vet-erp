@@ -416,3 +416,7 @@ input[type=checkbox]{width:18px;height:18px;accent-color:var(--primary)}
 .pick{display:flex;justify-content:space-between;gap:8px;padding:8px 10px;cursor:pointer;border-bottom:1px solid #f0f3f4}
 .pick.hl,.pick:hover{background:#e3eef2}.pick small{color:#667;font-size:12px}.pick-empty{padding:8px 10px;color:#889}
 .lp{color:#164A5B;cursor:pointer;text-decoration:underline dotted;font-size:12px}.qwarn{color:#c8102e;font-size:12px;display:block}
+.ptabs{display:flex;gap:4px;border-bottom:1px solid var(--border);margin-bottom:12px;overflow-x:auto}
+.ptabs button{background:none;border:0;padding:10px 16px;cursor:pointer;color:var(--text-secondary);font-weight:600;border-bottom:2px solid transparent;white-space:nowrap;font:inherit}
+.ptabs button.on{color:var(--primary);border-bottom-color:var(--primary)}
+.cash-sheet td{white-space:nowrap}.cash-sheet td:nth-child(odd){border-inline-start:2px solid #90a4ae}
