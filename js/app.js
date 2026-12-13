@@ -1575,6 +1575,50 @@ async function editWarehouseInvoice(id) {
   location.hash = '#invoice';
 }
 
+// مراجعة فواتير يوم واحدة واحدة: ← → للتنقل، وتعديل المدفوع على كل فاتورة (من دفتر النقدية)
+async function reviewInvoices({ date = today(), driver = '', startId = null, onDone } = {}) {
+  let qq = sb.from('invoices').select('id').eq('biz_date', date).neq('status', 'cancelled').order('id'); if (driver) qq = qq.eq('driver_id', +driver);
+  const ids = (await q(qq)).map(r => r.id);
+  if (!ids.length) return toast('مفيش فواتير في اليوم ده', 'warn');
+  let i = Math.max(0, startId ? ids.indexOf(startId) : 0), changed = false;
+  modal({ wide: true, title: `مراجعة فواتير يوم ${date}${driver ? ' · ' + esc(pname(+driver)) : ''}`, body: '<div id="rvb"></div>',
+    foot: `<button class="btn btn-secondary" id="rvp" title="اللي قبلها (→ أو PageUp)">→ اللي قبلها</button><span id="rvn" class="muted" style="flex:1;text-align:center"></span><button class="btn btn-secondary" id="rvx" title="اللي بعدها (← أو PageDown)">اللي بعدها ←</button>` },
+  (m, close) => {
+    const bg = m.parentElement, b = $('#rvb', m);
+    const obs = new MutationObserver(() => { if (!bg.isConnected) { obs.disconnect(); document.removeEventListener('keydown', key, true); if (changed) onDone?.(); } }); obs.observe(document.body, { childList: true });
+    const show = async () => {
+      $('#rvn', m).textContent = `فاتورة ${i + 1} من ${ids.length}`; $('#rvp', m).disabled = i === 0; $('#rvx', m).disabled = i === ids.length - 1;
+      b.innerHTML = empty('بيحمّل...');
+      const [x] = await fetchInvoices([ids[i]]); if (!x) return;
+      const t = linesTotal(x.lines) - Number(x.inv.discount || 0), rem = t - x.paid;
+      b.innerHTML = `<div class="row" style="align-items:center;flex-wrap:wrap;gap:8px"><b style="font-size:17px">${esc(cname(x.inv.customer_id))}</b>${stBadge(x.inv.status)}<span class="muted">${x.inv.invoice_no ? 'رقم ' + x.inv.invoice_no : '#' + x.inv.id} · ${esc(pname(x.inv.driver_id) || 'من غير مندوب')}${x.inv.approver_name ? ' · ' + esc(x.inv.approver_name) : ''}</span></div>
+        ${table('<th>الصنف</th><th class="n">الكمية</th><th class="n">السعر</th><th class="n">الإجمالي</th>', x.lines.map(l => `<tr><td>${esc(prod(l.product_id)?.name)}</td><td class="n">${fmt(l.qty)}</td><td class="n">${money(l.price)}</td><td class="n">${money(l.qty * l.price)}</td></tr>`).join(''), { max: false })}
+        <div class="summary" style="margin-top:10px"><div class="r"><span class="muted">الصافي</span><b class="num">${money(t)}</b></div><div class="r"><span class="muted">المدفوع لحد دلوقتي</span><b class="num">${money(x.paid)}</b></div>
+          <div class="r net"><span>الباقي آجل</span><b>${money(Math.max(0, rem))}</b></div>
+          ${x.inv.status === 'approved' ? `<div class="r"><span>إجمالي المدفوع على الفاتورة</span><span style="display:flex;gap:6px"><input id="rvi" type="number" min="0" inputmode="decimal" value="${x.paid || ''}" placeholder="0" style="width:130px"><button class="btn btn-success btn-sm" id="rvs">حفظ</button><button class="btn btn-ghost btn-sm" id="rva" title="الفاتورة كلها اتدفعت">كلها</button></span></div>`
+            : '<div class="r"><span class="muted">الفاتورة لسه متعتمدتش، اعتمدها الأول من القايمة</span></div>'}</div>`;
+      const inp = $('#rvi', b); if (inp) { setTimeout(() => inp.select(), 30);
+        const save = () => busy($('#rvs', b), async () => { const v = Number(inp.value) || 0; if (v < 0) return toast('المبلغ غلط', 'err');
+          if (Math.abs(v - x.paid) < 0.01) { if (i < ids.length - 1) { i++; show(); } return; }
+          if (v > x.paid) await q(sb.from('customer_payments').insert({ customer_id: x.inv.customer_id, amount: v - x.paid, kind: 'payment', invoice_id: x.inv.id, collector_id: x.inv.driver_id || null, account_id: defAccount() || null, notes: 'من دفتر النقدية' }));
+          else { const ps = await q(sb.from('customer_payments').select('id').eq('invoice_id', x.inv.id).eq('status', 'posted').eq('kind', 'payment'));
+            for (const p of ps) await q(sb.rpc('cancel_payment', { p_table: 'customer', p_id: p.id, p_reason: 'تعديل المدفوع على الفاتورة' }));
+            if (v > 0) await q(sb.from('customer_payments').insert({ customer_id: x.inv.customer_id, amount: v, kind: 'payment', invoice_id: x.inv.id, collector_id: x.inv.driver_id || null, account_id: defAccount() || null, notes: 'من دفتر النقدية (تعديل)' })); }
+          changed = true; toast(`اتسجل المدفوع على ${cname(x.inv.customer_id)}: ${money(v)}`); if (i < ids.length - 1) i++; show(); });
+        $('#rvs', b).onclick = save; inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); save(); } };
+        $('#rva', b).onclick = () => { inp.value = Math.max(t, 0); inp.focus(); }; }
+    };
+    const go = d => { const n = i + d; if (n < 0 || n >= ids.length) return; i = n; show(); };
+    $('#rvp', m).onclick = () => go(-1); $('#rvx', m).onclick = () => go(1);
+    // RTL: السهم اليمين = اللي قبلها، والشمال = اللي بعدها
+    const key = e => { if (!bg.isConnected) return; const inInput = e.target.matches?.('input,textarea,select');
+      if (e.key === 'PageUp' || (e.key === 'ArrowRight' && (!inInput || e.altKey))) { e.preventDefault(); go(-1); }
+      else if (e.key === 'PageDown' || (e.key === 'ArrowLeft' && (!inInput || e.altKey))) { e.preventDefault(); go(1); } };
+    document.addEventListener('keydown', key, true);
+    show();
+  });
+}
+
 // ---------- المحاسب: اعتماد الفواتير ----------
 SCREENS.approve = async (el) => {
   const [invs, bks] = await Promise.all([
@@ -1599,7 +1643,7 @@ SCREENS.approve = async (el) => {
 
   el.innerHTML = `<div class="split-3"><div class="page-section queue" id="qwrap"><div class="tabs"><button data-t="inv">فواتير (<span id="qi"></span>)</button><button data-t="pay" title="اكتب المدفوع على الفواتير المعتمدة من دفتر النقدية">المدفوع</button><span id="qb" hidden></span></div><div id="qu"></div></div>
     <div class="page-section"><div class="drop" id="drop">${ico('inbox')} اسحب فاتورة من المخزن هنا عشان يتضاف للفاتورة المفتوحة، أو دوس عليه من القائمة</div>
-      <div class="ws-head"><h3 id="wt">فاتورة جديدة</h3><span id="wst"></span><div class="meta" id="wm"></div><span style="flex:1"></span><button class="btn btn-success btn-sm" id="eqp">${ico('cash')} سداد سريع</button><button class="btn btn-ghost btn-sm" id="eclr">${ico('plus')} فاتورة جديدة</button></div>
+      <div class="ws-head"><h3 id="wt">فاتورة جديدة</h3><span id="wst"></span><div class="meta" id="wm"></div><span style="flex:1"></span><button class="btn btn-secondary btn-sm" id="erv" title="اتنقل بين فواتير النهارده واحدة واحدة (→ ←) واكتب المدفوع">→ ← الفواتير</button><button class="btn btn-success btn-sm" id="eqp">${ico('cash')} سداد سريع</button><button class="btn btn-ghost btn-sm" id="eclr">${ico('plus')} فاتورة جديدة</button></div>
       <div id="walert"></div>
       <div class="row"><div class="form-group" style="flex:2"><label class="req">العميل</label><input id="ec" autocomplete="off" placeholder="اكتب جزء من اسم العميل أو التليفون (F3)"></div>
         <div class="form-group"><label>المندوب</label><select id="ed">${peopleOptions('driver')}</select><small class="muted" id="edl"></small></div>
@@ -1621,9 +1665,11 @@ SCREENS.approve = async (el) => {
   let PD = sessionStorage.payDate || today(), PV = sessionStorage.payDrv || '';
   const drawPay = async () => {
     $('#qu').innerHTML = `<div style="padding:8px;display:flex;gap:6px;flex-wrap:wrap"><input type="date" id="pyd" value="${PD}" style="flex:1;min-width:130px"><select id="pyv" style="flex:1;min-width:120px"><option value="">كل المناديب</option>${S.people.filter(p => p.kind === 'driver' && p.active).map(p => `<option value="${p.id}" ${String(p.id) === PV ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>
-      <small class="muted" style="width:100%">اكتب اللي العميل دفعه من دفتر النقدية واضغط Enter: بيتخصم من حسابه والباقي يفضل آجل.</small></div><div id="pyl">${empty('بيحمّل...')}</div>`;
+      <button class="btn btn-secondary btn-sm" id="pyr" style="width:100%">→ ← راجعها واحدة واحدة</button>
+      <small class="muted" style="width:100%">اكتب اللي العميل دفعه من دفتر النقدية واضغط Enter: بيتخصم من حسابه والباقي يفضل آجل. دوس على الفاتورة تفتحها.</small></div><div id="pyl">${empty('بيحمّل...')}</div>`;
     $('#pyd').onchange = e => { PD = sessionStorage.payDate = e.target.value; drawPay(); };
     $('#pyv').onchange = e => { PV = sessionStorage.payDrv = e.target.value; drawPay(); };
+    $('#pyr').onclick = () => reviewInvoices({ date: PD, driver: PV, onDone: drawPay });
     let qq = sb.from('invoices').select('id,invoice_no,customer_id,driver_id,discount').eq('status', 'approved').eq('biz_date', PD).order('id'); if (PV) qq = qq.eq('driver_id', +PV);
     const xs = await q(qq); const ids2 = xs.map(i => i.id);
     const [ls, ps] = ids2.length ? await Promise.all([q(sb.from('invoice_lines').select('invoice_id,qty,price').in('invoice_id', ids2).eq('active', true)),
@@ -1640,7 +1686,8 @@ SCREENS.approve = async (el) => {
       toast(`اتسجل ${money(a)} على ${cname(+card.dataset.c)}`); const nx = card.nextElementSibling; const ni = nx && $('.pyi', nx) ? +nx.dataset.pi : null;
       await drawPay(); if (ni) $(`[data-pi="${ni}"] .pyi`)?.focus(); };
     box.onkeydown = e => { if (e.key === 'Enter' && e.target.matches('.pyi')) { e.preventDefault(); save(e.target.closest('.pay-card')); } };
-    box.onclick = e => { const b = e.target.closest('[data-py]'); if (b) { e.stopPropagation(); busy(b, () => save(b.closest('.pay-card'))); } };
+    box.onclick = e => { const b = e.target.closest('[data-py]'); if (b) { e.stopPropagation(); return busy(b, () => save(b.closest('.pay-card'))); }
+      const c = e.target.closest('.pay-card'); if (c && !e.target.closest('input')) reviewInvoices({ date: PD, driver: PV, startId: +c.dataset.pi, onDone: drawPay }); };
   };
   const drawQ = () => {
     if (tab === 'pay') { $$('#qwrap .tabs button').forEach(b => b.classList.toggle('on', b.dataset.t === tab)); return drawPay(); }
@@ -1759,6 +1806,7 @@ SCREENS.approve = async (el) => {
   $('#epm').onchange = e => E.pay_account = +e.target.value || null;
   $('#est').onchange = e => { E.sale_type = e.target.value; E.lines.forEach(l => l.price = priceFor(prod(l.product_id))); drawE(); toast(`الأسعار اتحسبت ${E.sale_type}`); };
   $('#eqp').onclick = () => quickPay(E.customer_id, () => loadBal());
+  $('#erv').onclick = () => reviewInvoices({ date: today(), onDone: () => { if (tab === 'pay') drawPay(); } });
   const addProd = p => { const ex = E.lines.findIndex(l => l.product_id === p.id && !l._src);
     if (ex >= 0) { wantFocus = { f: 'qty', i: ex }; toast(`${p.name} موجود في الفاتورة، عدّل الكمية`, 'warn'); }
     else { E.lines.push({ product_id: p.id, qty: 1, price: priceFor(p) }); wantFocus = { f: 'qty', i: E.lines.length - 1 }; }
