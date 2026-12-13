@@ -478,3 +478,5 @@ input:focus,select:focus,textarea:focus{border-color:var(--brand-red)!important;
 .data-table.xl tr.tot td{background:#EEF2F8;font-weight:700}
 @media (max-width:640px){#accs .bt{display:none}#accs{padding:6px 8px}}
 #asr .list-row{flex-wrap:wrap;gap:6px}
+.sw-bar{background:var(--brand-red);color:#fff;padding:8px 16px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:14px}
+.sw-bar .btn{background:#fff;color:var(--brand-red);border:0;margin-inline-start:auto}

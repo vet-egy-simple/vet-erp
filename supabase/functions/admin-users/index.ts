@@ -46,6 +46,18 @@ Deno.serve(async (req) => {
     if (e2) return json({ error: e2.message }, 400);
     return json({ ok: true });
   }
+  // التبديل لمستخدم تاني (المدير بس): بيرجع رمز دخول لمرة واحدة، من غير أي كلمة سر، وبيتسجل في سجل التعديلات
+  if (b.action === 'impersonate') {
+    const { data: t } = await admin.from('profiles').select('id,full_name,active').eq('id', b.id).single();
+    if (!t || !t.active) return json({ error: 'اليوزر ده مش موجود أو متوقف' }, 400);
+    const { data: tu, error: e1 } = await admin.auth.admin.getUserById(t.id);
+    if (e1 || !tu?.user?.email) return json({ error: 'مقدرتش ألاقي اليوزر' }, 400);
+    const { data, error } = await admin.auth.admin.generateLink({ type: 'magiclink', email: tu.user.email });
+    if (error) return json({ error: error.message }, 400);
+    const { data: mp } = await admin.from('profiles').select('full_name').eq('id', user.id).single();
+    await admin.from('audit_log').insert({ user_id: user.id, user_name: mp?.full_name || 'المدير', table_name: 'profiles', row_id: t.id, action: 'SWITCH', new_data: { switched_to: t.full_name } });
+    return json({ token_hash: data.properties.hashed_token });
+  }
   if (b.action === 'password') {
     if (String(b.password || '').length < 8) return json({ error: 'كلمة السر قصيرة' }, 400);
     const { error } = await admin.auth.admin.updateUserById(b.id, { password: b.password });

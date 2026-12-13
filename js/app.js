@@ -225,9 +225,10 @@ function renderShell() {
       <div class="sb-foot">
         <label class="sb-paper">ورق الطباعة <select id="paper"><option>A4</option><option ${localStorage.paper === 'A5' ? 'selected' : ''}>A5</option></select></label>
         <div class="sb-user"><div class="avatar">${esc((S.me.full_name || '?').trim()[0])}</div><div><b>${esc(S.me.full_name)}</b><small>${ROLE[S.me.role]}</small></div></div>
-        <a class="sb-item" href="#" id="logout">${ico('logout')}<span>تسجيل خروج</span></a></div></aside>
+        ${S.me.role === 'manager' || sessionStorage.mgrSess ? `<a class="sb-item" href="#" id="swu">${ico('users')}<span>ادخل كمستخدم تاني</span></a>` : ''}
+        <a class="sb-item" href="#" id="logout">${ico('logout')}<span>${sessionStorage.mgrSess ? 'رجوع للمدير' : 'تسجيل خروج'}</span></a></div></aside>
     <div class="scrim" id="scrim"></div>
-    <div class="main-col"><header class="topbar">
+    <div class="main-col">${sessionStorage.mgrSess ? `<div class="sw-bar">أنت داخل دلوقتي كـ <b>${esc(S.me.full_name)}</b> (${ROLE[S.me.role] || ''}) · أي حاجة تعملها هتتسجل باسمه <button class="btn btn-sm" id="swback">رجوع للمدير</button></div>` : ''}<header class="topbar">
       <button class="icon-btn only-m" id="mnu" aria-label="القائمة">${ico('menu')}</button>
       <button class="icon-btn no-m" id="col" title="تصغير القائمة">${ico('collapse')}</button>
       <button class="icon-btn flip no-m" id="nvb" title="رجوع للشاشة اللي قبلها">${ico('chev')}</button><button class="icon-btn no-m" id="nvf" title="الشاشة اللي بعدها">${ico('chev')}</button><button class="btn btn-ghost btn-sm" id="undo" title="ترجع عن عملية عملتها بالغلط">${ico('undo')}<span class="no-m"> تراجع</span></button>
@@ -246,7 +247,33 @@ function renderShell() {
     localStorage.sbClosed = JSON.stringify($$('.sb-group.closed').map(x => x.dataset.g));
   });
   if ($('#accs')) $('#accs').onclick = () => accountSearch();
-  $('#logout').onclick = async e => { e.preventDefault(); await sb.auth.signOut(); location.hash = ''; location.reload(); };
+  $('#logout').onclick = async e => { e.preventDefault(); if (sessionStorage.mgrSess) return backToManager(); await sb.auth.signOut({ scope: 'local' }); location.hash = ''; location.reload(); };
+  if ($('#swu')) $('#swu').onclick = e => { e.preventDefault(); switchUserDialog(); };
+  if ($('#swback')) $('#swback').onclick = () => backToManager();
+}
+// المدير يدخل بيوزر أي حد من غير كلمة سر (السيرفر بيتأكد إنه مدير وبيسجل التبديل)، ويرجع لحسابه بدوسة
+async function backToManager() {
+  const m = JSON.parse(sessionStorage.mgrSess || 'null'); if (!m) return;
+  const { error } = await sb.auth.setSession({ access_token: m.access_token, refresh_token: m.refresh_token });
+  sessionStorage.removeItem('mgrSess');
+  if (error) { toast('جلسة المدير خلصت، ادخل تاني بكلمة السر', 'err'); await sb.auth.signOut({ scope: 'local' }); }
+  location.hash = ''; location.reload();
+}
+async function switchUserDialog() {
+  if (sessionStorage.mgrSess) { const m = JSON.parse(sessionStorage.mgrSess); const { error } = await sb.auth.setSession({ access_token: m.access_token, refresh_token: m.refresh_token }); if (error) return backToManager(); sessionStorage.removeItem('mgrSess'); }
+  const { data: { session } } = await sb.auth.getSession();
+  const us = (await sb.from('profiles').select('id,full_name,username,role,active').order('role')).data || S.profiles || [];
+  modal({ title: 'ادخل كمستخدم تاني', body: `<p class="muted" style="margin-top:0">دوس على أي يوزر وهتدخل البرنامج بيه على طول، من غير كلمة سر. هتلاقي فوق زرار «رجوع للمدير».</p>
+    ${us.filter(u => u.active && u.id !== session.user.id).map(u => `<div class="list-row click" data-sw="${u.id}"><div class="grow"><b>${esc(u.full_name)}</b> <small class="faint" dir="ltr">${esc(u.username || '')}</small></div>${badge('info', ROLE[u.role] || u.role)}</div>`).join('') || empty('مفيش يوزرات تانية')}` },
+  (m, close) => { m.onclick = async e => { const row = e.target.closest('[data-sw]'); if (!row) return;
+    row.style.opacity = .5;
+    const { data, error } = await sb.functions.invoke('admin-users', { body: { action: 'impersonate', id: row.dataset.sw } });
+    if (error || data?.error || !data?.token_hash) { row.style.opacity = 1; return toast(data?.error || 'مقدرتش أدخل بالمستخدم ده', 'err'); }
+    const keep = { access_token: session.access_token, refresh_token: session.refresh_token };
+    let v = await sb.auth.verifyOtp({ token_hash: data.token_hash, type: 'email' });
+    if (v.error) v = await sb.auth.verifyOtp({ token_hash: data.token_hash, type: 'magiclink' });
+    if (v.error) { await sb.auth.setSession(keep); row.style.opacity = 1; return toast('مقدرتش أدخل: ' + v.error.message, 'err'); }
+    sessionStorage.mgrSess = JSON.stringify(keep); close(); location.hash = ''; location.reload(); }; });
 }
 
 async function indicators() {
