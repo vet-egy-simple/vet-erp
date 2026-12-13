@@ -126,7 +126,7 @@ const G = {
   wh: ['المخزن', [['stock', 'المخزون', 'box'], ['stock/low', 'النواقص', 'alert'], ['receive', 'استلام المشتريات', 'truck'], ['back', 'راجعلك', 'undo']]],
   inv: ['الفواتير', [['drivers', 'تحميل المناديب', 'box'], ['wa', 'واتساب آخر اليوم', 'phone'], ['dlpdf', 'تنزيل فواتير اليوم PDF', 'file'], ['returns', 'مرتجع آخر اليوم', 'undo'], ['approve', 'اعتماد الفواتير', 'check'], ['history', 'سجل الفواتير', 'list'], ['purchase', 'فاتورة شراء', 'cart']]],
   money: ['الأسعار والتحصيل', [['prices', 'أسعار البيع اليومية', 'tag'], ['payments', 'التحصيلات والخصومات', 'cash'], ['balances', 'الأرصدة وكشف الحساب', 'chart']]],
-  cash: ['الحسابات والمصروفات', [['dcash', 'النقديات (نقدية السواقين)', 'cash'], ['custody', 'العهد', 'users'], ['treasury', 'الخزن والمحافظ', 'db'], ['expenses', 'المصروفات', 'truck'], ['dayrev', 'مراجعة يوم', 'list']]],
+  cash: ['الحسابات والمصروفات', [['dcash', 'النقديات (نقدية السواقين)', 'cash'], ['custody', 'العهد', 'users'], ['treasury', 'الخزن والمحافظ', 'db'], ['expenses', 'المصروفات', 'truck'], ['vehicles', 'مصاريف العربيات', 'truck'], ['dayrev', 'مراجعة يوم', 'list']]],
   rep: ['التقارير', [['reports', 'تقارير الفترة', 'chart']]],
   master: ['البيانات الأساسية', [['master/products', 'الأصناف', 'box'], ['master/customers', 'العملاء', 'users'], ['master/suppliers', 'الموردين', 'truck'], ['master/people', 'السواقين والمناديب', 'users'], ['master/vehicles', 'العربيات', 'truck'], ['master/expense_items', 'بنود المصروفات', 'tag']]],
 };
@@ -1432,6 +1432,47 @@ SCREENS.custody = async (el) => {
             busy(e2.currentTarget, async () => { await q(sb.rpc('settle_custody', { p: { person_id: pid, date: $('#sdt', m).value, return_amount: Number($('#sret', m).value) || 0, to_account: to, expenses: ex } })); toast('اتسجلت التصفية'); close(); route(); }); };
         }); }
   };
+};
+
+// =====================================================================
+// العربيات: مصاريف كل عربية (من المصروفات اللي اتسجلت عليها) + تحليل ومقارنة
+// =====================================================================
+SCREENS.vehicles = async (el) => {
+  const f = sessionStorage.vhFrom || addDays(today(), -90), t = sessionStorage.vhTo || today(), vs = sessionStorage.vhV || '', is = sessionStorage.vhI || '';
+  const [items, vehicles] = await Promise.all([q(sb.from('expense_items').select('id,name').order('name')), q(sb.from('vehicles').select('*').order('name'))]);
+  let qq = sb.from('expenses').select('id,exp_date,item_id,amount,vehicle_id,person_id,notes,created_by').eq('status', 'posted').not('vehicle_id', 'is', null).gte('exp_date', f).lte('exp_date', t).order('exp_date', { ascending: false }).limit(5000);
+  if (vs) qq = qq.eq('vehicle_id', +vs); if (is) qq = qq.eq('item_id', +is);
+  const xs = await q(qq);
+  const iname = id => items.find(i => i.id === id)?.name || '—', vname = id => vehicles.find(v => v.id === id)?.name || '—';
+  const sum = a => a.reduce((s, x) => s + +x.amount, 0), tot = sum(xs);
+  const months = Math.max(1, (new Date(t) - new Date(f)) / (30.44 * 864e5));
+  const vIds = [...new Set(xs.map(x => x.vehicle_id))].sort((a, b) => sum(xs.filter(x => x.vehicle_id === b)) - sum(xs.filter(x => x.vehicle_id === a)));
+  const iIds = [...new Set(xs.map(x => x.item_id))].sort((a, b) => sum(xs.filter(x => x.item_id === b)) - sum(xs.filter(x => x.item_id === a)));
+  const top = xs.reduce((m, x) => !m || +x.amount > +m.amount ? x : m, null);
+  const cmp = vIds.length ? table('<th>العربية</th>' + iIds.map(i => `<th class="n">${esc(iname(i))}</th>`).join('') + '<th class="n">الإجمالي</th><th class="n">متوسط شهري</th><th class="n">عدد المصروفات</th>',
+    vIds.map(v => { const vx = xs.filter(x => x.vehicle_id === v); return `<tr class="click" data-vv="${v}"><td><b>${esc(vname(v))}</b></td>${iIds.map(i => { const a = sum(vx.filter(x => x.item_id === i)); return `<td class="n">${a ? money(a) : ''}</td>`; }).join('')}<td class="n"><b>${money(sum(vx))}</b></td><td class="n">${money(sum(vx) / months)}</td><td class="n">${vx.length}</td></tr>`; }).join('')
+    + `<tr class="tot"><td><b>الإجمالي</b></td>${iIds.map(i => `<td class="n"><b>${money(sum(xs.filter(x => x.item_id === i)))}</b></td>`).join('')}<td class="n"><b>${money(tot)}</b></td><td class="n"><b>${money(tot / months)}</b></td><td class="n">${xs.length}</td></tr>`, { max: false }) : '';
+  const det = xs.length ? table('<th>التاريخ</th><th>العربية</th><th>البند</th><th>البيان</th><th class="n">المبلغ</th><th>مين</th>', xs.map(x => `<tr><td class="num">${x.exp_date}</td><td>${esc(vname(x.vehicle_id))}</td><td>${esc(iname(x.item_id))}</td><td>${esc(x.notes || '')}${x.person_id ? ` <small class="muted">(${esc(pname(x.person_id))})</small>` : ''}</td><td class="n">${money(x.amount)}</td><td><small>${esc(uname(x.created_by))}</small></td></tr>`).join('')
+    + `<tr class="tot"><td colspan="4"><b>الإجمالي</b></td><td class="n"><b>${money(tot)}</b></td><td></td></tr>`, { max: false }) : '';
+  el.innerHTML = `<div class="page-header"><h2>${ico('truck')} مصاريف العربيات</h2><span class="sp"></span>${xs.length ? `<button class="btn btn-ghost btn-sm" id="vxl">Excel</button><button class="btn btn-info btn-sm" id="vpr">${ico('print')} طباعة</button>` : ''}</div>
+    <div class="page-section"><div class="row" style="align-items:flex-end;flex-wrap:wrap">
+      <div class="form-group"><label>العربية</label><select id="vv"><option value="">كل العربيات</option>${vehicles.map(v => `<option value="${v.id}" ${String(v.id) === vs ? 'selected' : ''}>${esc(v.name)}${v.plate ? ' · ' + esc(v.plate) : ''}</option>`).join('')}</select></div>
+      <div class="form-group"><label>البند</label><select id="vi"><option value="">كل البنود</option>${items.map(i => `<option value="${i.id}" ${String(i.id) === is ? 'selected' : ''}>${esc(i.name)}</option>`).join('')}</select></div>
+      <div class="form-group"><label>من</label><input type="date" id="vf" value="${f}"></div><div class="form-group"><label>إلى</label><input type="date" id="vt" value="${t}"></div></div>
+      <div class="chips">${[['الشهر ده', today().slice(0, 8) + '01', today()], ['آخر 3 شهور', addDays(today(), -90), today()], ['السنة دي', today().slice(0, 5) + '01-01', today()]].map(([n, a, b]) => `<button class="chip" data-rg="${a}|${b}">${n}</button>`).join('')}</div></div>
+    <div class="stats"><div class="stat-card s-danger"><span class="lb">إجمالي المصاريف</span><span class="v">${money(tot)}</span></div><div class="stat-card s-info"><span class="lb">متوسط شهري</span><span class="v">${money(tot / months)}</span></div>
+      <div class="stat-card s-warn"><span class="lb">أعلى مصروف</span><span class="v">${top ? money(top.amount) : '—'}</span>${top ? `<small class="muted">${esc(vname(top.vehicle_id))} · ${esc(iname(top.item_id))} · ${top.exp_date}</small>` : ''}</div><div class="stat-card"><span class="lb">عدد العربيات</span><span class="v">${vIds.length}</span></div></div>
+    <div id="vrep">${xs.length ? `<div class="page-section"><div class="section-title">مقارنة العربيات حسب البند</div>${cmp}</div><div class="page-section"><div class="section-title">كشف المصاريف (${xs.length})</div>${det}</div>`
+      : `<div class="page-section">${empty('مفيش مصاريف على عربيات في الفترة دي', 'سجّل المصروف من «المصروفات» واختار العربية')}</div>`}</div>`;
+  const set = () => { sessionStorage.vhV = $('#vv').value; sessionStorage.vhI = $('#vi').value; sessionStorage.vhFrom = $('#vf').value; sessionStorage.vhTo = $('#vt').value; route(); };
+  ['#vv', '#vi', '#vf', '#vt'].forEach(s => $(s).onchange = set);
+  el.onclick = e => { const r = e.target.closest('[data-rg]'); if (r) { const [a, b] = r.dataset.rg.split('|'); $('#vf').value = a; $('#vt').value = b; return set(); }
+    const v = e.target.closest('[data-vv]'); if (v) { $('#vv').value = v.dataset.vv; set(); } };
+  const sub = `${vs ? vname(+vs) + ' · ' : ''}${is ? iname(+is) + ' · ' : ''}من ${f} إلى ${t}`;
+  $('#vpr') && ($('#vpr').onclick = () => printReport('مصاريف العربيات', sub, $('#vrep').innerHTML, { landscape: iIds.length > 4 }));
+  $('#vxl') && ($('#vxl').onclick = () => exportExcel('vehicle-expenses-' + f + '_' + t, [
+    { name: 'مقارنة', rows: [['العربية', ...iIds.map(iname), 'الإجمالي', 'متوسط شهري', 'العدد'], ...vIds.map(v => { const vx = xs.filter(x => x.vehicle_id === v); return [vname(v), ...iIds.map(i => sum(vx.filter(x => x.item_id === i))), sum(vx), Math.round(sum(vx) / months), vx.length]; })] },
+    { name: 'الكشف', rows: [['التاريخ', 'العربية', 'البند', 'البيان', 'المبلغ', 'مين'], ...xs.map(x => [x.exp_date, vname(x.vehicle_id), iname(x.item_id), x.notes || '', +x.amount, uname(x.created_by)])] }]));
 };
 
 // =====================================================================
