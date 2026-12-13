@@ -994,7 +994,7 @@ async function driverLeftText(drv, d = today()) {
 const birdList = () => S.products.filter(p => p.kind === 'طيور' && p.active !== false).sort((a, b) => (a.sort_order ?? 999) - (b.sort_order ?? 999) || a.name.localeCompare(b.name, 'ar'));
 SCREENS.drivers = async (el) => {
   const d = sessionStorage.drvDate || today(), view = sessionStorage.drvView || 'sheet';
-  const birds = birdList(), drivers = S.people.filter(p => p.kind === 'driver' && p.active);
+  const birds = birdList(), drivers = S.people.filter(p => p.kind === 'driver' && p.active && p.birds_sheet !== false);
   const [rows, moves, closes, invs] = await Promise.all([q(sb.rpc('driver_day', { d })),
     q(sb.from('driver_moves').select('*').eq('biz_date', d).order('id')),
     q(sb.from('driver_closes').select('*').eq('biz_date', d).eq('status', 'closed')),
@@ -1023,13 +1023,13 @@ SCREENS.drivers = async (el) => {
   if (!birds.length) body = `<div class="alert alert-warning">مفيش أصناف طيور. دوس «إضافة صنف طيور».</div>`;
   else if (view === 'sheet') {
     body = `<div class="page-section"><div class="section-title">ورقة تسليم الكتاكيت للمناديب <small>اكتب اللي اتحمّل لكل مندوب من كل صنف ودوس حفظ</small><span class="sp"></span>
-        <button class="btn btn-ghost btn-sm" id="addb">${ico('plus')} إضافة صنف طيور</button><button class="btn btn-ghost btn-sm" id="shp">${ico('print')} طباعة</button><button class="btn btn-primary btn-sm" id="shs">${ico('check')} حفظ ورقة التوزيع</button></div>
+        <button class="btn btn-ghost btn-sm" id="mngd">المناديب في الورقة</button><button class="btn btn-ghost btn-sm" id="addb">${ico('plus')} إضافة صنف طيور</button><button class="btn btn-ghost btn-sm" id="shp">${ico('print')} طباعة</button><button class="btn btn-primary btn-sm" id="shs">${ico('check')} حفظ ورقة التوزيع</button></div>
       <div class="tbl-wrap" style="overflow-x:auto"><table class="tbl sheet-grid" id="shg"><thead><tr><th style="min-width:110px">المندوب</th>${birds.map(p => `<th ${cellCss}><small>${esc(p.name)}</small></th>`).join('')}<th class="n">الإجمالي</th></tr>
         <tr class="tot"><th>المجموع</th>${birds.map(p => `<th class="num" data-ct="${p.id}"></th>`).join('')}<th class="num" data-ct="all"></th></tr></thead>
         <tbody>${drivers.map(dr => `<tr><td><b>${esc(dr.name)}</b>${closed(dr.id) ? ' ' + badge('approved', 'مقفول') : ''}</td>${birds.map(p => `<td style="padding:2px"><input class="sg" type="number" min="0" inputmode="numeric" data-d="${dr.id}" data-p="${p.id}" value="${n0(R(dr.id, p.id).loaded).replace(/,/g, '')}" ${closed(dr.id) ? 'disabled' : ''} style="width:56px;padding:4px;text-align:center"></td>`).join('')}<td class="n num" data-rt="${dr.id}"></td></tr>`).join('')}</tbody></table></div>
       ${drivers.length ? '' : '<div class="alert alert-warning">مفيش سواقين. المدير يضيفهم من البيانات الأساسية ← السواقين والمناديب.</div>'}</div>` + moveForm;
   } else if (view === 'report') {
-    const act = drivers.filter(dr => rows.some(r => r.driver_id === dr.id)), used = birds.filter(p => rows.some(r => r.product_id === p.id));
+    const act = S.people.filter(p => p.kind === 'driver').filter(dr => rows.some(r => r.driver_id === dr.id)), used = birds.filter(p => rows.some(r => r.product_id === p.id));
     body = `<div class="page-section"><div class="section-title">الكشف التفصيلي للمناديب يوم ${d}<span class="sp"></span><button class="btn btn-ghost btn-sm" id="rpp">${ico('print')} طباعة</button></div>
       ${act.length ? `<div id="rpt" style="overflow-x:auto">${table(`<th>المندوب</th><th></th>${used.map(p => `<th class="n"><small>${esc(p.name)}</small></th>`).join('')}<th class="n">الإجمالي</th>`,
         act.map(dr => [['حمّل', 'loaded', ''], ['باع', 'sold', ''], ['نافق', 'dead', 'text-danger'], ['رجّع', 'ret', ''], ['الباقي معاه', 'remaining', 'b']].map(([t, f, c], k) => {
@@ -1038,21 +1038,29 @@ SCREENS.drivers = async (el) => {
             ${used.map(p => { const v = +R(dr.id, p.id)[f]; return `<td class="n ${c === 'b' ? (v < 0 ? 'text-danger' : v > 0 ? 'text-warning' : '') : c}">${c === 'b' ? `<b>${n0(v)}</b>` : n0(v)}</td>`; }).join('')}<td class="n"><b>${fmt(tot)}</b></td></tr>`; }).join('')).join(''), { max: false })}</div>`
       : empty('مفيش تحميل اليوم ده', 'اكتب التحميل في «ورقة التوزيع»', 'box')}</div>`;
   } else if (drvView) {
-    const dr = byId(S.people, drvView) || { name: '' }, mine = invs.filter(i => i.driver_id === drvView);
-    const used = birds.filter(p => rows.some(r => r.driver_id === drvView && r.product_id === p.id));
-    const byCust = [...new Set(mine.map(i => i.customer_id))].map(c => ({ c, q: pid => ls.filter(l => l.product_id === pid && mine.some(i => i.id === l.invoice_id && i.customer_id === c)).reduce((t, l) => t + +l.qty, 0), nos: mine.filter(i => i.customer_id === c).map(i => i.invoice_no || '#' + i.id).join('، ') }))
-      .filter(x => used.some(p => x.q(p.id)));
-    const line = (t, f, cls = '') => `<tr class="${cls}"><td><b>${t}</b></td><td></td>${used.map(p => `<td class="n">${n0(f(p.id))}</td>`).join('')}<td class="n"><b>${fmt(used.reduce((x, p) => x + +f(p.id), 0))}</b></td></tr>`;
+    // ورقة المندوب زي الورقة الورق: المجموع، وتحته التوزيع على العملاء، وتحت خالص الراجع والنافق والباقي
+    const dr = byId(S.people, drvView) || { name: '' }, mine = invs.filter(i => i.driver_id === drvView), cl = closed(drvView);
+    const custs = [...new Set(mine.map(i => i.customer_id))].map(c => { const ids = mine.filter(i => i.customer_id === c).map(i => i.id);
+      return { c, q: pid => ls.filter(l => l.product_id === pid && ids.includes(l.invoice_id)).reduce((t, l) => t + +l.qty, 0), nos: mine.filter(i => i.customer_id === c).map(i => i.invoice_no || '#' + i.id).join('، ') }; })
+      .filter(x => birds.some(p => x.q(p.id)));
     const mv = moves.filter(m => m.driver_id === drvView);
-    body = `<div class="page-section"><div class="section-title">ورقة توزيع ${esc(dr.name)} يوم ${d} ${closed(drvView) ? badge('approved', 'مقفول') : badge('pending', 'مفتوح')}<span class="sp"></span>
-        <button class="btn btn-ghost btn-sm" id="dsp">${ico('print')} طباعة</button>${closed(drvView) ? `<button class="btn btn-ghost btn-sm" data-reo="${drvView}">فتح التقفيل</button>` : used.length ? `<button class="btn btn-success btn-sm" data-cls="${drvView}">تقفيل اليوم</button>` : ''}</div>
-      ${used.length ? `<div id="dsh" style="overflow-x:auto">${table(`<th>العميل</th><th>الفاتورة</th>${used.map(p => `<th class="n"><small>${esc(p.name)}</small></th>`).join('')}<th class="n">الإجمالي</th>`,
-        line('المجموع (حمّل)', pid => R(drvView, pid).loaded, 'tot')
-        + byCust.map(x => `<tr><td>${esc(cname(x.c))}</td><td class="muted"><small>${esc(x.nos)}</small></td>${used.map(p => `<td class="n">${n0(x.q(p.id))}</td>`).join('')}<td class="n">${fmt(used.reduce((t, p) => t + x.q(p.id), 0))}</td></tr>`).join('')
-        + line('إجمالي اللي باعه', pid => R(drvView, pid).sold, 'tot') + line('نافق', pid => R(drvView, pid).dead) + line('رجّع للشركة', pid => R(drvView, pid).ret)
-        + line('الباقي معاه', pid => R(drvView, pid).remaining, 'tot'), { max: false })}</div>` : empty('مفيش تحميل على المندوب ده اليوم ده', '', 'box')}
-      ${mv.length ? `<div class="section-title" style="margin-top:14px">الحركات</div>` + table('<th>الوقت</th><th>النوع</th><th>الصنف</th><th class="n">العدد</th><th>السبب</th><th>سجّلها</th><th></th>', mv.map(m => `<tr class="${m.status === 'cancelled' ? 'faint' : ''}"><td class="num">${tm(m.created_at)}</td><td>${DMV_AR[m.kind]}</td><td>${esc(prod(m.product_id)?.name || '')}</td><td class="n">${fmt(m.qty)}</td><td><small>${esc(m.reason || '')}${m.status === 'cancelled' ? ` <span class="text-danger">(اتلغت: ${esc(m.cancel_reason || '')})</span>` : ''}</small></td><td>${esc(uname(m.created_by))}</td>
-          <td>${m.status === 'posted' && !closed(drvView) ? `<button class="btn btn-ghost btn-sm text-danger" data-cxm="${m.id}">إلغاء</button>` : ''}</td></tr>`).join(''), { max: false }) : ''}</div>` + moveForm;
+    const inp = (k, p) => `<td style="padding:2px"><input class="ds" type="number" min="0" inputmode="numeric" data-f="${k}" data-p="${p.id}" value="${+R(drvView, p.id)[k] ? +R(drvView, p.id)[k] : ''}" ${cl ? 'disabled' : ''} style="width:52px;padding:4px;text-align:center"></td>`;
+    const th = `<th style="min-width:120px">الاسم</th>${birds.map(p => `<th ${cellCss}><small>${esc(p.name)}</small></th>`).join('')}<th>ملاحظات</th>`;
+    body = `<div class="page-section"><div class="section-title">ورقة توزيع ${esc(dr.name)} يوم ${d} ${cl ? badge('approved', 'مقفول') : badge('pending', 'مفتوح')}<span class="sp"></span>
+        <button class="btn btn-ghost btn-sm" id="dsp">${ico('print')} طباعة</button>
+        ${cl ? `<button class="btn btn-ghost btn-sm" data-reo="${drvView}">فتح التقفيل</button>` : `<button class="btn btn-primary btn-sm" id="dcalc">${ico('check')} حساب الورقة</button><button class="btn btn-success btn-sm" data-cls="${drvView}">تقفيل اليوم</button>`}</div>
+      <div class="muted" style="margin-bottom:8px">صف «المجموع» = اللي حمّله الصبح، والصفوف تحته = اللي باعه لكل عميل من الفواتير. اكتب آخر اليوم الراجع والنافق ودوس «حساب الورقة».</div>
+      <div id="dsh" class="tbl-wrap" style="overflow-x:auto"><table class="tbl sheet-grid"><thead><tr>${th}</tr></thead><tbody>
+        <tr class="tot"><td><b>المجموع</b></td>${birds.map(p => `<td class="n">${n0(R(drvView, p.id).loaded) || '0'}</td>`).join('')}<td></td></tr>
+        ${custs.map(x => `<tr><td>${esc(cname(x.c))}</td>${birds.map(p => `<td class="n">${n0(x.q(p.id))}</td>`).join('')}<td class="muted"><small>فاتورة ${esc(x.nos)}</small></td></tr>`).join('')}
+        ${custs.length ? '' : `<tr><td colspan="${birds.length + 2}" class="muted" style="text-align:center">لسه مفيش فواتير بيع باسمه اليوم ده</td></tr>`}
+        <tr class="tot"><td><b>إجمالي التوزيع</b></td>${birds.map(p => `<td class="n">${n0(R(drvView, p.id).sold)}</td>`).join('')}<td></td></tr>
+        <tr><td><b>الراجع</b></td>${birds.map(p => inp('ret', p)).join('')}<td></td></tr>
+        <tr><td><b class="text-danger">النافق</b></td>${birds.map(p => inp('dead', p)).join('')}<td></td></tr>
+        <tr class="tot"><td><b>الباقي معاه</b></td>${birds.map(p => `<td class="n" data-rem="${p.id}"></td>`).join('')}<td></td></tr>
+      </tbody></table></div>
+      ${mv.length ? `<details style="margin-top:14px"><summary class="section-title" style="cursor:pointer">سجل الحركات (${mv.length})</summary>` + table('<th>الوقت</th><th>النوع</th><th>الصنف</th><th class="n">العدد</th><th>السبب</th><th>سجّلها</th><th></th>', mv.map(m => `<tr class="${m.status === 'cancelled' ? 'faint' : ''}"><td class="num">${tm(m.created_at)}</td><td>${DMV_AR[m.kind]}</td><td>${esc(prod(m.product_id)?.name || '')}</td><td class="n">${fmt(m.qty)}</td><td><small>${esc(m.reason || '')}${m.status === 'cancelled' ? ` <span class="text-danger">(اتلغت: ${esc(m.cancel_reason || '')})</span>` : ''}</small></td><td>${esc(uname(m.created_by))}</td>
+          <td>${m.status === 'posted' && !cl ? `<button class="btn btn-ghost btn-sm text-danger" data-cxm="${m.id}">إلغاء</button>` : ''}</td></tr>`).join(''), { max: false }) + '</details>' : ''}</div>`;
   }
   el.innerHTML = head + body;
   $('#dd').onchange = e => { sessionStorage.drvDate = e.target.value; route(); };
@@ -1065,6 +1073,9 @@ SCREENS.drivers = async (el) => {
     // Enter ينزل للخانة اللي تحتها زي الإكسل
     el.addEventListener('keydown', e => { if (e.key !== 'Enter' || !e.target.classList.contains('sg')) return; e.preventDefault();
       const all = $$('.sg', el), i = all.indexOf(e.target), nx = all[i + birds.length]; (nx || all[(i % birds.length) + 1])?.focus(); }); }
+  const calcRem = () => birds.forEach(p => { const c = $(`[data-rem="${p.id}"]`, el); if (!c) return; const g = k => Number($(`.ds[data-f="${k}"][data-p="${p.id}"]`, el)?.value) || 0;
+    const v = +R(drvView, p.id).loaded - +R(drvView, p.id).sold - g('dead') - g('ret'); c.innerHTML = v ? `<b class="${v < 0 ? 'text-danger' : 'text-warning'}">${fmt(v)}</b>` : (+R(drvView, p.id).loaded ? '<span class="text-success">0</span>' : ''); });
+  if (drvView) { calcRem(); el.addEventListener('input', e => { if (e.target.classList.contains('ds')) { S.dirty = true; calcRem(); } }); }
   const showLeft = async () => { const v = +$('#mdrv')?.value; if ($('#mleft')) $('#mleft').textContent = v ? await driverLeftText(v, d) : ''; };
   if ($('#mdrv')) { $('#mdrv').onchange = showLeft; showLeft(); }
   const printSheet = (title, html) => printReport(title, 'يوم ' + d, html.replace(/<input[^>]*value="([^"]*)"[^>]*>/g, '$1').replace(/<button[^>]*>.*?<\/button>/g, ''));
@@ -1080,6 +1091,16 @@ SCREENS.drivers = async (el) => {
       if (!cells.length) return toast('مفيش تغيير', 'warn');
       if (cells.some(c => c.qty < 0)) return toast('مفيش أعداد بالسالب', 'err');
       await q(sb.rpc('set_driver_loads', { p_date: d, p: cells })); S.dirty = false; toast(`اتحفظت ورقة التوزيع (${cells.length} خانة)`); route(); });
+    if (e.target.closest('#dcalc')) return busy(e.target.closest('#dcalc'), async () => {
+      const cells = birds.map(p => { const g = k => Number($(`.ds[data-f="${k}"][data-p="${p.id}"]`, el)?.value) || 0; return { product_id: p.id, dead: g('dead'), ret: g('ret') }; })
+        .filter(c => c.dead !== +R(drvView, c.product_id).dead || c.ret !== +R(drvView, c.product_id).ret);
+      if (cells.some(c => c.dead < 0 || c.ret < 0)) return toast('مفيش أعداد بالسالب', 'err');
+      if (cells.length) await q(sb.rpc('set_driver_sheet', { p_date: d, p_driver: drvView, p: cells }));
+      S.dirty = false; toast(cells.length ? 'اتحسبت الورقة واتحفظ الراجع والنافق' : 'الورقة محسوبة'); route(); });
+    if (e.target.closest('#mngd')) { const all = S.people.filter(p => p.kind === 'driver' && p.active);
+      return modal({ title: 'المناديب اللي في ورقة التوزيع', body: `<p class="muted">اللي مش متعلّم مش هيظهر في ورقة التوزيع (حساباته القديمة زي ما هي).</p>` + all.map(p => `<label style="display:flex;gap:8px;align-items:center;padding:6px 0"><input type="checkbox" data-bs="${p.id}" ${p.birds_sheet !== false ? 'checked' : ''}> ${esc(p.name)}</label>`).join(''),
+        foot: '<button class="btn btn-primary" data-x>تمام</button>' }, m => { m.addEventListener('change', async ev => { const id = +ev.target.dataset.bs; if (!id) return;
+          await q(sb.rpc('set_birds_sheet', { p_id: id, p_on: ev.target.checked })); const pp = byId(S.people, id); if (pp) pp.birds_sheet = ev.target.checked; toast('اتحفظ'); }); m.addEventListener('click', ev => { if (ev.target.closest('[data-x]')) setTimeout(route, 50); }); }); }
     if (e.target.closest('#addb')) { const nm = await ask('إضافة صنف طيور', 'اسم الصنف الجديد (هيتحط في آخر الورقة):', { ok: 'إضافة', input: 'مثلًا: نعام' }); if (!nm) return;
       await q(sb.rpc('add_bird_product', { p_name: nm })); await loadRefs(); toast('اتضاف ' + nm); return route(); }
     const kb = e.target.closest('[data-k]');
