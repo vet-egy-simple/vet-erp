@@ -389,3 +389,20 @@ input[type=checkbox]{width:18px;height:18px;accent-color:var(--primary)}
 .sheet-grid input.sg:focus{outline:2px solid #164A5B}
 .sheet-grid{border-collapse:collapse}
 .sheet-grid td,.sheet-grid th{border:1px solid #cfd8dc}
+
+@media print{
+  #print-area.land .inv.rep{padding:9mm 8mm!important;width:297mm;box-sizing:border-box}
+  .land-sheet,.land-sheet .tbl-wrap,.land-sheet div{overflow:visible!important}
+  .land-sheet table{width:100%!important;table-layout:fixed;border-collapse:collapse;font-size:11px}
+  .land-sheet th,.land-sheet td{border:1px solid #444!important;padding:3px 2px!important;text-align:center;white-space:normal;word-break:break-word;min-width:0!important;width:auto!important}
+  .land-sheet th small{font-size:9.5px;line-height:1.15}
+  .land-sheet th:first-child,.land-sheet td:first-child{width:95px!important;text-align:right}
+  .land-sheet tr.tot td,.land-sheet tr.tot th{background:#e8eef0!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .land-sheet td,.land-sheet tr{height:22px}
+}
+@media print{
+  .land-sheet table{font-size:12px}
+  .land-sheet th,.land-sheet td,.land-sheet td.n{text-align:center!important;color:#000}
+  .land-sheet thead th{background:#dfe7ea!important;color:#000!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .land-sheet td,.land-sheet tr{height:26px}
+}

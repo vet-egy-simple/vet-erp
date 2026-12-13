@@ -1078,7 +1078,7 @@ SCREENS.drivers = async (el) => {
   if (drvView) { calcRem(); el.addEventListener('input', e => { if (e.target.classList.contains('ds')) { S.dirty = true; calcRem(); } }); }
   const showLeft = async () => { const v = +$('#mdrv')?.value; if ($('#mleft')) $('#mleft').textContent = v ? await driverLeftText(v, d) : ''; };
   if ($('#mdrv')) { $('#mdrv').onchange = showLeft; showLeft(); }
-  const printSheet = (title, html) => printReport(title, 'يوم ' + d, html.replace(/<input[^>]*value="([^"]*)"[^>]*>/g, '$1').replace(/<button[^>]*>.*?<\/button>/g, ''));
+  const printSheet = (title, html) => printReport(title, 'يوم ' + d, '<div class="land-sheet">' + html.replace(/<input[^>]*value="([^"]*)"[^>]*>/g, '$1').replace(/<button[^>]*>.*?<\/button>/g, '').replace(/<details[^>]*>[\s\S]*<\/details>/g, '') + '</div>', { landscape: true });
   $('#shp') && ($('#shp').onclick = () => printSheet('ورقة تسليم الكتاكيت للمناديب', $('#shg').outerHTML));
   $('#rpp') && ($('#rpp').onclick = () => printSheet('الكشف التفصيلي للمناديب', $('#rpt').innerHTML));
   $('#dsp') && ($('#dsp').onclick = () => printSheet('ورقة توزيع ' + pname(drvView), $('#dsh').innerHTML));
@@ -1609,10 +1609,10 @@ async function suppMoves(id) {
     ...pays.map(p => ({ d: p.pay_date, k: (p.purchase_id ? 'دفع مع فاتورة شراء' : 'سداد') + ' (' + (accName(p.account_id) || METHOD[p.method] || '') + ')', no: 'ص-' + p.id, dr: 0, cr: Number(p.amount), n: p.notes }))] };
 }
 const flip = m => ({ open: -m.open, rows: m.rows.map(r => ({ ...r, dr: r.cr, cr: r.dr })) });
-function printReport(title, sub, html) {
+function printReport(title, sub, html, { landscape = false } = {}) {
   let st = $('#page-size'); if (!st) { st = document.createElement('style'); st.id = 'page-size'; document.head.append(st); }
-  st.textContent = '@page{size:A4;margin:0;@top-left{content:""}@top-center{content:""}@top-right{content:""}@bottom-left{content:""}@bottom-center{content:""}@bottom-right{content:""}}';
-  const pa = $('#print-area'); pa.className = 'a4';
+  st.textContent = '@page{size:A4' + (landscape ? ' landscape' : '') + ';margin:0;@top-left{content:""}@top-center{content:""}@top-right{content:""}@bottom-left{content:""}@bottom-center{content:""}@bottom-right{content:""}}';
+  const pa = $('#print-area'); pa.className = landscape ? 'a4 land' : 'a4';
   pa.innerHTML = `<div class="inv rep"><div class="inv-h"><div class="co"><img src="img/logo.jpg"><div><b>${esc(C.COMPANY)}</b>أمانة · ضمان · جودة</div></div><div class="no"><b>${esc(title)}</b>${sub}<br>طُبع: ${dt(new Date())}</div></div>${html}</div>`;
   setTimeout(() => window.print(), 80);
 }
