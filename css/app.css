@@ -480,3 +480,6 @@ input:focus,select:focus,textarea:focus{border-color:var(--brand-red)!important;
 #asr .list-row{flex-wrap:wrap;gap:6px}
 .sw-bar{background:var(--brand-red);color:#fff;padding:8px 16px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:14px}
 .sw-bar .btn{background:#fff;color:var(--brand-red);border:0;margin-inline-start:auto}
+.pub-wrap{max-width:860px;margin:0 auto;padding:12px}
+.pub-bar{display:flex;align-items:center;gap:10px;background:var(--primary);color:#fff;padding:10px 14px;border-radius:10px;margin-bottom:10px}
+.pub-doc{background:#fff;border:1px solid var(--border);border-radius:10px;padding:14px;overflow-x:auto}

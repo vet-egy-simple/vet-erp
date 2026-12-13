@@ -164,7 +164,40 @@ const NAV = {
 };
 const allRoutes = () => NAV[S.me.role].flatMap(g => g[1]);
 
+// صفحة الفاتورة العامة للعميل: #inv/<رمز>[,<رمز>] من غير تسجيل دخول
+async function publicInvoice(tokens) {
+  document.title = 'فاتورة · ' + C.COMPANY;
+  $('#app').innerHTML = '<div class="loading" style="padding:40px;text-align:center">جاري فتح الفاتورة...</div>';
+  const res = await Promise.all(tokens.map(t => sb.rpc('get_invoice_by_token', { p_token: t }).then(x => x.data)));
+  const ok = res.filter(Boolean);
+  if (!ok.length) { $('#app').innerHTML = '<div class="pub-wrap"><div class="alert alert-warn">اللينك ده مش شغال أو الفاتورة اتلغت. كلّم الحسابات.</div></div>'; return; }
+  // نفس شكل الطباعة على الشاشة كمان
+  const st = document.createElement('style');
+  st.textContent = [...document.styleSheets].flatMap(sh => { try { return [...sh.cssRules]; } catch { return []; } })
+    .filter(x => x.media && [...x.media].includes('print')).flatMap(x => [...x.cssRules]).filter(x => x.selectorText && !/body|#print-area$|^#print-area\s*$/.test(x.selectorText))
+    .map(x => x.selectorText.split(',').map(z => '.pub-doc ' + z.trim().replace(/^#print-area(\.a4)?\s*/, '')).join(', ') + '{' + x.style.cssText + '}').join('\n');
+  document.head.append(st);
+  const row = (k, v, cls = '') => `<div class="${cls}"><span>${k}</span><b>${v}</b></div>`;
+  const html = ok.map(x => { const sub = x.lines.reduce((a, l) => a + l.qty * l.price, 0), net = sub - Number(x.discount || 0), c = x.customer || {};
+    return `<div class="inv2"><div class="i2-h"><div class="i2-co"><img src="img/logo.jpg"><b>${esc(C.COMPANY)}</b></div><div class="i2-title">فاتورة بيع${x.sale_type === 'قطاعي' ? ' (قطاعي)' : ''}</div></div>
+      <div class="i2-info"><div><span>دكتور /</span><b>${esc(c.name || '')}</b></div><div><span>رقم الفاتورة:</span><b>${x.invoice_no}</b></div>
+        <div><span>التليفون:</span><b dir="ltr">${esc(c.phone || '—')}</b></div><div><span>التاريخ:</span><b>${esc(x.biz_date)}</b></div>
+        <div><span>العنوان:</span><b>${esc(c.address || '—')}</b></div><div><span>المندوب:</span><b>${esc(x.driver || '—')}</b></div></div>
+      <table><thead><tr><th class="c" style="text-align:center">م</th><th>الصنف</th><th class="n">الكمية</th><th class="n">السعر</th><th class="n">الإجمالي</th></tr></thead><tbody>
+      ${x.lines.map((l, i) => `<tr><td class="c">${i + 1}</td><td>${esc(l.name)}</td><td class="n">${fmt(l.qty)}</td><td class="n">${money(l.price)}</td><td class="n">${money(l.qty * l.price)}</td></tr>`).join('')}</tbody></table>
+      <div class="i2-bottom">${x.notes ? `<div class="i2-n"><b>ملاحظات:</b> ${esc(x.notes)}</div>` : '<div class="i2-sp"></div>'}
+      <div class="i2-t">${row('عدد الأصناف', x.lines.length)}${Number(x.discount) ? row('الإجمالي', money(sub)) + row('الخصم', money(x.discount)) : ''}${row('صافي الفاتورة', money(net) + ' ج', 'net')}
+        ${Number(x.paid) ? row('المدفوع', money(x.paid)) + row('المتبقي', money(net - x.paid)) : ''}</div></div>
+      <div class="i2-sp"></div>
+      <div class="i2-f"><div class="i2-acc">المحاسب: <b>${esc(x.approver_name || '')}</b>${x.approver_phone ? ` · <b dir="ltr">${esc(x.approver_phone)}</b>` : ''}</div><div class="i2-cm">${esc(C.COMPLAINTS || '')}</div></div></div>`; });
+  const bal = ok[ok.length - 1].balance;
+  $('#app').innerHTML = `<div class="pub-wrap"><div class="pub-bar"><b>${esc(C.COMPANY)}</b><span class="sp"></span><button class="btn btn-primary" id="pubp">${ico('download')} حفظ PDF / طباعة</button></div>
+    ${bal != null ? `<div class="alert alert-info">رصيد حضرتك الحالي: <b class="num">${money(bal)}</b> ج</div>` : ''}<div class="pub-doc">${html.join('')}</div></div>`;
+  $('#print-area').className = 'a4'; $('#print-area').innerHTML = html.join('');
+  $('#pubp').onclick = () => { let ps = $('#page-size'); if (!ps) { ps = document.createElement('style'); ps.id = 'page-size'; document.head.append(ps); } ps.textContent = '@page{size:A4 portrait;margin:0}'; window.print(); };
+}
 async function boot() {
+  if (location.hash.startsWith('#inv/')) return publicInvoice(location.hash.slice(5).split(',').filter(Boolean).slice(0, 10));
   const { data: { session } } = await sb.auth.getSession();
   if (!session) return renderLogin();
   const me = await q(sb.from('profiles').select('*').eq('id', session.user.id).maybeSingle());
@@ -991,7 +1024,7 @@ SCREENS.wa = async (el) => {
       + (bal ? `
 رصيد حضرتك الحالي: ${money(bal.balance)} ج` : '') + `
 
-الفاتورة PDF (دوس على اللينك تفتح):
+الفاتورة (دوس على اللينك تفتح، وتقدر تحفظها PDF):
 ${link}
 
 لو في أي حاجة في الفاتورة، أو أي تعديل أو استفسار، إحنا تحت أمر حضرتك في أي وقت.
@@ -1013,12 +1046,12 @@ ${C.COMPLAINTS || ''}`; };
   const left = groups.filter(g => !sent(g)).length;
   el.innerHTML = `<div class="page-header"><h2>واتساب آخر اليوم</h2><input type="date" id="wd" value="${d}" style="width:170px"><span class="sp"></span>
       <div class="meta"><span>${groups.length} عميل</span><span class="text-warning">${left} لسه متبعتلهمش</span></div></div>
-    <div class="alert alert-info" style="margin-bottom:12px">العميل اللي ليه رقم: دوسة واحدة، شاته بيفتح على طول والرسالة فيها لينك الفاتورة، العميل يدوس عليه تفتحله PDF. دوس إرسال وخلاص.${share ? ' العميل اللي ملوش رقم: «جهّز الفاتورة» وبعدين «ابعت PDF» واختار واتساب والعميل بإيدك.' : ''}</div>
+    <div class="alert alert-info" style="margin-bottom:12px">دوسة واحدة: الشات بيفتح والرسالة فيها لينك الفاتورة. العميل يدوس عليه تفتحله الفاتورة بنفس شكل الطباعة، ويقدر يحفظها PDF. اللينك شغال على طول ومش بياخد مساحة، وأي تعديل معتمد على الفاتورة بيظهر فيه. العميل اللي ملوش رقم: بيفتح الواتس وانت تختار الشات.</div>
     <div class="page-section">${groups.length ? `<label style="display:flex;gap:6px;align-items:center;margin-bottom:10px"><input type="checkbox" id="wl" ${sessionStorage.waLeft === '1' ? 'checked' : ''}> اللي لسه متبعتلهمش بس</label><div class="wa-list">
       ${groups.map((g, k) => { const ph = waPhone(g.c.phone), done = sent(g);
         return `<div class="wa-card ${done ? 'done' : ''}" data-k="${k}"><div class="wa-h"><b>${esc(g.c.name)}</b>${done ? badge('approved', 'اتبعت') : ''}</div>
           <div class="muted">${g.invs.map(i => 'فاتورة ' + (i.invoice_no || i.id)).join('، ')} · ${money(g.invs.reduce((t, i) => t + net(i), 0))} ج · <span dir="ltr">${esc(g.c.phone || 'مفيش رقم')}</span></div>
-          <div class="btn-row" style="margin-top:8px">${ph ? `<button class="btn btn-success btn-sm" data-send="${k}">${ico('phone')} ابعت الفاتورة على رقمه</button>` : share ? `<button class="btn btn-success btn-sm" data-send="${k}">${ico('file')} جهّز الفاتورة PDF</button>` : `<span class="text-danger">ضيف رقم العميل الأول</span>`}
+          <div class="btn-row" style="margin-top:8px">${ph ? `<button class="btn btn-success btn-sm" data-send="${k}">${ico('phone')} ابعت الفاتورة على رقمه</button>` : `<button class="btn btn-success btn-sm" data-send="${k}">${ico('phone')} ابعت اللينك (اختار الشات)</button>`}
           <button class="btn btn-ghost btn-sm" data-show="${k}">شوف الرسالة</button></div></div>`; }).join('')}</div>`
       : empty('مفيش فواتير اتعتمدت اليوم ده', '', 'phone')}</div>`;
   $('#wd').onchange = e => { sessionStorage.waDate = e.target.value; route(); };
@@ -1030,7 +1063,7 @@ ${C.COMPLAINTS || ''}`; };
     const g = groups[+a.dataset.send], ph = waPhone(g.c.phone);
     const markSent = async () => { try { await q(sb.rpc('mark_wa_sent', { p_ids: g.invs.map(i => i.id) })); g.invs.forEach(i => i.wa_sent_at = new Date().toISOString()); } catch (err) { console.warn(err); }
       const card = a.closest('.wa-card'); card.classList.add('done'); if (!card.querySelector('.status-badge')) card.querySelector('.wa-h').insertAdjacentHTML('beforeend', badge('approved', 'اتبعت')); };
-    if (!ph && share) {   // ملف PDF مرفق مباشرة عن طريق قايمة المشاركة في الموبايل
+    if (false && !ph && share) {   // (قديم) ملف PDF مرفق عن طريق قايمة المشاركة
       if (!g.file) {
         try { a.disabled = true; a.textContent = 'بجهّز الـ PDF...';
           const blob = await invoicePdfBlob(await fetchInvoices(g.invs.map(i => i.id)));
@@ -1051,8 +1084,15 @@ ${C.COMPLAINTS || ''}`; };
       modal({ title: 'المشاركة موقفت', body: `<p>الموبايل رفض يفتح قايمة المشاركة${lastErr ? ` <small class="muted" dir="ltr">(${esc(lastErr.name || '')}: ${esc(lastErr.message || '')})</small>` : ''}.</p><p>نزّلتلك الفاتورة PDF على الجهاز (في التنزيلات). افتح شات العميل على الواتس ودوس 📎 واختار الملف.</p>${waPhone(g.c.phone) ? `<a class="btn btn-success" target="_blank" href="${waUrl(waPhone(g.c.phone), msgFile(g))}">افتح شات العميل</a>` : ''}` });
       return;
     }
-    if (!ph) return;
-    // العميل ليه رقم: دوسة واحدة، الـ PDF بيترفع ويتفتح شاته برسالة فيها لينك الفاتورة
+    // دوسة واحدة: لينك الفاتورة (صفحة بتتولد من البرنامج نفسه، من غير ملفات على السيرفر) ويتفتح الشات برسالة فيها اللينك
+    { const w = window.open('', '_blank');
+      try { a.disabled = true; a.textContent = 'بجهّز اللينك...';
+        const tk = await q(sb.rpc('invoice_share_tokens', { p_ids: g.invs.map(i => i.id) }));
+        const link = location.origin + location.pathname + '#inv/' + tk.map(t => t.token).join(',');
+        const url = ph ? waUrl(ph, msgShort(g, link)) : (matchMedia('(pointer:coarse)').matches ? 'https://api.whatsapp.com/send?text=' : 'https://web.whatsapp.com/send?text=') + encodeURIComponent(msgShort(g, link));
+        if (w) w.location.href = url; else location.href = url;
+        a.disabled = false; a.innerHTML = `${ico('phone')} ابعت تاني`; return markSent();
+      } catch (err) { w?.close(); a.disabled = false; a.innerHTML = `${ico('phone')} ابعت الفاتورة`; return toast(err.message || String(err), 'err'); } }
     const fname = `invoice-${g.invs.map(i => i.invoice_no || i.id).join('-')}.pdf`;
     const w = window.open('', '_blank');   // بنفتح التاب فورًا عشان المتصفح ميمنعهوش، وبعدين نوديه للواتس
     let full, link;
