@@ -677,6 +677,72 @@ SCREENS.history = async (el) => {
   run();
 };
 
+// ---------- تعديل فاتورة بيع معتمدة (سعر/كمية/صنف/خصم) بسبب ----------
+async function editSaleInvoice(id, after) {
+  const [x] = await fetchInvoices([id]); if (!x) return;
+  if (x.inv.status !== 'approved') return toast('التعديل ده للفواتير المعتمدة؛ المستنية بتتعدل من اعتماد الفواتير', 'warn');
+  const L = x.lines.map(l => ({ product_id: l.product_id, qty: +l.qty, price: +l.price })), oldT = linesTotal(L) - Number(x.inv.discount || 0);
+  const log = await q(sb.from('invoice_edits').select('*').eq('kind', 'sale').eq('doc_id', id).order('id', { ascending: false }));
+  modal({ wide: true, title: `تعديل فاتورة ${x.inv.invoice_no ? 'رقم ' + x.inv.invoice_no : '#' + id} · ${esc(cname(x.inv.customer_id))}`,
+    body: `<div class="alert alert-info">عدّل السعر أو الكمية أو شيل/ضيف صنف. المخزون ومديونية العميل بيتظبطوا لوحدهم بالفرق، والقديم بيفضل في السجل.</div>
+      <div class="search-box" style="margin-bottom:8px">${ico('search')}<input id="xep" placeholder="ضيف صنف: اكتب جزء من الاسم" style="padding-inline-start:40px"></div>
+      <div id="xel"></div>
+      <div class="row" style="margin-top:10px;align-items:flex-end"><div class="form-group" style="flex:0 0 140px"><label>الخصم</label><input id="xed" type="number" min="0" value="${+x.inv.discount || 0}"></div>
+        <div class="form-group" style="flex:2"><label class="req">سبب التعديل</label><input id="xer" placeholder="مثلًا: السعر اتكتب غلط"></div></div>
+      <div class="summary" id="xes"></div>
+      ${log.length ? `<details style="margin-top:10px"><summary>سجل تعديلات الفاتورة دي (${log.length})</summary>${table('<th>إمتى</th><th>مين</th><th>السبب</th><th class="n">قبل</th><th class="n">بعد</th>', log.map(r => `<tr><td class="num">${dt(r.created_at)}</td><td>${esc(uname(r.created_by))}</td><td>${esc(r.reason)}</td><td class="n">${money(r.old_total)}</td><td class="n">${money(r.new_total)}</td></tr>`).join(''), { max: false })}</details>` : ''}`,
+    foot: `<button class="btn btn-primary" id="xesv">حفظ التعديل</button>` },
+  (m, close) => {
+    const draw = () => { $('#xel', m).innerHTML = table('<th>الصنف</th><th>الكمية</th><th>السعر</th><th class="n">الإجمالي</th><th></th>', L.map((l, i) => `<tr><td>${esc(prod(l.product_id)?.name)}</td>
+        <td><input type="number" min="0" data-i="${i}" data-f="qty" value="${l.qty}" style="width:100px"></td><td><input type="number" min="0" data-i="${i}" data-f="price" value="${l.price}" style="width:110px"></td>
+        <td class="n">${money(l.qty * l.price)}</td><td><button class="icon-btn" data-rm="${i}" title="شيل الصنف">×</button></td></tr>`).join(''), { max: false }); sum(); };
+    const sum = () => { const nt = linesTotal(L) - (Number($('#xed', m).value) || 0);
+      $('#xes', m).innerHTML = `<div class="r"><span class="muted">قبل التعديل</span><b class="num">${money(oldT)}</b></div><div class="r net"><span>بعد التعديل</span><b>${money(nt)}</b></div><div class="r"><span class="muted">الفرق على العميل</span><b class="num ${nt < oldT ? 'text-success' : 'text-danger'}">${nt >= oldT ? '+' : ''}${money(nt - oldT)}</b></div>${x.paid ? `<div class="r"><span class="muted">مدفوع عليها</span><span class="num">${money(x.paid)}</span></div>` : ''}`; };
+    m.addEventListener('input', e => { const t = e.target; if (t.dataset.f) { L[t.dataset.i][t.dataset.f] = Number(t.value) || 0; t.closest('tr').querySelector('.n').textContent = money(L[t.dataset.i].qty * L[t.dataset.i].price); sum(); } if (t.id === 'xed') sum(); });
+    m.addEventListener('click', e => { const r = e.target.closest('[data-rm]'); if (r) { L.splice(+r.dataset.rm, 1); draw(); } });
+    gridNav($('#xel', m), {});
+    picker($('#xep', m), { items: () => S.products.filter(p => p.active), text: p => p.name + ' ' + (p.company || ''), label: p => p.name, sub: prodSub,
+      onPick: p => { $('#xep', m).value = ''; if (L.some(l => l.product_id === p.id)) return toast(`${p.name} موجود، عدّل كميته`, 'warn'); L.push({ product_id: p.id, qty: 1, price: Number(p.sale_price || 0) }); draw(); $$('[data-f="qty"]', m).pop()?.select(); } });
+    $('#xesv', m).onclick = e => { const reason = $('#xer', m).value.trim();
+      if (!reason) { $('#xer', m).focus(); return toast('اكتب سبب التعديل', 'err'); }
+      if (!L.length) return toast('الفاتورة مينفعش تبقى فاضية، لو عاوز تلغيها استخدم «إلغاء»', 'err');
+      if (L.some(l => !(l.qty > 0))) return toast('راجع الكميات', 'err');
+      busy(e.currentTarget, async () => { const r = await q(sb.rpc('edit_sale_invoice', { p_id: id, p: { reason, discount: Number($('#xed', m).value) || 0, lines: L } }));
+        toast(`اتعدلت الفاتورة: ${money(r.old_total)} ← ${money(r.new_total)}`); close(); await loadRefs(); after?.(); }); };
+    draw();
+  });
+}
+
+// ---------- فاتورة شراء: عرض وتعديل ----------
+async function showPurchase(id, after) {
+  const [[pu], ls, pays, log] = await Promise.all([q(sb.from('purchases').select('*').eq('id', id)), q(sb.from('purchase_lines').select('*').eq('purchase_id', id).order('id')),
+    q(sb.from('supplier_payments').select('amount').eq('purchase_id', id).eq('status', 'posted')), q(sb.from('invoice_edits').select('*').eq('kind', 'purchase').eq('doc_id', id).order('id', { ascending: false }))]);
+  if (!pu) return;
+  const L = ls.map(l => ({ id: l.id, product_id: l.product_id, qty: +l.qty, cost: +l.cost })), oldT = L.reduce((a, l) => a + l.qty * l.cost, 0) - Number(pu.discount || 0);
+  const paid = pays.reduce((a, p) => a + +p.amount, 0), canEd = canMoney() && pu.status === 'posted';
+  modal({ wide: true, title: `فاتورة شراء ${esc(pu.supplier_invoice_no || '#' + id)} · ${esc(byId(S.suppliers, pu.supplier_id)?.name || '')}`,
+    body: `<div class="muted" style="margin-bottom:8px">${pu.purchase_date} · سجّلها ${esc(uname(pu.created_by))}${pu.received_name ? ' · استلمها ' + esc(pu.received_name) : ''}${pu.status !== 'posted' ? ' · <b class="text-danger">ملغية</b>' : ''}</div>
+      <div id="pel"></div>
+      ${canEd ? `<div class="row" style="margin-top:10px;align-items:flex-end"><div class="form-group" style="flex:0 0 140px"><label>خصم المورد</label><input id="ped" type="number" min="0" value="${+pu.discount || 0}"></div>
+        <div class="form-group" style="flex:2"><label class="req">سبب التعديل</label><input id="per" placeholder="مثلًا: سعر الجملة اتكتب غلط"></div></div>` : ''}
+      <div class="summary" id="pes"></div>
+      ${log.length ? `<details style="margin-top:10px"><summary>سجل تعديلات الفاتورة دي (${log.length})</summary>${table('<th>إمتى</th><th>مين</th><th>السبب</th><th class="n">قبل</th><th class="n">بعد</th>', log.map(r => `<tr><td class="num">${dt(r.created_at)}</td><td>${esc(uname(r.created_by))}</td><td>${esc(r.reason)}</td><td class="n">${money(r.old_total)}</td><td class="n">${money(r.new_total)}</td></tr>`).join(''), { max: false })}</details>` : ''}`,
+    foot: canEd ? `<button class="btn btn-primary" id="pesv">حفظ التعديل</button>` : '' },
+  (m, close) => {
+    const sum = () => { const nt = L.reduce((a, l) => a + l.qty * l.cost, 0) - (Number($('#ped', m)?.value ?? pu.discount) || 0);
+      $('#pes', m).innerHTML = `<div class="r"><span class="muted">${canEd ? 'قبل التعديل' : 'الصافي'}</span><b class="num">${money(oldT)}</b></div>${canEd ? `<div class="r net"><span>بعد التعديل</span><b>${money(nt)}</b></div>` : ''}<div class="r"><span class="muted">اتدفع منها</span><span class="num">${money(paid)}</span></div>`; };
+    $('#pel', m).innerHTML = table('<th>الصنف</th><th>الكمية</th><th>سعر الجملة</th><th class="n">الإجمالي</th>', L.map((l, i) => `<tr><td>${esc(prod(l.product_id)?.name)}</td>
+      <td>${canEd ? `<input type="number" min="0" data-i="${i}" data-f="qty" value="${l.qty}" style="width:100px">` : fmt(l.qty)}</td><td>${canEd ? `<input type="number" min="0" data-i="${i}" data-f="cost" value="${l.cost}" style="width:110px">` : money(l.cost)}</td><td class="n">${money(l.qty * l.cost)}</td></tr>`).join(''), { max: false });
+    m.addEventListener('input', e => { const t = e.target; if (t.dataset.f) { L[t.dataset.i][t.dataset.f] = Number(t.value) || 0; t.closest('tr').querySelector('.n').textContent = money(L[t.dataset.i].qty * L[t.dataset.i].cost); } sum(); });
+    gridNav($('#pel', m), {}); sum();
+    if (canEd) $('#pesv', m).onclick = e => { const reason = $('#per', m).value.trim();
+      if (!reason) { $('#per', m).focus(); return toast('اكتب سبب التعديل', 'err'); }
+      if (L.some(l => !(l.qty > 0))) return toast('الكمية لازم تبقى أكبر من صفر', 'err');
+      busy(e.currentTarget, async () => { const r = await q(sb.rpc('edit_purchase', { p_id: id, p: { reason, discount: Number($('#ped', m).value) || 0, lines: L } }));
+        toast(`اتعدلت فاتورة الشراء: ${money(r.old_total)} ← ${money(r.new_total)}`); close(); await loadRefs(); after?.(); }); };
+  });
+}
+
 async function showInvoice(id, after) {
   const [{ inv, lines, paid }] = await fetchInvoices([id]);
   // السابق / التالي زي البرنامج القديم
@@ -693,9 +759,10 @@ async function showInvoice(id, after) {
       ${inv.cancel_reason ? `<div class="alert alert-danger">سبب الإلغاء: ${esc(inv.cancel_reason)}</div>` : ''}
       ${inv.merged_into ? `<div class="alert alert-info">الفاتورة دي اتسحبت في فاتورة #${inv.merged_into}</div>` : ''}
       <p class="muted" style="font-size:13px">اتعملت ${dt(inv.created_at)}${inv.approved_at ? ' · اعتمدها ' + esc(inv.approver_name) + ' ' + dt(inv.approved_at) : ''}</p>`,
-    foot: `<button class="btn btn-outline" id="nv-p" ${prevId ? '' : 'disabled'}>→ السابق</button><button class="btn btn-outline" id="nv-n" ${nextId ? '' : 'disabled'}>التالي ←</button><span style="flex:1"></span><button class="btn btn-info" id="pr">${ico('print')} طباعة</button>${canCancel ? `<button class="btn btn-danger" id="cx">إلغاء الفاتورة</button>` : ''}`,
+    foot: `<button class="btn btn-outline" id="nv-p" ${prevId ? '' : 'disabled'}>→ السابق</button><button class="btn btn-outline" id="nv-n" ${nextId ? '' : 'disabled'}>التالي ←</button><span style="flex:1"></span><button class="btn btn-info" id="pr">${ico('print')} طباعة</button>${canMoney() && inv.status === 'approved' ? `<button class="btn btn-warning" id="ied">تعديل الفاتورة</button>` : ''}${canCancel ? `<button class="btn btn-danger" id="cx">إلغاء الفاتورة</button>` : ''}`,
   }, (m, close) => {
     $('#pr', m).onclick = () => printInvoices([{ inv, lines, paid }]);
+    $('#ied', m) && ($('#ied', m).onclick = () => { close(); editSaleInvoice(inv.id, () => { after?.(); showInvoice(inv.id, after); }); });
     $('#nv-p', m).onclick = () => { close(); showInvoice(prevId, after); };
     $('#nv-n', m).onclick = () => { close(); showInvoice(nextId, after); };
     if (canCancel) $('#cx', m).onclick = async () => {
@@ -1595,7 +1662,7 @@ async function reviewInvoices({ date = today(), driver = '', startId = null, onD
         ${table('<th>الصنف</th><th class="n">الكمية</th><th class="n">السعر</th><th class="n">الإجمالي</th>', x.lines.map(l => `<tr><td>${esc(prod(l.product_id)?.name)}</td><td class="n">${fmt(l.qty)}</td><td class="n">${money(l.price)}</td><td class="n">${money(l.qty * l.price)}</td></tr>`).join(''), { max: false })}
         <div class="summary" style="margin-top:10px"><div class="r"><span class="muted">الصافي</span><b class="num">${money(t)}</b></div><div class="r"><span class="muted">المدفوع لحد دلوقتي</span><b class="num">${money(x.paid)}</b></div>
           <div class="r net"><span>الباقي آجل</span><b>${money(Math.max(0, rem))}</b></div>
-          ${x.inv.status === 'approved' ? `<div class="r"><span>إجمالي المدفوع على الفاتورة</span><span style="display:flex;gap:6px"><input id="rvi" type="number" min="0" inputmode="decimal" value="${x.paid || ''}" placeholder="0" style="width:130px"><button class="btn btn-success btn-sm" id="rvs">حفظ</button><button class="btn btn-ghost btn-sm" id="rva" title="الفاتورة كلها اتدفعت">كلها</button></span></div>`
+          ${x.inv.status === 'approved' ? `<div class="r"><span>إجمالي المدفوع على الفاتورة</span><span style="display:flex;gap:6px"><input id="rvi" type="number" min="0" inputmode="decimal" value="${x.paid || ''}" placeholder="0" style="width:130px"><button class="btn btn-success btn-sm" id="rvs">حفظ</button><button class="btn btn-ghost btn-sm" id="rva" title="الفاتورة كلها اتدفعت">كلها</button></span></div><div class="r"><span></span><button class="btn btn-warning btn-sm" id="rve">تعديل الأسعار / الكميات</button></div>`
             : '<div class="r"><span class="muted">الفاتورة لسه متعتمدتش، اعتمدها الأول من القايمة</span></div>'}</div>`;
       const inp = $('#rvi', b); if (inp) { setTimeout(() => inp.select(), 30);
         const save = () => busy($('#rvs', b), async () => { const v = Number(inp.value) || 0; if (v < 0) return toast('المبلغ غلط', 'err');
@@ -1606,7 +1673,8 @@ async function reviewInvoices({ date = today(), driver = '', startId = null, onD
             if (v > 0) await q(sb.from('customer_payments').insert({ customer_id: x.inv.customer_id, amount: v, kind: 'payment', invoice_id: x.inv.id, collector_id: x.inv.driver_id || null, account_id: defAccount() || null, notes: 'من دفتر النقدية (تعديل)' })); }
           changed = true; toast(`اتسجل المدفوع على ${cname(x.inv.customer_id)}: ${money(v)}`); if (i < ids.length - 1) i++; show(); });
         $('#rvs', b).onclick = save; inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); save(); } };
-        $('#rva', b).onclick = () => { inp.value = Math.max(t, 0); inp.focus(); }; }
+        $('#rva', b).onclick = () => { inp.value = Math.max(t, 0); inp.focus(); };
+        $('#rve', b).onclick = () => editSaleInvoice(x.inv.id, () => { changed = true; show(); }); }
     };
     const go = d => { const n = i + d; if (n < 0 || n >= ids.length) return; i = n; show(); };
     $('#rvp', m).onclick = () => go(-1); $('#rvx', m).onclick = () => go(1);
@@ -1884,7 +1952,16 @@ SCREENS.purchase = async (el) => {
       <div class="summary" style="margin:0"><div class="r"><span class="muted">إجمالي الأصناف</span><b class="num" id="psub">0</b></div><div class="r"><span class="muted">خصم المورد</span><input id="pdisc" type="number" min="0" value="0"></div><div class="r net"><span>الصافي</span><b id="pt">0</b></div>
       <div class="r"><span class="muted">المدفوع (دفع)</span><span style="display:flex;gap:6px"><select id="ppm" class="acc-sel" style="width:170px" title="اتدفع من">${accountOptions()}</select><input id="ppd" type="number" min="0" value="0" style="width:120px"></span></div>
       <div class="r"><span class="muted">المتبقي علينا</span><b class="num" id="prem">0</b></div></div></div>
-    <button class="btn btn-warning btn-lg btn-block" id="psave" style="margin-top:12px">حفظ فاتورة الشراء</button></div>`;
+    <button class="btn btn-warning btn-lg btn-block" id="psave" style="margin-top:12px">حفظ فاتورة الشراء</button></div>
+    <div class="page-section"><div class="section-title">فواتير الشراء اللي فاتت (دوس على أي فاتورة تفتحها وتعدّلها)</div>
+      <div class="row" style="align-items:flex-end"><div class="form-group"><label>المورد</label><select id="plsu"><option value="">الكل</option>${S.suppliers.map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join('')}</select></div>
+        <div class="form-group"><label>من</label><input type="date" id="pl1" value="${addDays(today(), -30)}"></div><div class="form-group"><label>إلى</label><input type="date" id="pl2" value="${today()}"></div></div><div id="plst"></div></div>`;
+  const plist = async () => { let qq = sb.from('purchases').select('*').eq('status', 'posted').gte('purchase_date', $('#pl1').value).lte('purchase_date', $('#pl2').value).order('id', { ascending: false }).limit(300);
+    if ($('#plsu').value) qq = qq.eq('supplier_id', +$('#plsu').value); const ps = await q(qq);
+    const ls = ps.length ? await q(sb.from('purchase_lines').select('purchase_id,qty,cost').in('purchase_id', ps.map(p => p.id))) : [];
+    $('#plst').innerHTML = ps.length ? table('<th>التاريخ</th><th>المورد</th><th>رقم فاتورة المورد</th><th class="n">الصافي</th><th>سجّلها</th>', ps.map(p => `<tr class="click" data-pid="${p.id}"><td class="num">${p.purchase_date}</td><td>${esc(byId(S.suppliers, p.supplier_id)?.name || '')}</td><td class="num">${esc(p.supplier_invoice_no || '#' + p.id)}</td><td class="n">${money(ls.filter(l => l.purchase_id === p.id).reduce((a, l) => a + l.qty * l.cost, 0) - Number(p.discount || 0))}</td><td>${esc(uname(p.created_by))}</td></tr>`).join(''), { max: false }) : empty('مفيش فواتير شراء في الفترة دي'); };
+  ['#plsu', '#pl1', '#pl2'].forEach(x => $(x).onchange = plist); plist();
+  $('#plst').onclick = e => { const r = e.target.closest('[data-pid]'); if (r) showPurchase(+r.dataset.pid, plist); };
   const body = $('tbody', el);
   const add = () => { body.insertAdjacentHTML('beforeend', `<tr><td class="idx"></td><td><input class="pp" autocomplete="off" placeholder="اكتب جزء من الاسم"><small class="pl muted"></small></td><td style="width:100px"><input type="number" min="0" class="pq"></td>
     <td style="width:120px"><input type="number" min="0" class="pc"></td><td style="width:170px"><input type="month" class="pe"><small class="pw"></small></td><td style="width:110px"><input class="pb"></td><td class="n pv"></td></tr>`); num(); };
@@ -1898,7 +1975,7 @@ SCREENS.purchase = async (el) => {
   for (let i = 0; i < 5; i++) addR();
   $('#padd').onclick = addR;
   gridNav(body, { onNewRow: addR });
-  const saveDraft = () => { const rs = $$('tr', body).map(r => [$('.pp', r).value, $('.pq', r).value, $('.pc', r).value, $('.pe', r).value, $('.pb', r).value]).filter(r => r.some(Boolean));
+  const saveDraft = e => { if (e?.target?.closest?.('#plsu,#pl1,#pl2') || $('#pdr1')) return; const rs = $$('tr', body).map(r => [$('.pp', r).value, $('.pq', r).value, $('.pc', r).value, $('.pe', r).value, $('.pb', r).value]).filter(r => r.some(Boolean));
     if (rs.length) localStorage[PK] = JSON.stringify({ su: $('#su').value, sn: $('#sn').value, sd: $('#sd').value, disc: $('#pdisc').value, rs, at: Date.now() }); else localStorage.removeItem(PK); };
   el.addEventListener('input', saveDraft); el.addEventListener('change', saveDraft);
   const dr = JSON.parse(localStorage[PK] || 'null');
@@ -2135,7 +2212,7 @@ async function suppMoves(id) {
   const ps = await q(sb.from('purchases').select('*').eq('supplier_id', id).eq('status', 'posted'));
   const ls = ps.length ? await q(sb.from('purchase_lines').select('purchase_id,qty,cost').in('purchase_id', ps.map(p => p.id))) : [];
   const pays = await q(sb.from('supplier_payments').select('*').eq('supplier_id', id).eq('status', 'posted'));
-  return { open: Number(s.opening_balance), rows: [...ps.map(p => ({ d: p.purchase_date, k: 'فاتورة شراء', no: p.supplier_invoice_no || '#' + p.id, dr: ls.filter(l => l.purchase_id === p.id).reduce((a, l) => a + l.qty * l.cost, 0) - Number(p.discount || 0), cr: 0, n: p.notes })),
+  return { open: Number(s.opening_balance), rows: [...ps.map(p => ({ d: p.purchase_date, k: 'فاتورة شراء', no: p.supplier_invoice_no || '#' + p.id, pur: p.id, dr: ls.filter(l => l.purchase_id === p.id).reduce((a, l) => a + l.qty * l.cost, 0) - Number(p.discount || 0), cr: 0, n: p.notes })),
     ...pays.map(p => ({ d: p.pay_date, k: (p.purchase_id ? 'دفع مع فاتورة شراء' : 'سداد') + ' (' + (accName(p.account_id) || METHOD[p.method] || '') + ')', no: 'ص-' + p.id, dr: 0, cr: Number(p.amount), n: p.notes }))] };
 }
 const flip = m => ({ open: -m.open, rows: m.rows.map(r => ({ ...r, dr: r.cr, cr: r.dr })) });
@@ -2171,11 +2248,12 @@ async function statement(t, id) {
       const rs = m.rows.filter(r => r.d >= a && r.d <= b); let tdr = 0, tcr = 0;
       html = table('<th>التاريخ</th><th>النوع</th><th>الرقم</th><th class="n">المتبقي السابق</th><th class="n">القيمة</th><th class="n">المدفوع</th><th class="n">المستحق بتاريخه</th><th>ملاحظات</th>',
         `<tr><td class="num">${a}</td><td colspan="5"><b>رصيد أول المدة</b></td><td class="n"><b>${money(bal)}</b></td><td></td></tr>` + rs.map(r => { const before = bal; bal += r.dr - r.cr; tdr += r.dr; tcr += r.cr;
-          return `<tr><td class="num">${r.d}</td><td>${r.k}</td><td class="num">${esc(r.no ?? '')}</td><td class="n faint">${money(before)}</td><td class="n">${r.dr ? money(r.dr) : ''}</td><td class="n">${r.cr ? money(r.cr) : ''}</td><td class="n"><b>${money(bal)}</b></td><td><small>${esc(r.n || '')}</small></td></tr>`; }).join(''),
+          return `<tr ${r.inv ? `class="click" data-inv="${r.inv}" title="دوس تفتح الفاتورة"` : r.pur ? `class="click" data-pur="${r.pur}" title="دوس تفتح فاتورة الشراء"` : ''}><td class="num">${r.d}</td><td>${r.k}</td><td class="num">${esc(r.no ?? '')}</td><td class="n faint">${money(before)}</td><td class="n">${r.dr ? money(r.dr) : ''}</td><td class="n">${r.cr ? money(r.cr) : ''}</td><td class="n"><b>${money(bal)}</b></td><td><small>${esc(r.n || '')}</small></td></tr>`; }).join(''),
         { max: false, foot: `<div class="tbl-foot"><span>${rs.length} حركة</span><span>إجمالي القيمة <b class="num">${money(tdr)}</b> · المدفوع <b class="num">${money(tcr)}</b> · المستحق <b class="num">${money(bal)}</b> ${t === 'c' ? (bal >= 0 ? '(عليه)' : '(له)') : (bal >= 0 ? '(علينا)' : '(لينا عنده)')}</span></div>` });
       $('#st', md).innerHTML = html;
     };
     $('#s1', md).onchange = $('#s2', md).onchange = draw; draw();
+    $('#st', md).onclick = e => { const r = e.target.closest('[data-inv],[data-pur]'); if (!r) return; r.dataset.inv ? showInvoice(+r.dataset.inv) : showPurchase(+r.dataset.pur); };
     $('#sp', md).onclick = () => printReport('كشف حساب: ' + name, `من ${$('#s1', md).value} إلى ${$('#s2', md).value}`, html);
   });
 }
