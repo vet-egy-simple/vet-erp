@@ -1419,7 +1419,9 @@ SCREENS.approve = async (el) => {
     if (E.merge_ids.length) al.push(`اتسحب فيها فواتير: ${E.merge_ids.map(x => '#' + x).join(' ')}`);
     if (E.booking_ids.length) al.push(`حجوزات: ${E.booking_ids.length}`);
     const notesW = [base, ...E.merge_ids.map(m => invs.find(i => i.id === m))].filter(x => x?.notes).map(x => esc(x.notes));
-    $('#walert').innerHTML = (al.length ? `<div class="alert alert-info">${al.join(' · ')}</div>` : '') + (notesW.length ? `<div class="alert alert-warn">ملاحظات المخزن: ${notesW.join(' - ')}</div>` : '');
+    const taken = [E.id, ...E.merge_ids].filter(Boolean);
+    $('#walert').innerHTML = (taken.length ? `<div class="taken-bar">${taken.map(x => `<span class="taken" draggable="true" data-back-drag="${x}">فاتورة مخزن #${x} · ${esc(cname(invs.find(i => i.id === x)?.customer_id))}<button class="btn btn-ghost btn-sm" data-back="${x}" title="ترجع لقايمة فواتير المخزن زي ما كانت">↩ رجّعها للقايمة</button></span>`).join('')}</div>` : '')
+      + (al.length ? `<div class="alert alert-info">${al.join(' · ')}</div>` : '') + (notesW.length ? `<div class="alert alert-warn">ملاحظات المخزن: ${notesW.join(' - ')}</div>` : '');
     $('#el').innerHTML = E.lines.length ? table('<th>م</th><th>الصنف</th><th class="n">المطلوب</th><th>المعتمد</th><th>السعر</th><th class="n">الإجمالي</th><th></th>', E.lines.map((l, i) => {
       const o = orig.get(l), sp = Number(prod(l.product_id)?.sale_price || 0);
       const qc = o && o.qty !== l.qty, pc = (o ? o.price : sp) !== l.price, low = l.price < sp;
@@ -1445,7 +1447,7 @@ SCREENS.approve = async (el) => {
       if (E.customer_id && E.customer_id !== inv.customer_id && !(await ask('عميل مختلف', `الفاتورة دي باسم <b>${esc(cname(inv.customer_id))}</b> مش نفس عميل الفاتورة المفتوحة. تضيفها برضه؟`, { ok: 'ضيفها' }))) return;
       if (!E.id && !E.lines.length) E.id = id; else E.merge_ids.push(id);
       E.customer_id ||= inv.customer_id; E.driver_id ||= inv.driver_id; E.discount += Number(inv.discount || 0); if (inv.sale_type && !E.lines.length) E.sale_type = inv.sale_type;
-      ls.forEach(l => { const x = { product_id: l.product_id, qty: Number(l.qty), price: Number(l.price) }; orig.set(x, { qty: x.qty, price: x.price }); E.lines.push(x); });
+      ls.forEach(l => { const x = { product_id: l.product_id, qty: Number(l.qty), price: Number(l.price), _src: id }; orig.set(x, { qty: x.qty, price: x.price }); E.lines.push(x); });
     } else {
       const b = bks.find(x => x.id === id);
       if (E.customer_id && E.customer_id !== b.customer_id && !(await ask('عميل مختلف', `الحجز ده باسم <b>${esc(cname(b.customer_id))}</b>. تضيفه برضه؟`, { ok: 'ضيفه' }))) return;
@@ -1454,6 +1456,23 @@ SCREENS.approve = async (el) => {
     }
     drawE(); loadBal();
   };
+  // رجوع فاتورة مخزن اتسحبت بالغلط لقايمة اليمين (مفيش حاجة اتحفظت، فهي بترجع زي ما كانت)
+  const giveBack = async id => {
+    const mine = E.lines.filter(l => l._src === id), inv = invs.find(i => i.id === id);
+    const changed = mine.some(l => { const o = orig.get(l); return o && (o.qty !== l.qty || o.price !== l.price); }) || mine.length !== il.filter(l => l.invoice_id === id).length;
+    if (changed && !(await ask('ترجّع الفاتورة؟', `فيه تعديلات على أصناف فاتورة #${id} هتضيع، والفاتورة هترجع للقايمة زي ما أمين المخزن عملها.`, { ok: 'رجّعها', danger: true }))) return;
+    E.lines = E.lines.filter(l => l._src !== id);
+    if (E.id === id) E.id = E.merge_ids.shift() || null; else E.merge_ids = E.merge_ids.filter(x => x !== id);
+    E.discount = Math.max(0, E.discount - Number(inv?.discount || 0));
+    if (!E.id && !E.merge_ids.length && !E.lines.some(l => !l._src)) { reset(); }
+    drawE(); loadBal(); toast(`فاتورة #${id} رجعت للقايمة`);
+  };
+  $('#walert').onclick = e => { const b = e.target.closest('[data-back]'); if (b) giveBack(+b.dataset.back); };
+  $('#walert').addEventListener('dragstart', e => { const c = e.target.closest('[data-back-drag]'); if (c) e.dataTransfer.setData('text', 'back:' + c.dataset.backDrag); });
+  const qw = $('#qwrap');
+  qw.ondragover = e => { e.preventDefault(); qw.classList.add('over'); };
+  qw.ondragleave = () => qw.classList.remove('over');
+  qw.ondrop = e => { e.preventDefault(); qw.classList.remove('over'); const [t, id] = e.dataTransfer.getData('text').split(':'); if (t === 'back') giveBack(+id); };
   $('#qwrap .tabs').onclick = e => { const t = e.target.closest('[data-t]')?.dataset.t; if (t) { tab = t; drawQ(); } };
   $('#qu').addEventListener('dragstart', e => { const c = e.target.closest('.qcard'); e.dataTransfer.setData('text', c.dataset.t + ':' + c.dataset.id); });
   $('#qu').onclick = async e => {
@@ -1467,7 +1486,7 @@ SCREENS.approve = async (el) => {
   const drop = $('#drop');
   drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); };
   drop.ondragleave = () => drop.classList.remove('over');
-  drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); const [t, id] = e.dataTransfer.getData('text').split(':'); if (t) take(t, +id); };
+  drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); const [t, id] = e.dataTransfer.getData('text').split(':'); if (t && t !== 'back') take(t, +id); };
   $('#ec').onchange = e => { const c = findCustomer(e.target.value); E.customer_id = c?.id || null; if (!c && e.target.value) toast('العميل مش موجود، ضيفه من البيانات الأساسية الأول', 'err'); loadBal(); };
   async function drvLeft() { const t = $('#edl'); if (t) t.textContent = E.driver_id ? await driverLeftText(E.driver_id) : ''; }
   $('#ed').onchange = e => { E.driver_id = e.target.value ? +e.target.value : null; drvLeft(); };
