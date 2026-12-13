@@ -130,6 +130,10 @@ const G = {
   rep: ['التقارير', [['reports', 'تقارير الفترة', 'chart']]],
   master: ['البيانات الأساسية', [['master/products', 'الأصناف', 'box'], ['master/customers', 'العملاء', 'users'], ['master/suppliers', 'الموردين', 'truck'], ['master/people', 'السواقين والمناديب', 'users'], ['master/vehicles', 'العربيات', 'truck'], ['master/expense_items', 'بنود المصروفات', 'tag']]],
 };
+// النقديات والخزنة متخبيين لحد ما المستخدم يقرر يشغلهم (localStorage.cashOn = '1' يرجّعهم)
+const CASH_ON = localStorage.cashOn === '1';
+document.documentElement.classList.toggle('no-cash', !CASH_ON);
+if (!CASH_ON) G.cash[1] = G.cash[1].filter(([k]) => !['dcash', 'treasury'].includes(k));
 const NAV = {
   warehouse: [['العمل اليومي', [['invoice', 'فاتورة جديدة', 'plus'], ['today', 'فواتير اليوم', 'file'], ['history', 'سجل الفواتير', 'list']]],
     ['المخزن', [['stock', 'المخزون', 'box'], ['receive', 'استلام المشتريات', 'truck'], ['back', 'راجعلك', 'undo']]]],
@@ -425,7 +429,7 @@ async function quickPay(customerId, after) {
   const collectors = S.people.filter(p => ['driver', 'rep'].includes(p.kind) && p.active);
   const c0 = byId(S.customers, customerId);
   modal({ title: `${ico('cash')} سداد سريع`, body: `<div class="form-group"><label class="req">العميل</label><input id="qc" list="qcl" value="${c0 ? esc(custLabel(c0)) : ''}"><datalist id="qcl">${customerOptions()}</datalist></div>
-    <div class="row"><div class="form-group"><label class="req">المبلغ</label><input id="qa" type="number" min="0"></div><div class="form-group"><label>استلمت في</label><select id="qm">${accountOptions()}</select></div></div>
+    <div class="row"><div class="form-group"><label class="req">المبلغ</label><input id="qa" type="number" min="0"></div><div class="form-group acc-sel"><label>استلمت في</label><select id="qm">${accountOptions()}</select></div></div>
     <div class="row"><div class="form-group"><label>اتحصل مع</label><select id="qco"><option value="">—</option>${collectors.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select></div><div class="form-group" style="flex:2"><label>ملاحظات</label><input id="qn"></div></div>
     <div class="summary" id="qbal" hidden></div>`,
     foot: `<button class="btn btn-success" id="qs">حفظ</button><button class="btn btn-info" id="qsp">${ico('print')} حفظ وطباعة إشعار</button>` },
@@ -1552,7 +1556,7 @@ SCREENS.approve = async (el) => {
   const defAcct = accts.some(a => a.name === localStorage.approver) ? localStorage.approver : (S.me.role === 'accountant' ? S.me.full_name : (accts.length === 1 ? accts[0].name : ''));
   const hourAgo = Date.now() - 3600e3;
 
-  el.innerHTML = `<div class="split-3"><div class="page-section queue" id="qwrap"><div class="tabs"><button data-t="inv">فواتير (<span id="qi"></span>)</button><span id="qb" hidden></span></div><div id="qu"></div></div>
+  el.innerHTML = `<div class="split-3"><div class="page-section queue" id="qwrap"><div class="tabs"><button data-t="inv">فواتير (<span id="qi"></span>)</button><button data-t="pay" title="اكتب المدفوع على الفواتير المعتمدة من دفتر النقدية">المدفوع</button><span id="qb" hidden></span></div><div id="qu"></div></div>
     <div class="page-section"><div class="drop" id="drop">${ico('inbox')} اسحب فاتورة من المخزن هنا عشان يتضاف للفاتورة المفتوحة، أو دوس عليه من القائمة</div>
       <div class="ws-head"><h3 id="wt">فاتورة جديدة</h3><span id="wst"></span><div class="meta" id="wm"></div><span style="flex:1"></span><button class="btn btn-success btn-sm" id="eqp">${ico('cash')} سداد سريع</button><button class="btn btn-ghost btn-sm" id="eclr">${ico('plus')} فاتورة جديدة</button></div>
       <div id="walert"></div>
@@ -1566,14 +1570,39 @@ SCREENS.approve = async (el) => {
       <div class="cols-2" style="margin-top:12px"><div><div class="form-group"><label>ملاحظات</label><textarea id="en" rows="3"></textarea></div></div>
         <div class="summary" style="margin:0"><div class="r"><span class="muted">الإجمالي</span><b class="num" id="esub">0</b></div><div class="r"><span class="muted">الخصم (F6)</span><input id="edi" type="number" min="0" value="0"></div>
           <div class="r net"><span>الصافي</span><b id="et">0</b></div>
-          <div class="r"><span class="muted">المدفوع (دفع)</span><span style="display:flex;gap:6px"><select id="epm" style="width:170px" title="استلمت في">${accountOptions()}</select><span id="epmd" hidden class="status-badge st-pending" title="المبلغ ده بيتعلّق على نقدية السواق ليومه، ومبيتخصمش من العميل غير لما يتأكد في النقديات">مع السواق: يتأكد بالليل</span><input id="epd" type="number" min="0" value="0" style="width:120px"></span></div>
+          <div class="r"><span class="muted">المدفوع (دفع)</span><span style="display:flex;gap:6px"><select id="epm" class="acc-sel" style="width:170px" title="استلمت في">${accountOptions()}</select><input id="epd" type="number" min="0" value="0" style="width:120px"></span></div>
           <div class="r"><span class="muted">المتبقي من الفاتورة</span><b class="num" id="erem">0</b></div><div class="r" id="ebal"></div></div></div>
       <div class="btn-row" style="margin-top:12px"><button class="btn btn-success btn-lg" id="eok">${ico('check')} اعتماد وطباعة <span class="kbd">F9</span></button>
         <button class="btn btn-primary btn-lg" id="eok2" style="flex:0 0 auto">اعتماد بس <span class="kbd">F8</span></button>
         <button class="btn btn-secondary btn-lg" id="esv" style="flex:0 0 auto">${ico('save')} حفظ التعديلات <span class="kbd">F7</span></button>
         <button class="btn btn-danger btn-lg" id="ecx" style="flex:0 0 auto" hidden>إلغاء الفاتورة</button></div></div></div>`;
 
+  let PD = sessionStorage.payDate || today(), PV = sessionStorage.payDrv || '';
+  const drawPay = async () => {
+    $('#qu').innerHTML = `<div style="padding:8px;display:flex;gap:6px;flex-wrap:wrap"><input type="date" id="pyd" value="${PD}" style="flex:1;min-width:130px"><select id="pyv" style="flex:1;min-width:120px"><option value="">كل المناديب</option>${S.people.filter(p => p.kind === 'driver' && p.active).map(p => `<option value="${p.id}" ${String(p.id) === PV ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>
+      <small class="muted" style="width:100%">اكتب اللي العميل دفعه من دفتر النقدية واضغط Enter: بيتخصم من حسابه والباقي يفضل آجل.</small></div><div id="pyl">${empty('بيحمّل...')}</div>`;
+    $('#pyd').onchange = e => { PD = sessionStorage.payDate = e.target.value; drawPay(); };
+    $('#pyv').onchange = e => { PV = sessionStorage.payDrv = e.target.value; drawPay(); };
+    let qq = sb.from('invoices').select('id,invoice_no,customer_id,driver_id,discount').eq('status', 'approved').eq('biz_date', PD).order('id'); if (PV) qq = qq.eq('driver_id', +PV);
+    const xs = await q(qq); const ids2 = xs.map(i => i.id);
+    const [ls, ps] = ids2.length ? await Promise.all([q(sb.from('invoice_lines').select('invoice_id,qty,price').in('invoice_id', ids2).eq('active', true)),
+      q(sb.from('customer_payments').select('invoice_id,amount').in('invoice_id', ids2).eq('status', 'posted').eq('kind', 'payment'))]) : [[], []];
+    const rows = xs.map(i => { const t = linesTotal(ls.filter(l => l.invoice_id === i.id)) - Number(i.discount || 0), pd = ps.filter(p => p.invoice_id === i.id).reduce((a, p) => a + +p.amount, 0); return { i, t, pd, rem: t - pd }; });
+    const box = $('#pyl'); if (!box) return;
+    box.innerHTML = rows.length ? `<div class="muted" style="padding:0 8px 6px;font-size:12px">${rows.length} فاتورة · فاضل آجل <b class="num">${money(rows.reduce((a, r) => a + Math.max(0, r.rem), 0))}</b></div>` + rows.map(r => `<div class="qcard pay-card" data-pi="${r.i.id}" data-c="${r.i.customer_id}" data-v="${r.i.driver_id || ''}" data-rem="${r.rem}">
+        <div class="t"><b>${esc(cname(r.i.customer_id))}</b><span class="num faint">${r.i.invoice_no || '#' + r.i.id}</span></div>
+        <small>${esc(pname(r.i.driver_id) || 'من غير مندوب')} · الفاتورة <b class="num">${money(r.t)}</b>${r.pd ? ` · مدفوع ${money(r.pd)}` : ''}</small>
+        <div style="display:flex;gap:6px;align-items:center;margin-top:4px">${r.rem > 0.009 ? `<input class="pyi" type="number" min="0" inputmode="decimal" placeholder="باقي ${money(r.rem)}" style="flex:1"><button class="btn btn-success btn-sm" data-py>حفظ</button>` : '<span class="status-badge st-approved">خالصة</span>'}</div></div>`).join('') : empty('مفيش فواتير معتمدة في اليوم ده', '', 'check');
+    const save = async card => { const inp = $('.pyi', card), a = Number(inp.value); if (!(a > 0)) return toast('اكتب المبلغ', 'err');
+      if (a - +card.dataset.rem > 0.009 && !(await ask('المبلغ أكبر من الباقي', `الباقي ${money(card.dataset.rem)} بس. الزيادة هتنزل من حسابه القديم. تكمل؟`, { ok: 'كمل' }))) return;
+      await q(sb.from('customer_payments').insert({ customer_id: +card.dataset.c, amount: a, kind: 'payment', invoice_id: +card.dataset.pi, collector_id: +card.dataset.v || null, account_id: defAccount() || null, notes: 'من دفتر النقدية' }));
+      toast(`اتسجل ${money(a)} على ${cname(+card.dataset.c)}`); const nx = card.nextElementSibling; const ni = nx && $('.pyi', nx) ? +nx.dataset.pi : null;
+      await drawPay(); if (ni) $(`[data-pi="${ni}"] .pyi`)?.focus(); };
+    box.onkeydown = e => { if (e.key === 'Enter' && e.target.matches('.pyi')) { e.preventDefault(); save(e.target.closest('.pay-card')); } };
+    box.onclick = e => { const b = e.target.closest('[data-py]'); if (b) { e.stopPropagation(); busy(b, () => save(b.closest('.pay-card'))); } };
+  };
   const drawQ = () => {
+    if (tab === 'pay') { $$('#qwrap .tabs button').forEach(b => b.classList.toggle('on', b.dataset.t === tab)); return drawPay(); }
     const u = used();
     const qi = invs.filter(i => !u.has(i.id)), qb = bks.filter(b => !E.booking_ids.includes(b.id));
     $('#qi').textContent = qi.length; $('#qb').textContent = qb.length;
@@ -1625,10 +1654,8 @@ SCREENS.approve = async (el) => {
   const totals = () => {
     const sub = linesTotal(E.lines);
     $('#esub').textContent = money(sub); $('#et').textContent = money(sub - E.discount) + ' ج';
-    const pd = E.driver_id ? 0 : E.paid;
-    $('#erem').textContent = money(sub - E.discount - pd);
-    $('#ebal').innerHTML = bal != null ? `<span class="muted">رصيد العميل بعد الفاتورة${E.driver_id && E.paid ? ' (لحد ما المدفوع يتأكد)' : ''}</span><span class="num">${money(bal + sub - E.discount - pd)}</span>` : '';
-    $('#epm').hidden = !!E.driver_id; $('#epmd').hidden = !E.driver_id;
+    $('#erem').textContent = money(sub - E.discount - E.paid);
+    $('#ebal').innerHTML = bal != null ? `<span class="muted">رصيد العميل بعد الفاتورة</span><span class="num">${money(bal + sub - E.discount - E.paid)}</span>` : '';
   };
   const loadBal = async () => { bal = E.customer_id ? await balanceOf(E.customer_id) : null; totals(); };
   const reset = () => { Object.assign(E, { id: null, customer_id: null, driver_id: null, lines: [], merge_ids: [], booking_ids: [], discount: 0, notes: '', sale_type: 'جملة', paid: 0, pay_account: defAccount() }); orig.clear(); bal = null; LP = new Map(); localStorage.removeItem(DK); };
@@ -1667,7 +1694,7 @@ SCREENS.approve = async (el) => {
   $('#qwrap .tabs').onclick = e => { const t = e.target.closest('[data-t]')?.dataset.t; if (t) { tab = t; drawQ(); } };
   $('#qu').addEventListener('dragstart', e => { const c = e.target.closest('.qcard'); e.dataTransfer.setData('text', c.dataset.t + ':' + c.dataset.id); });
   $('#qu').onclick = async e => {
-    const c = e.target.closest('.qcard'); if (!c) return;
+    const c = e.target.closest('.qcard'); if (!c || c.classList.contains('pay-card')) return;
     if (E.lines.length) {
       const keep = await ask('فيه فاتورة مفتوحة', 'تضيف دي على الفاتورة المفتوحة؟ ولا تقفل المفتوحة من غير حفظ وتفتح دي لوحدها؟', { ok: 'ضيفها على المفتوحة' });
       if (!keep) { if (!(await ask('تقفل المفتوحة؟', 'التعديلات اللي في الفاتورة المفتوحة هتضيع.', { ok: 'اقفلها وافتح الجديدة', danger: true }))) return; reset(); }
@@ -1724,8 +1751,7 @@ SCREENS.approve = async (el) => {
     if (!(await ask('اعتماد الفاتورة', `العميل: <b>${esc(cname(E.customer_id))}</b><br>${E.lines.length} صنف · الصافي <b class="num">${money(net)}</b> جنيه${E.paid ? `<br>المدفوع <b class="num">${money(E.paid)}</b> (في ${esc(accName(E.pay_account))}) · المتبقي <b class="num">${money(net - E.paid)}</b>` : ''}${low.length ? `<br><span class="text-danger">في ${low.length} صنف سعره أقل من سعر البيع العادي.</span>` : ''}<br>بعد الاعتماد المخزون والمديونية هيتحدثوا.`, { ok: printIt ? 'اعتماد وطباعة' : 'اعتماد' }))) return;
     await busy(btn, async () => {
       const prev = await balanceOf(E.customer_id);
-      const r = await q(sb.rpc('approve_invoice', { p: { ...E, paid: E.driver_id ? 0 : E.paid, approver_name: $('#ea').value } }));
-      if (E.driver_id) await q(sb.rpc('set_driver_paid', { p_id: r.id, p_amount: E.paid || 0 }));
+      const r = await q(sb.rpc('approve_invoice', { p: { ...E, approver_name: $('#ea').value } }));
       toast(`اتعتمدت فاتورة رقم ${r.invoice_no}`); S.dirty = false; localStorage.removeItem(DK);
       await loadRefs();
       if (printIt) { const [x] = await fetchInvoices([r.id]); x.prevBalance = prev; printInvoices([x]); }
@@ -1737,8 +1763,7 @@ SCREENS.approve = async (el) => {
     if (!E.lines.length || E.lines.some(l => !(l.qty > 0))) return toast('راجع الكميات', 'err');
     if (needDrv()) return;
     await busy(e.currentTarget, async () => {
-      const r = await q(sb.rpc('save_pending_invoice', { p: { ...E, paid: E.driver_id ? 0 : E.paid } }));
-      if (E.driver_id) await q(sb.rpc('set_driver_paid', { p_id: r.id, p_amount: E.paid || 0 }));
+      const r = await q(sb.rpc('save_pending_invoice', { p: E }));
       toast(`اتحفظت فاتورة #${r.id} وفاضلة مستنية اعتماد`); S.dirty = false; localStorage.removeItem(DK);
       SCREENS.approve(el); indicators();
     });
@@ -1768,7 +1793,7 @@ SCREENS.purchase = async (el) => {
     <button class="btn btn-ghost btn-sm" id="padd" style="margin-top:8px">${ico('plus')} سطر</button>
     <div class="cols-2" style="margin-top:12px"><div class="alert alert-info" style="align-self:start">لو سعر الجملة اختلف عن المسجل، هيروح طلب للمدير يعتمده قبل ما يتغير. الصلاحية إجباري للأدوية.</div>
       <div class="summary" style="margin:0"><div class="r"><span class="muted">إجمالي الأصناف</span><b class="num" id="psub">0</b></div><div class="r"><span class="muted">خصم المورد</span><input id="pdisc" type="number" min="0" value="0"></div><div class="r net"><span>الصافي</span><b id="pt">0</b></div>
-      <div class="r"><span class="muted">المدفوع (دفع)</span><span style="display:flex;gap:6px"><select id="ppm" style="width:170px" title="اتدفع من">${accountOptions()}</select><input id="ppd" type="number" min="0" value="0" style="width:120px"></span></div>
+      <div class="r"><span class="muted">المدفوع (دفع)</span><span style="display:flex;gap:6px"><select id="ppm" class="acc-sel" style="width:170px" title="اتدفع من">${accountOptions()}</select><input id="ppd" type="number" min="0" value="0" style="width:120px"></span></div>
       <div class="r"><span class="muted">المتبقي علينا</span><b class="num" id="prem">0</b></div></div></div>
     <button class="btn btn-warning btn-lg btn-block" id="psave" style="margin-top:12px">حفظ فاتورة الشراء</button></div>`;
   const body = $('tbody', el);
