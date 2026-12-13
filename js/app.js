@@ -796,7 +796,7 @@ async function showInvoice(id, after) {
 SCREENS.stock = async (el, arg) => {
   await loadRefs();
   let mode = ['low', 'stale'].includes(arg) ? arg : 'all', days = 30, term = '', kind = 'الكل', sortK = 'name', dir = 1;
-  const showCost = S.me.role !== 'warehouse', canMin = ['warehouse', 'accountant', 'manager'].includes(S.me.role);
+  const showCost = !['warehouse', 'gm'].includes(S.me.role), canMin = ['warehouse', 'accountant', 'manager'].includes(S.me.role);
   const kinds = ['الكل', ...new Set(S.products.filter(p => !whHide(p)).map(p => p.kind))];
   el.innerHTML = `<div class="stats" id="sst"></div><div class="page-section"><div class="row" style="align-items:center">
     <div class="search-box" style="flex:2">${ico('search')}<input id="ss" placeholder="بحث بالصنف" style="padding-inline-start:40px"></div>
@@ -2809,7 +2809,7 @@ SCREENS.gm = async (el) => {
     q(sb.from('expenses').select('id,item_id,amount,exp_date,vehicle_id').eq('status', 'posted').gte('exp_date', m1).lte('exp_date', t)),
     q(sb.from('v_customer_balance').select('*')), q(sb.from('v_supplier_balance').select('*')),
     sb.from('v_account_balance').select('*').eq('kind', 'custody').then(r => r.data || []),
-    q(sb.from('price_requests').select('*').eq('status', 'pending')),
+    S.me.role === 'gm' ? [] : q(sb.from('price_requests').select('*').eq('status', 'pending')),
     sb.from('invoice_edits').select('*').gte('created_at', t + 'T00:00:00+02:00').then(r => r.data || []),
     q(sb.from('invoices').select('id,invoice_no,customer_id,cancel_reason').eq('status', 'cancelled').gte('created_at', addDays(t, -7) + 'T00:00:00+02:00')),
     sb.rpc('driver_day', { d: t }).then(r => r.data || []),
@@ -2831,7 +2831,7 @@ SCREENS.gm = async (el) => {
   const list = (head, rows) => table(head, rows.join(''), { max: false });
   const C = [
     ['sales', 'مبيعات النهارده', money(sumI(invT)), `${invT.length} فاتورة · الشهر ${money(sumI(invM))}`, 's-ok'],
-    ['profit', 'مكسب الشهر (تقريبي)', money(profitM), 'بيع − تكلفة الجملة − مصروفات', profitM >= 0 ? 's-ok' : 's-danger'],
+    ...(S.me.role === 'gm' ? [] : [['profit', 'مكسب الشهر (تقريبي)', money(profitM), 'بيع − تكلفة الجملة − مصروفات', profitM >= 0 ? 's-ok' : 's-danger']]),
     ['owed', 'لينا عند العملاء', money(owed.reduce((a, x) => a + +x.balance, 0)), `${owed.length} عميل`, 's-info'],
     ['weowe', 'علينا للموردين', money(weOwe.reduce((a, x) => a + +x.balance, 0)), `${weOwe.length} مورد`, 's-warn'],
     ['purch', 'مشتريات النهارده', money(sumP(purT)), `الشهر ${money(sumP(purM))}`, ''],
@@ -2840,7 +2840,7 @@ SCREENS.gm = async (el) => {
     ['low', 'نواقص المخزن', low.length, 'تحت حد الطلب أو نفدت', low.length ? 's-danger' : ''],
     ['drv', 'المناديب النهارده', dRem.length, `معاهم ${fmt(dRem.reduce((a, x) => a + x.r, 0))} طير لسه`, ''],
     ['cust', 'عهد بره', money(cOut.reduce((a, x) => a + +x.balance, 0)), `${cOut.length} شخص`, ''],
-    ['alerts', 'تنبيهات', preq.length + edits.length + canc.length, 'أسعار وتعديلات وإلغاءات', (preq.length + edits.length + canc.length) ? 's-warn' : ''],
+    ['alerts', 'تنبيهات', preq.length + edits.length + canc.length, S.me.role === 'gm' ? 'تعديلات وإلغاءات' : 'أسعار وتعديلات وإلغاءات', (preq.length + edits.length + canc.length) ? 's-warn' : ''],
   ];
   const D = {
     sales: () => ['مبيعات النهارده', list('<th>العميل</th><th>المندوب</th><th class="n">الصافي</th>', invT.sort((a, b) => T(b.id).total - T(a.id).total).map(i => `<tr><td>${esc(cname(i.customer_id))}</td><td>${esc(pname(i.driver_id) || '—')}</td><td class="n">${money(T(i.id).total)}</td></tr>`))
