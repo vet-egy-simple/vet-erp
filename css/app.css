@@ -406,3 +406,6 @@ input[type=checkbox]{width:18px;height:18px;accent-color:var(--primary)}
   .land-sheet thead th{background:#dfe7ea!important;color:#000!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}
   .land-sheet td,.land-sheet tr{height:26px}
 }
+.pc,.ei,.si{min-width:150px}
+.ev,.sv{min-width:110px}
+.pn,.en,.sn{min-width:110px}
