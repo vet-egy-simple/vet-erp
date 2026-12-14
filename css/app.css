@@ -687,3 +687,4 @@ html,body{overflow-x:hidden}
 .dp-q button{height:34px;border:1px solid #CBD5E1;border-radius:8px;background:#fff;cursor:pointer;font:inherit;font-size:13px;color:#243746}
 .dp-q button:hover,.dp-cur button:hover{background:#EAF2F5;border-color:#164A5B;color:#164A5B}
 .dpop .dp-in{height:38px!important;font-size:14px}
+.wa-sent{color:#168568;font-size:12.5px;font-weight:600;margin-top:2px}

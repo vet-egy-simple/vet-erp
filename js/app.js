@@ -197,7 +197,8 @@ async function publicInvoice(tokens) {
   $('#pubp').onclick = () => { let ps = $('#page-size'); if (!ps) { ps = document.createElement('style'); ps.id = 'page-size'; document.head.append(ps); } ps.textContent = '@page{size:A4 portrait;margin:0}'; window.print(); };
 }
 async function boot() {
-  if (location.hash.startsWith('#inv/')) return publicInvoice(location.hash.slice(5).split(',').filter(Boolean).slice(0, 10));
+  // اللينكات القديمة (#inv/...) بتتحول لصفحة الفاتورة المستقلة، فالعميل عمره ما يشوف البرنامج
+  if (location.hash.startsWith('#inv/')) return location.replace('f/?t=' + location.hash.slice(5));
   const { data: { session } } = await sb.auth.getSession();
   if (!session) return renderLogin();
   const me = await q(sb.from('profiles').select('*').eq('id', session.user.id).maybeSingle());
@@ -1071,6 +1072,9 @@ async function invoicePdfLink(list, fname = 'invoice.pdf') {
   return sb.storage.from('invoice-pdf').getPublicUrl(path).data.publicUrl;
 }
 const waUrl = (ph, text) => (matchMedia('(pointer:coarse)').matches ? `https://api.whatsapp.com/send?phone=${ph}&text=` : `https://web.whatsapp.com/send?phone=${ph}&text=`) + encodeURIComponent(text);
+// لينك الفاتورة للعميل: صفحة مستقلة (f/) مفيهاش أي حاجة من البرنامج
+const invLink = tk => new URL('f/?t=' + tk.map(t => t.token).join(','), location.origin + location.pathname.replace(/[^/]*$/, '')).href;
+const okMobile = d => /^201[0125]\d{8}$/.test(d);
 const waPhone = p => { let d = String(p || '').replace(/[^\d]/g, ''); if (d.startsWith('00')) d = d.slice(2); if (d.startsWith('0')) d = '2' + d; if (d.length === 10 && d.startsWith('1')) d = '20' + d; return d.length >= 11 ? d : ''; };
 SCREENS.wa = async (el) => {
   const d = sessionStorage.waDate || today();
@@ -1115,18 +1119,29 @@ ${C.COMPLAINTS || ''}`; };
     <div class="alert alert-info" style="margin-bottom:12px">دوسة واحدة: الشات بيفتح والرسالة فيها لينك الفاتورة. العميل يدوس عليه تفتحله الفاتورة بنفس شكل الطباعة، ويقدر يحفظها PDF. اللينك شغال على طول ومش بياخد مساحة، وأي تعديل معتمد على الفاتورة بيظهر فيه. العميل اللي ملوش رقم: بيفتح الواتس وانت تختار الشات.</div>
     <div class="page-section">${groups.length ? `<label style="display:flex;gap:6px;align-items:center;margin-bottom:10px"><input type="checkbox" id="wl" ${sessionStorage.waLeft === '1' ? 'checked' : ''}> اللي لسه متبعتلهمش بس</label><div class="wa-list">
       ${groups.map((g, k) => { const ph = waPhone(g.c.phone), done = sent(g);
-        return `<div class="wa-card ${done ? 'done' : ''}" data-k="${k}"><div class="wa-h"><b>${esc(g.c.name)}</b>${done ? badge('approved', 'اتبعت') : ''}</div>
+        const si = g.invs.find(i => i.wa_sent_at), hasLink = g.invs.some(i => i.share_token);
+        return `<div class="wa-card ${done ? 'done' : ''}" data-k="${k}"><div class="wa-h"><b>${esc(g.c.name)}</b>${done ? badge('approved', 'اتبعتت') : ''}</div>
+          ${si ? `<div class="wa-sent">✓ اتبعتت ${esc(tm(si.wa_sent_at))}${si.wa_sent_by ? ' · ' + esc(uname(si.wa_sent_by) || '') : ''} على <span dir="ltr">${esc(g.c.phone || 'شات اتختار بالإيد')}</span></div>` : ''}
           <div class="muted">${g.invs.map(i => 'فاتورة ' + (i.invoice_no || i.id)).join('، ')} · ${money(g.invs.reduce((t, i) => t + net(i), 0))} ج · <span dir="ltr">${esc(g.c.phone || 'مفيش رقم')}</span></div>
-          <div class="btn-row" style="margin-top:8px">${ph ? `<button class="btn btn-success btn-sm" data-send="${k}">${ico('phone')} ابعت الفاتورة على رقمه</button>` : `<button class="btn btn-success btn-sm" data-send="${k}">${ico('phone')} ابعت اللينك (اختار الشات)</button>`}
-          <button class="btn btn-ghost btn-sm" data-show="${k}">شوف الرسالة</button></div></div>`; }).join('')}</div>`
+          ${ph && !okMobile(ph) ? `<div class="text-danger" style="font-size:12.5px">⚠ الرقم شكله غلط، راجعه في بيانات العميل</div>` : ''}${!ph ? `<div class="text-danger" style="font-size:12.5px">⚠ العميل ملوش رقم: سجّل رقمه الأول عشان الفاتورة متروحش لحد غلط</div>` : ''}
+          <div class="btn-row" style="margin-top:8px"><button class="btn btn-success btn-sm" data-send="${k}">${ico('phone')} ${done ? 'ابعت تاني' : 'ابعت الفاتورة على رقمه'}</button>
+          <button class="btn btn-ghost btn-sm" data-show="${k}">شوف الرسالة</button>${hasLink ? `<button class="btn btn-ghost btn-sm text-danger" data-revoke="${k}" title="لو اللينك اتبعت لحد غلط: يبطل فورًا وتقدر تبعت لينك جديد">إلغاء اللينك</button>` : ''}</div></div>`; }).join('')}</div>`
       : empty('مفيش فواتير اتعتمدت اليوم ده', '', 'phone')}</div>`;
   $('#wd').onchange = e => { sessionStorage.waDate = e.target.value; route(); };
   const filt = () => { const on = $('#wl')?.checked; sessionStorage.waLeft = on ? '1' : '0'; $$('.wa-card', el).forEach(c => c.hidden = on && c.classList.contains('done')); };
   if ($('#wl')) { $('#wl').onchange = filt; filt(); }
   el.onclick = async e => {
     const sh = e.target.closest('[data-show]'); if (sh) return modal({ title: 'الرسالة', body: `<pre style="white-space:pre-wrap;font-family:inherit;margin:0">${esc(msg(groups[+sh.dataset.show]))}</pre>` });
+    const rv = e.target.closest('[data-revoke]');
+    if (rv) { const g = groups[+rv.dataset.revoke];
+      const r = await ask('إلغاء لينك الفاتورة', `اللينك اللي اتبعت لـ <b>${esc(g.c.name)}</b> هيبطل فورًا (اللي يفتحه هيلاقي «اللينك مش شغال»)، والفاتورة هترجع «لسه متبعتتش» عشان تبعتها تاني بلينك جديد. اكتب السبب:`, { ok: 'ألغي اللينك', danger: true, input: 'مثلًا: اتبعت لعميل غلط' });
+      if (!r) return; await q(sb.rpc('revoke_share_links', { p_ids: g.invs.map(i => i.id), p_reason: r })); toast('اللينك اتلغى'); return route(); }
     const a = e.target.closest('[data-send]'); if (!a) return;
     const g = groups[+a.dataset.send], ph = waPhone(g.c.phone);
+    if (!ph) return modal({ title: 'العميل ملوش رقم', body: `<p><b>${esc(g.c.name)}</b> ملوش رقم تليفون متسجل.</p><p>عشان الفاتورة متروحش لحد غلط، الإرسال بيكون على رقم العميل المتسجل بس. ضيف رقمه من «البيانات الأساسية ← العملاء» وارجع ابعت.</p>` });
+    if (!okMobile(ph) && !(await ask('الرقم شكله غلط', `رقم <b>${esc(g.c.name)}</b> المتسجل <b dir="ltr">${esc(g.c.phone)}</b> مش شكل رقم موبايل مصري (11 رقم يبدأ بـ 01). تبعت عليه برضه؟`, { ok: 'ابعت برضه' }))) return;
+    const prevSent = g.invs.find(i => i.wa_sent_at);
+    if (prevSent && !(await ask('اتبعتت قبل كده', `فواتير <b>${esc(g.c.name)}</b> اتبعتت الساعة ${esc(tm(prevSent.wa_sent_at))}${prevSent.wa_sent_by ? ' من ' + esc(uname(prevSent.wa_sent_by) || '') : ''}. تبعتها تاني؟`, { ok: 'ابعت تاني' }))) return;
     const markSent = async () => { try { await q(sb.rpc('mark_wa_sent', { p_ids: g.invs.map(i => i.id) })); g.invs.forEach(i => i.wa_sent_at = new Date().toISOString()); } catch (err) { console.warn(err); }
       const card = a.closest('.wa-card'); card.classList.add('done'); if (!card.querySelector('.status-badge')) card.querySelector('.wa-h').insertAdjacentHTML('beforeend', badge('approved', 'اتبعت')); };
     if (false && !ph && share) {   // (قديم) ملف PDF مرفق عن طريق قايمة المشاركة
@@ -1154,10 +1169,11 @@ ${C.COMPLAINTS || ''}`; };
     { const w = window.open('', '_blank');
       try { a.disabled = true; a.textContent = 'بجهّز اللينك...';
         const tk = await q(sb.rpc('invoice_share_tokens', { p_ids: g.invs.map(i => i.id) }));
-        const link = location.origin + location.pathname + '#inv/' + tk.map(t => t.token).join(',');
-        const url = ph ? waUrl(ph, msgShort(g, link)) : (matchMedia('(pointer:coarse)').matches ? 'https://api.whatsapp.com/send?text=' : 'https://web.whatsapp.com/send?text=') + encodeURIComponent(msgShort(g, link));
+        const link = invLink(tk);
+        const url = waUrl(ph, msgShort(g, link));
         if (w) w.location.href = url; else location.href = url;
-        a.disabled = false; a.innerHTML = `${ico('phone')} ابعت تاني`; return markSent();
+        a.disabled = false; a.innerHTML = `${ico('phone')} ابعت تاني`; await markSent();
+        const nx = [...$$('.wa-card:not(.done) [data-send]', el)][0]; if (nx) { nx.scrollIntoView({ block: 'center', behavior: 'smooth' }); nx.focus(); } return;
       } catch (err) { w?.close(); a.disabled = false; a.innerHTML = `${ico('phone')} ابعت الفاتورة`; return toast(err.message || String(err), 'err'); } }
     const fname = `invoice-${g.invs.map(i => i.invoice_no || i.id).join('-')}.pdf`;
     const w = window.open('', '_blank');   // بنفتح التاب فورًا عشان المتصفح ميمنعهوش، وبعدين نوديه للواتس
