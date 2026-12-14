@@ -132,13 +132,19 @@ function saveRefsCache() {
   try {
     const strip = canMoney() ? (x => x) : (({ wholesale_price, cost, ...r }) => r);
     localStorage[REFS_KEY()] = JSON.stringify({ at: Date.now(), products: S.products.map(strip), customers: S.customers, people: S.people, profiles: S.profiles,
-      stock: [...S.stock.values()], suppliers: S.suppliers || null, accounts: S.accounts || null });
+      stock: [...S.stock.values()], suppliers: S.suppliers || null, accounts: S.accounts || null, balances: canMoney() ? S.balances || null : null });
     localStorage.offMe = JSON.stringify(S.me);
   } catch (e) { console.warn('cache', e); }
 }
+// أثر العملية اللي اتحفظت على الجهاز على النسخة المحلية (المخزون والرصيد)، لحد ما النت يرجع ويتحدث كل حاجة من الحسابات
+function localEffect({ stock = [], customer = null, delta = 0 } = {}) {
+  stock.forEach(([pid, qty, reserveOnly]) => { const x = S.stock.get(pid); if (!x) return; x.available = Number(x.available || 0) - qty; if (!reserveOnly) x.on_hand = Number(x.on_hand || 0) - qty; else x.reserved = Number(x.reserved || 0) + qty; });
+  if (customer && S.balances) S.balances[customer] = Number(S.balances[customer] || 0) + delta;
+  saveRefsCache();
+}
 function loadRefsCache() {
   const c = JSON.parse(localStorage[REFS_KEY()] || 'null'); if (!c) return false;
-  Object.assign(S, { products: c.products, customers: c.customers, people: c.people, profiles: c.profiles, suppliers: c.suppliers, accounts: c.accounts, refsAt: c.at });
+  Object.assign(S, { products: c.products, customers: c.customers, people: c.people, profiles: c.profiles, suppliers: c.suppliers, accounts: c.accounts, balances: c.balances || {}, refsAt: c.at });
   S.stock = new Map(c.stock.map(x => [x.product_id, x])); return true;
 }
 function modal({ title, body, foot = '', wide = false }, onMount) {
@@ -204,7 +210,9 @@ async function loadRefsLive() {
   S.stock = new Map(stock.map(s => [s.product_id, s]));
   if (['manager', 'accountant', 'warehouse', 'gm'].includes(S.me.role))
     S.suppliers = await q(sb.from('suppliers').select('*').order('name'));
-  if (canMoney()) { const r = await sb.from('accounts').select('*').order('id'); S.accounts = r.error ? [] : r.data; }
+  if (canMoney()) { const r = await sb.from('accounts').select('*').order('id'); S.accounts = r.error ? [] : r.data;
+    const b = await sb.from('v_customer_balance').select('customer_id,balance'); if (b.error) throw b.error;
+    S.balances = Object.fromEntries(b.data.map(x => [x.customer_id, Number(x.balance)])); }
 }
 function stockState(s, staleDays = 30) {
   if (!s) return ['out', 'مش متاح'];
@@ -652,7 +660,10 @@ async function fetchInvoices(ids) {
 }
 async function balanceOf(customerId) {
   if (!canMoney()) return null;
+  const local = () => S.balances && customerId in S.balances ? S.balances[customerId] : null;
+  if (!navigator.onLine) return local();
   const r = await sb.from('v_customer_balance').select('balance').eq('customer_id', customerId).maybeSingle();
+  if (r.error && isNetErr(r.error)) return local();
   return r.data ? Number(r.data.balance) : null;
 }
 
@@ -691,7 +702,7 @@ async function quickPay(customerId, after) {
       if (!c || !(a > 0)) return toast('اختار العميل واكتب المبلغ', 'err');
       await busy(btn, async () => {
         const r = await submitOrQueue({ type: 'insert', table: 'customer_payments', row: { customer_id: c.id, amount: a, kind: 'payment', account_id: +$('#qm', m).value || null, collector_id: $('#qco', m).value ? +$('#qco', m).value : null, notes: $('#qn', m).value || null } }, `سداد ${money(a)} ج من ${c.name}`);
-        if (r.queued) { close(); return; }
+        if (r.queued) { localEffect({ customer: c.id, delta: -a }); close(); after?.(); return; }
         const [row] = r.data || [];
         toast('اتسجل السداد'); close(); after?.(); if (!row) return;
         if (pr) printVoucher({ kind: 'in', no: 'ق-' + row.id, date: row.pay_date, party: c.name, amount: a, statement: 'سداد من الحساب' + (accName(row.account_id) ? ' · في ' + accName(row.account_id) : ''), method: row.method, notes: row.notes });
@@ -887,7 +898,7 @@ SCREENS.invoice = async (el) => {
       let newId = null;
       if (!editId) {
         const r = await submitOrQueue({ type: 'rpc', name: 'create_warehouse_invoice', args: { p } }, `فاتورة مخزن: ${c ? c.name : p.customer.name} (${p.lines.length} صنف)`);
-        if (r.queued) { delete localStorage[DK]; S.dirty = false; if (printIt) toast('الطباعة هتبقى متاحة بعد ما الفاتورة تترفع', 'warn'); return SCREENS.invoice(el); }
+        if (r.queued) { localEffect({ stock: p.lines.map(l => [l.product_id, l.qty, true]) }); delete localStorage[DK]; S.dirty = false; if (printIt) toast('الطباعة هتبقى متاحة بعد ما الفاتورة تترفع', 'warn'); return SCREENS.invoice(el); }
         newId = r.data;
       }
       const id = editId ? await q(sb.rpc('update_warehouse_invoice', { p_id: editId, p })) : null;
@@ -1973,15 +1984,19 @@ async function reviewInvoices({ date = today(), driver = '', startId = null, onD
 
 // ---------- المحاسب: اعتماد الفواتير ----------
 SCREENS.approve = async (el) => {
-  const [invs, bks] = await Promise.all([
-    q(sb.from('invoices').select('*').eq('status', 'pending').order('id')),
-    q(sb.from('bookings').select('*').eq('status', 'open').lte('booking_date', addDays(today(), 1)).order('id')),
+  // من غير نت: آخر نسخة من الفواتير المستنية، ومن غير اللي اتعتمدت على الجهاز ده ومستنية الرفع
+  const doneHere = new Set((await queueAll().catch(() => [])).filter(x => x.op?.name === 'approve_invoice').flatMap(x => [x.op.args.p.id, ...(x.op.args.p.merge_ids || [])]).filter(Boolean));
+  const [invs0, bks] = await Promise.all([
+    qCached('approve_invs', sb.from('invoices').select('*').eq('status', 'pending').order('id')),
+    qCached('approve_bks', sb.from('bookings').select('*').eq('status', 'open').lte('booking_date', addDays(today(), 1)).order('id')),
   ]);
-  const ids = invs.map(i => i.id);
+  const invs = invs0.filter(i => !doneHere.has(i.id));
+  const ids = invs0.map(i => i.id);
   const [il, bl] = await Promise.all([
-    ids.length ? q(sb.from('invoice_lines').select('*').in('invoice_id', ids).eq('active', true).order('id')) : [],
-    bks.length ? q(sb.from('booking_lines').select('*').in('booking_id', bks.map(b => b.id))) : [],
+    ids.length ? qCached('approve_lines', sb.from('invoice_lines').select('*').in('invoice_id', ids).eq('active', true).order('id')) : [],
+    bks.length ? qCached('approve_blines', sb.from('booking_lines').select('*').in('booking_id', bks.map(b => b.id))) : [],
   ]);
+  if (!navigator.onLine) toast('مفيش نت: الفواتير المستنية من آخر نسخة على الجهاز، والاعتماد هيتحفظ ويترفع لما النت يرجع', 'warn');
   const E = { id: null, customer_id: null, driver_id: null, lines: [], merge_ids: [], booking_ids: [], discount: 0, notes: '', sale_type: 'جملة', paid: 0, pay_account: defAccount() };
   const priceFor = p => Number(E.sale_type === 'قطاعي' && Number(p?.retail_price) > 0 ? p.retail_price : p?.sale_price || 0);
   let tab = 'inv', bal = null;
@@ -2260,7 +2275,16 @@ SCREENS.approve = async (el) => {
     if (!(await ask(W.length ? 'راجع قبل الاعتماد' : 'اعتماد الفاتورة', `العميل: <b>${esc(icname(E))}</b><br>${E.lines.length} صنف · الصافي <b class="num">${money(net)}</b> جنيه${E.paid ? `<br>المدفوع <b class="num">${money(E.paid)}</b> (في ${esc(accName(E.pay_account))}) · المتبقي <b class="num">${money(net - E.paid)}</b>` : ''}${low.length ? `<br><span class="text-danger">في ${low.length} صنف سعره أقل من سعر البيع العادي.</span>` : ''}${W.length ? `<div class="alert alert-warn" style="margin:10px 0 0"><b>⚠ خد بالك:</b><ul style="margin:4px 0 0;padding-inline-start:18px">${W.map(w => `<li>${w}</li>`).join('')}</ul></div>` : ''}<br>بعد الاعتماد المخزون والمديونية هيتحدثوا.`, { ok: W.length ? (printIt ? 'راجعت، اعتمد واطبع' : 'راجعت، اعتمد') : (printIt ? 'اعتماد وطباعة' : 'اعتماد') }))) return;
     await busy(btn, async () => {
       const prev = await balanceOf(E.customer_id);
-      const r = await q(sb.rpc('approve_invoice', { p: { ...E, approver_name: $('#ea').value } }));
+      const P = { ...E, lines: E.lines.map(l => ({ ...l })), approver_name: $('#ea').value, offline_day: today(), offline_at: new Date().toISOString() };
+      const q1 = await submitOrQueue({ type: 'rpc', name: 'approve_invoice', args: { p: P } }, `اعتماد فاتورة ${icname(E)} · ${money(net)} ج${E.paid ? ` · مدفوع ${money(E.paid)}` : ''}`);
+      if (q1.queued) {
+        // المخزون كان محجوز لفواتير المخزن؛ الفاتورة الجديدة بتنقص المتاح
+        localEffect({ stock: E.lines.filter(l => !l._src).map(l => [l.product_id, l.qty]), customer: E.customer_id, delta: net - Number(E.paid || 0) });
+        S.dirty = false; localStorage.removeItem(DK);
+        if (printIt) toast('الطباعة ورقم الفاتورة هيبقوا متاحين أول ما تترفع', 'warn');
+        return SCREENS.approve(el);
+      }
+      const r = q1.data;
       toast(`اتعتمدت فاتورة رقم ${r.invoice_no}`); S.dirty = false; localStorage.removeItem(DK);
       await loadRefs();
       if (printIt) { const [x] = await fetchInvoices([r.id]); x.prevBalance = prev; printInvoices([x]); }
@@ -2543,7 +2567,7 @@ SCREENS.payments = async (el) => {
     if (!c || !(a > 0)) return toast('اختار العميل واكتب المبلغ', 'err');
     await busy(e.currentTarget, async () => {
       const r = await submitOrQueue({ type: 'insert', table: 'customer_payments', row: { customer_id: c.id, amount: a, kind: $('#pk').value, collector_id: $('#pco').value || null, pay_date: $('#pd').value, notes: $('#pn').value, account_id: $('#pk').value === 'payment' ? +$('#pm').value || null : null } }, `${$('#pk').value === 'discount' ? 'خصم' : 'تحصيل'} ${money(a)} ج من ${c.name}`);
-      if (r.queued) return SCREENS.payments(el);
+      if (r.queued) { localEffect({ customer: c.id, delta: -a }); return SCREENS.payments(el); }
       toast('اتسجل'); SCREENS.payments(el);
     });
   };
@@ -2564,14 +2588,16 @@ SCREENS.payments = async (el) => {
 
 // ---------- الأرصدة وكشف الحساب ----------
 SCREENS.balances = async (el) => {
-  const [cb, sbal, cpl, spl] = await Promise.all([q(sb.from('v_customer_balance').select('*')), q(sb.from('v_supplier_balance').select('*')),
-    q(sb.from('customer_payments').select('customer_id,pay_date').eq('status', 'posted').order('pay_date', { ascending: false }).limit(3000)),
-    q(sb.from('invoices').select('customer_id,biz_date').eq('status', 'approved').order('biz_date', { ascending: false }).limit(3000))]);
+  const [cb0, sbal, cpl, spl] = await Promise.all([qCached('bal_c', sb.from('v_customer_balance').select('*')), qCached('bal_s', sb.from('v_supplier_balance').select('*')),
+    qCached('bal_cp', sb.from('customer_payments').select('customer_id,pay_date').eq('status', 'posted').order('pay_date', { ascending: false }).limit(3000)),
+    qCached('bal_inv', sb.from('invoices').select('customer_id,biz_date').eq('status', 'approved').order('biz_date', { ascending: false }).limit(3000))]);
+  // من غير نت: آخر نسخة + أثر العمليات اللي على الجهاز
+  const off = !navigator.onLine, cb = off && S.balances ? cb0.map(x => x.customer_id in S.balances ? { ...x, balance: S.balances[x.customer_id] } : x) : cb0;
   const lastMove = id => [cpl.find(x => x.customer_id === id)?.pay_date, spl.find(x => x.customer_id === id)?.biz_date].filter(Boolean).sort().pop();
   const sum = a => a.reduce((t, x) => t + Number(x.balance), 0);
   let tab = 'c', term = '', hideZero = true, sortK = 'balance', dir = -1;
   const NP = netParties(cb, sbal);
-  el.innerHTML = `<div class="stats"><div class="stat-card accent click" data-tab="c"><span class="lb">كل اللي لينا</span><span class="v">${money(sum(NP.owed))}</span><span class="d">${NP.owed.length} طرف عليهم فلوس (بعد المقاصة)</span></div>
+  el.innerHTML = (off ? `<div class="alert alert-warn">📴 مفيش نت: الأرصدة دي من آخر نسخة على الجهاز (آخر تحديث ${dt(new Date(S.refsAt || Date.now()).toISOString())}) ومعاها العمليات اللي اتعملت من غير نت.</div>` : '') + `<div class="stats"><div class="stat-card accent click" data-tab="c"><span class="lb">كل اللي لينا</span><span class="v">${money(sum(NP.owed))}</span><span class="d">${NP.owed.length} طرف عليهم فلوس (بعد المقاصة)</span></div>
     <div class="stat-card click" data-tab="s"><span class="lb">كل اللي علينا</span><span class="v text-danger">${money(sum(NP.weOwe))}</span><span class="d">${NP.weOwe.length} طرف</span></div></div>
     <div class="page-section"><div class="row" style="align-items:center"><div class="chips" style="margin:0;flex:0 0 auto"><button class="chip" data-tab="c">العملاء</button><button class="chip" data-tab="s">الموردين</button></div>
       <div class="search-box" style="flex:2">${ico('search')}<input id="bq" placeholder="بحث بالاسم" style="padding-inline-start:40px"></div>
