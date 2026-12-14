@@ -1,5 +1,5 @@
 // برنامج الحسابات والمخزن - الشركة البيطرية
-import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
+import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/+esm';
 
 const C = window.VET_CONFIG;
 const sb = createClient(C.SUPABASE_URL, C.SUPABASE_ANON_KEY);
