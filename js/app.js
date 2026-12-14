@@ -1807,6 +1807,7 @@ SCREENS.approve = async (el) => {
         <div class="form-group"><label class="req">المحاسب</label>${S.me.role === 'accountant' ? `<input id="ea" value="${esc(S.me.full_name)}" readonly title="الفاتورة بتتسجل باسمك تلقائي">` : `<select id="ea"><option value="">—</option>${accts.map(a => `<option ${defAcct === a.name ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select>`}</div></div>
       <div class="search-box" style="margin-bottom:6px">${ico('search')}<input id="ep" placeholder="أضف صنف: اكتب أي جزء من الاسم، ↑↓ واختار بـ Enter (F2)" style="padding-inline-start:40px"></div>
       <div class="chips" id="etop" style="margin:0 0 10px"></div>
+      <div class="bird-wrap"><button class="bird-tg" id="bgt" type="button"></button><div id="bgrid"></div></div>
       <div id="el"></div>
       <div class="cols-2" style="margin-top:12px"><div><div class="form-group"><label>ملاحظات</label><textarea id="en" rows="3"></textarea></div></div>
         <div class="summary" style="margin:0"><div class="r"><span class="muted">الإجمالي</span><b class="num" id="esub">0</b></div><div class="r"><span class="muted">الخصم (F6)</span><input id="edi" type="number" min="0" value="0"></div>
@@ -1876,20 +1877,60 @@ SCREENS.approve = async (el) => {
     const taken = [E.id, ...E.merge_ids].filter(Boolean);
     $('#walert').innerHTML = (taken.length ? `<div class="taken-bar">${taken.map(x => `<span class="taken" draggable="true" data-back-drag="${x}">فاتورة مخزن #${x} · ${esc(cname(invs.find(i => i.id === x)?.customer_id))}<button class="btn btn-ghost btn-sm" data-back="${x}" title="ترجع لقايمة فواتير المخزن زي ما كانت">↩ رجّعها للقايمة</button></span>`).join('')}</div>` : '')
       + (al.length ? `<div class="alert alert-info">${al.join(' · ')}</div>` : '') + (notesW.length ? `<div class="alert alert-warn">ملاحظات المخزن: ${notesW.join(' - ')}</div>` : '');
-    $('#el').innerHTML = E.lines.length ? table('<th>م</th><th>الصنف</th><th class="n">المطلوب</th><th>المعتمد</th><th>السعر</th><th class="n">الإجمالي</th><th></th>', E.lines.map((l, i) => {
+    drawBirds();
+    const oth = E.lines.map((l, i) => [l, i]).filter(([l]) => !isBird(l));
+    $('#el').innerHTML = oth.length ? table('<th>م</th><th>الصنف</th><th class="n">المطلوب</th><th>المعتمد</th><th>السعر</th><th class="n">الإجمالي</th><th></th>', oth.map(([l, i], n) => {
       const o = orig.get(l), sp = Number(prod(l.product_id)?.sale_price || 0);
       const qc = o && o.qty !== l.qty, pc = (o ? o.price : sp) !== l.price, low = l.price < sp;
       const lp = LP.get(l.product_id), av = S.stock.get(l.product_id)?.available;
-      return `<tr><td class="idx">${i + 1}</td><td>${esc(prod(l.product_id)?.name)}${low ? `<br><small class="text-danger">أقل من سعر البيع العادي (${money(sp)})</small>` : ''}${lp ? `<br><small class="muted">آخر سعر للعميل ده: ${lp.price !== l.price ? `<a href="javascript:void 0" data-lp="${i}" title="دوس عشان تاخده">${money(lp.price)}</a>` : `<b>${money(lp.price)}</b>`}${lp.d ? ` (${lp.d})` : ""}</small>` : ''}${av != null && l.qty > av ? `<br><small class="text-danger">المتاح في المخزن ${fmt(av)} بس</small>` : ''}</td>
+      return `<tr><td class="idx">${n + 1}</td><td>${esc(prod(l.product_id)?.name)}${low ? `<br><small class="text-danger">أقل من سعر البيع العادي (${money(sp)})</small>` : ''}${lp ? `<br><small class="muted">آخر سعر للعميل ده: ${lp.price !== l.price ? `<a href="javascript:void 0" data-lp="${i}" title="دوس عشان تاخده">${money(lp.price)}</a>` : `<b>${money(lp.price)}</b>`}${lp.d ? ` (${lp.d})` : ""}</small>` : ''}${av != null && l.qty > av ? `<br><small class="text-danger">المتاح في المخزن ${fmt(av)} بس</small>` : ''}</td>
         <td class="n faint">${o ? fmt(o.qty) : '—'}</td><td class="${qc ? 'changed' : ''}" style="width:110px"><input type="number" data-f="qty" data-i="${i}" value="${l.qty}"></td>
         <td class="${pc ? 'changed' : ''}" style="width:120px"><input type="number" data-f="price" data-i="${i}" value="${l.price}"></td>
         <td class="n">${money(l.qty * l.price)}</td><td style="width:40px"><button class="icon-btn" data-del="${i}">${ico('x')}</button></td></tr>`; }).join(''), { max: false })
-      : empty('الفاتورة فاضية', 'اختار فاتورة من المخزن من القائمة، أو ضيف أصناف بالبحث', 'file');
+      : (E.lines.length ? '' : empty('الأدوية والمستلزمات', 'الكتاكيت اكتبها في الجدول اللي فوق، والباقي ضيفه بالبحث أو اسحب فاتورة من المخزن', 'file'));
     totals(); drawQ();
     S.dirty = E.lines.length > 0;
     saveDraft();
     if (wantFocus) { const w = wantFocus; wantFocus = null; (w === 'ep' ? $('#ep') : $(`#el input[data-f="${w.f}"][data-i="${w.i}"]`))?.select?.(); if (w === 'ep') $('#ep').focus(); }
   };
+  // جدول الكتاكيت: كل الأصناف مكتوبة تحت بعض جاهزة (زي شاشة البرنامج القديم)، والمحاسب يكتب الكمية ويتحرك بالأسهم
+  const isBird = l => prod(l.product_id)?.kind === 'طيور';
+  const bLine = id => E.lines.find(l => l.product_id === id);
+  const bPrice = new Map(); // سعر اتكتب لصنف لسه ملوش كمية
+  let bOpen = localStorage.birdGrid !== '0';
+  const bInfo = () => { const u = E.lines.filter(isBird); return u.length ? `${u.length} صنف · ${fmt(u.reduce((a, x) => a + Number(x.qty || 0), 0))} عدد · ${money(linesTotal(u))} ج` : 'اكتب الكمية قصاد الصنف، و↑↓ أو Enter للصنف اللي تحته'; };
+  function drawBirds() {
+    const box = $('#bgrid'), bl = birdList(); if (!box) return;
+    $('#bgt').innerHTML = `${bOpen ? '▾' : '◂'} الكتاكيت والطيور <small class="muted">${bInfo()}</small>`;
+    box.hidden = !bOpen || !bl.length; if (box.hidden) return;
+    if (box.contains(document.activeElement) && box.firstChild) return updBirds();
+    box.innerHTML = `<table class="data-table bird-grid"><thead><tr><th>الصنف</th><th>الكمية</th><th>السعر</th><th class="n">الإجمالي</th></tr></thead><tbody>${bl.map(p => {
+      const l = bLine(p.id), pr = l ? l.price : (bPrice.get(p.id) ?? priceFor(p));
+      return `<tr data-b="${p.id}" class="${l ? 'on' : ''}"><td>${esc(p.name)}</td><td><input type="number" min="0" inputmode="numeric" data-bq="${p.id}" value="${l ? l.qty : ''}" placeholder="—"></td>
+        <td><input type="number" min="0" inputmode="decimal" data-bp="${p.id}" value="${pr || ''}" class="${pr < Number(p.sale_price || 0) ? 'low' : ''}" title="${pr < Number(p.sale_price || 0) ? 'أقل من سعر البيع العادي ' + money(p.sale_price) : ''}"></td><td class="n" data-bt="${p.id}">${l ? money(l.qty * l.price) : ''}</td></tr>`; }).join('')}</tbody></table>`;
+  }
+  function updBirds() { birdList().forEach(p => { const l = bLine(p.id), tr = $(`#bgrid tr[data-b="${p.id}"]`); if (!tr) return;
+    tr.classList.toggle('on', !!l); $(`[data-bt="${p.id}"]`, tr).textContent = l ? money(l.qty * l.price) : ''; }); const s = $('#bgt small'); if (s) s.textContent = bInfo(); }
+  const setBird = (id, f, v) => {
+    let l = bLine(id);
+    if (f === 'qty') {
+      if (v > 0) { if (l) l.qty = v; else E.lines.push({ product_id: id, qty: v, price: bPrice.get(id) ?? priceFor(prod(id)) }); }
+      else if (l) E.lines.splice(E.lines.indexOf(l), 1);
+    } else { bPrice.set(id, v); if (l) l.price = v; const sp = Number(prod(id)?.sale_price || 0), i = $(`#bgrid [data-bp="${id}"]`); i?.classList.toggle('low', v < sp); if (i) i.title = v < sp ? 'أقل من سعر البيع العادي ' + money(sp) : ''; }
+    updBirds(); totals(); S.dirty = E.lines.length > 0; saveDraft();
+  };
+  setTimeout(() => {
+    const g = $('#bgrid'); if (!g) return;
+    $('#bgt').onclick = () => { bOpen = !bOpen; localStorage.birdGrid = bOpen ? '1' : '0'; drawBirds(); if (bOpen) $('#bgrid input')?.focus(); };
+    g.addEventListener('input', e => { const t = e.target, v = Number(t.value) || 0; if (t.dataset.bq) setBird(+t.dataset.bq, 'qty', v); else if (t.dataset.bp) setBird(+t.dataset.bp, 'price', v); });
+    g.addEventListener('focusin', e => e.target.select?.());
+    g.addEventListener('focusout', () => setTimeout(() => { if (!g.contains(document.activeElement)) drawE(); }));
+    gridNav(g, { enter: false });
+    // Enter زي الإكسل: ينزل للصنف اللي تحته في نفس العمود، وبعد آخر صنف يروح لبحث الأدوية
+    g.addEventListener('keydown', e => { if (e.key !== 'Enter' || !e.target.matches('input')) return; e.preventDefault();
+      const nx = e.target.closest('tr').nextElementSibling, col = e.target.dataset.bq != null ? 'bq' : 'bp';
+      const n = nx && $(`[data-${col}]`, nx); if (n) n.focus(); else $('#ep').focus(); });
+  });
   // مسودة تلقائية للفاتورة الجديدة (مش فواتير المخزن) عشان لو الصفحة اتقفلت
   const DK = 'accDraft_' + S.me.id;
   let wantFocus = null, LP = new Map();
@@ -1902,7 +1943,7 @@ SCREENS.approve = async (el) => {
     $('#ebal').innerHTML = bal != null ? `<span class="muted">رصيد العميل بعد الفاتورة</span><span class="num">${money(bal + sub - E.discount - E.paid)}</span>` : '';
   };
   const loadBal = async () => { bal = E.customer_id ? await balanceOf(E.customer_id) : null; totals(); };
-  const reset = () => { Object.assign(E, { id: null, customer_id: null, driver_id: null, lines: [], merge_ids: [], booking_ids: [], discount: 0, notes: '', sale_type: 'جملة', paid: 0, pay_account: defAccount() }); orig.clear(); bal = null; LP = new Map(); localStorage.removeItem(DK); };
+  const reset = () => { Object.assign(E, { id: null, customer_id: null, driver_id: null, lines: [], merge_ids: [], booking_ids: [], discount: 0, notes: '', sale_type: 'جملة', paid: 0, pay_account: defAccount() }); orig.clear(); bPrice.clear(); bal = null; LP = new Map(); localStorage.removeItem(DK); };
   const take = async (t, id) => {
     if (t === 'inv') {
       const inv = invs.find(i => i.id === id); const ls = il.filter(l => l.invoice_id === id);
@@ -1963,7 +2004,8 @@ SCREENS.approve = async (el) => {
   $('#est').onchange = e => { E.sale_type = e.target.value; E.lines.forEach(l => l.price = priceFor(prod(l.product_id))); drawE(); toast(`الأسعار اتحسبت ${E.sale_type}`); };
   $('#eqp').onclick = () => quickPay(E.customer_id, () => loadBal());
   $('#erv').onclick = () => reviewInvoices({ date: today(), onDone: () => { if (tab === 'pay') drawPay(); } });
-  const addProd = p => { const ex = E.lines.findIndex(l => l.product_id === p.id && !l._src);
+  const addProd = p => { if (p.kind === 'طيور' && document.getElementById('bgrid')) { if (!bOpen) { bOpen = true; localStorage.birdGrid = '1'; } document.getElementById('ep').value = ''; drawE(); const i = document.querySelector(`#bgrid [data-bq="${p.id}"]`); i?.scrollIntoView({ block: 'center' }); i?.focus(); return; }
+    const ex = E.lines.findIndex(l => l.product_id === p.id && !l._src);
     if (ex >= 0) { wantFocus = { f: 'qty', i: ex }; toast(`${p.name} موجود في الفاتورة، عدّل الكمية`, 'warn'); }
     else { E.lines.push({ product_id: p.id, qty: 1, price: priceFor(p) }); wantFocus = { f: 'qty', i: E.lines.length - 1 }; }
     if ((S.stock.get(p.id)?.available ?? 1) <= 0) toast(`${p.name}: مفيش كمية متاحة في المخزن`, 'warn');

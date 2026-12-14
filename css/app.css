@@ -504,3 +504,18 @@ html,body{overflow-x:hidden}
 .data-table.det tr.it td{background:#fff;font-size:13px;color:#333}
 .data-table.det tr.sub td{background:#EEF2F8;border-bottom:2px solid var(--primary)}
 .topbar b,.topbar small{white-space:nowrap}
+/* جدول الكتاكيت في اعتماد الفواتير (زي شاشة الإدخال القديمة) */
+.bird-wrap{margin:0 0 10px;border:1px solid #d5dbe6;border-radius:10px;overflow:hidden}
+.bird-tg{display:flex;gap:10px;align-items:center;width:100%;background:#eef2f8;border:0;padding:8px 12px;font:inherit;font-weight:700;color:var(--primary,#16264A);cursor:pointer;text-align:start;flex-wrap:wrap}
+.bird-tg small{font-weight:400}
+#bgrid{max-height:420px;overflow:auto}
+.bird-grid{margin:0}
+.bird-grid thead th{position:sticky;top:0;z-index:1}
+.bird-grid td{padding:2px 8px!important}
+.bird-grid td:first-child{white-space:nowrap;font-weight:600}
+.bird-grid input{width:100%;min-width:70px;max-width:130px;padding:2px 8px!important;height:30px!important;min-height:0!important}
+.bird-grid td{height:auto!important}
+.bird-grid tr.on td{background:#eaf6ee!important}
+.bird-grid input:focus{outline:2px solid #C8102E;outline-offset:-1px}
+.bird-grid input.low{border-color:#C8102E;color:#C8102E}
+@media(max-width:900px){#bgrid{max-height:none}.bird-grid input{min-width:60px;height:38px!important}.bird-grid td:first-child{white-space:normal}}
