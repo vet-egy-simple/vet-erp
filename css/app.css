@@ -678,3 +678,12 @@ html,body{overflow-x:hidden}
 .bird-grid input:focus{outline:0}
 .bird-grid input.low{border-color:var(--danger)!important;color:var(--danger)}
 @media(max-width:900px){#bgrid{max-height:none}.bird-grid input{min-width:60px;height:38px!important}.bird-grid td:first-child{white-space:normal}}
+/* اختيار التاريخ السريع */
+.dpop{position:absolute;z-index:80;background:#fff;border:1px solid #CBD5E1;border-radius:12px;box-shadow:0 10px 30px rgba(20,38,63,.18);padding:10px;display:flex;flex-direction:column;gap:8px}
+.dp-cur{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.dp-cur b{font-size:17px;color:#14263F;font-variant-numeric:tabular-nums}
+.dp-cur button{padding:0 10px;height:34px;font:inherit;font-size:13px;font-weight:700;border:1px solid #CBD5E1;border-radius:8px;background:#F0F5F8;cursor:pointer;color:#164A5B}
+.dp-q{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.dp-q button{height:34px;border:1px solid #CBD5E1;border-radius:8px;background:#fff;cursor:pointer;font:inherit;font-size:13px;color:#243746}
+.dp-q button:hover,.dp-cur button:hover{background:#EAF2F5;border-color:#164A5B;color:#164A5B}
+.dpop .dp-in{height:38px!important;font-size:14px}

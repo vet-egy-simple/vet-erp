@@ -310,7 +310,14 @@ async function switchUserDialog() {
 }
 
 async function indicators() {
-  if (!['warehouse', 'manager', 'accountant'].includes(S.me.role)) return;
+  if (!['warehouse', 'manager', 'accountant', 'bookings'].includes(S.me.role)) return;
+  const R = S.me.role, t0 = today() + 'T00:00:00+02:00';
+  const wantPrint = ['warehouse', 'bookings', 'manager'].includes(R), wantWa = ['accountant', 'manager'].includes(R);
+  const [unp, uns] = await Promise.all([
+    wantPrint ? sb.from('invoices').select('id', { count: 'exact', head: true }).eq('source', 'warehouse').neq('status', 'cancelled').gte('created_at', t0).is('printed_at', null) : { count: 0 },
+    wantWa ? sb.from('invoices').select('customer_id').eq('status', 'approved').eq('biz_date', today()).is('wa_sent_at', null) : { data: [] }]).catch(() => [{ count: 0 }, { data: [] }]);
+  const nUnp = unp.count || 0, nUns = new Set((uns.data || []).map(x => x.customer_id)).size;
+  remindDaily(nUnp, nUns);
   let low = 0, stale = 0;
   for (const s of S.stock.values()) { const [st] = stockState(s); if (st === 'low' || st === 'out' && s.min_qty > 0) low++; if (st === 'stale') stale++; }
   const [{ count: back }, pend, preq] = await Promise.all([
@@ -319,14 +326,73 @@ async function indicators() {
     isMgr() ? sb.from('price_requests').select('id', { count: 'exact', head: true }).eq('status', 'pending') : { count: 0 },
   ]);
   const el = $('#inds'); if (!el) return;
-  el.innerHTML = `<span class="inds">
-    <a class="ind d" href="#stock/low"><b>${low}</b><span>نواقص</span></a>
-    <a class="ind w" href="#stock/stale"><b>${stale}</b><span>رواكد</span></a>
+  const prRoute = ['today', 'bookings'].find(r => allRoutes().some(x => x[0] === r)) || 'history';
+  const remind = (nUnp ? `<a class="ind d" href="#${prRoute}" title="فواتير النهارده اللي لسه متطبعتش"><b>${nUnp}</b><span>متطبعتش</span></a>` : '')
+    + (nUns ? `<a class="ind d" href="#wa" title="عملاء النهارده اللي لسه متبعتلهمش الفواتير واتساب"><b>${nUns}</b><span>متبعتش</span></a>` : '');
+  el.innerHTML = `<span class="inds">${remind}
+    ${R === 'bookings' ? '' : `<a class="ind d" href="#stock/low"><b>${low}</b><span>نواقص</span></a>
+    <a class="ind w" href="#stock/stale"><b>${stale}</b><span>رواكد</span></a>`}
     ${S.me.role === 'warehouse' ? `<a class="ind i" href="#back"><b>${back || 0}</b><span>راجعلك</span></a>` : ''}</span>`;
   const setCnt = (k, n) => { const b = $(`[data-cnt="${k}"]`); if (b) { b.hidden = !n; b.textContent = n; } };
   setCnt('back', back); setCnt('approve', pend.count); setCnt('pricereq', preq.count);
 }
 
+// تذكير يومي: من الساعة 5 العصر، كل ساعة، لو لسه فيه فواتير متطبعتش أو متبعتتش واتساب
+function remindDaily(nUnp, nUns) {
+  const h = +new Date().toLocaleString('en-GB', { timeZone: 'Africa/Cairo', hour: '2-digit', hour12: false });
+  if (h < 17 || (!nUnp && !nUns)) return;
+  const k = 'remind_' + S.me.id, last = +localStorage[k] || 0; if (Date.now() - last < 3600e3) return;
+  localStorage[k] = Date.now();
+  const m = [nUnp ? `${nUnp} فاتورة لسه متطبعتش` : '', nUns ? `${nUns} عميل لسه متبعتلوش فواتير النهارده واتساب` : ''].filter(Boolean).join(' و');
+  setTimeout(() => toast('⏰ تذكير: ' + m, 'warn'), 600);
+}
+// للمدير: مين لسه مبعتش فواتير النهارده واتساب
+async function waWho() {
+  const box = $('#dash-wa'); if (!box) return;
+  try { const xs = await q(sb.from('invoices').select('customer_id,approver_name').eq('status', 'approved').eq('biz_date', today()).is('wa_sent_at', null));
+    if (!xs.length) { box.innerHTML = ''; return; }
+    const by = new Map(); xs.forEach(x => { const k = x.approver_name || 'من غير اسم'; if (!by.has(k)) by.set(k, new Set()); by.get(k).add(x.customer_id); });
+    box.innerHTML = `<div class="alert alert-danger" style="cursor:pointer" onclick="location.hash='wa'">لسه متبعتش فواتير النهارده واتساب: ${[...by].map(([k, v]) => `<b>${esc(k)}</b> ${v.size} عميل`).join(' · ')}</div>`;
+  } catch { }
+}
+// ---------- اختيار التاريخ بسهولة (كل خانات التاريخ في البرنامج) ----------
+const fireDate = (inp, v) => { inp.value = v; inp.dispatchEvent(new Event('input', { bubbles: true })); inp.dispatchEvent(new Event('change', { bubbles: true })); };
+function parseDay(t, base) {
+  const a = String(t).trim().replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).split(/[\/\-.\s]+/).filter(Boolean).map(Number);
+  if (!a.length || a.length > 3 || a.some(x => !Number.isFinite(x))) return null;
+  const [by, bm] = (base || today()).split('-').map(Number);
+  let [d, mo = bm, y = by] = a; if (y < 100) y += 2000;
+  const dt = new Date(Date.UTC(y, mo - 1, d)); if (dt.getUTCDate() !== d || dt.getUTCMonth() !== mo - 1) return null;
+  return dt.toISOString().slice(0, 10);
+}
+const dmy = v => v ? v.split('-').reverse().join('/') : '—';
+function datePop(inp) {
+  $('.dpop')?.remove();
+  const box = document.createElement('div'); box.className = 'dpop';
+  const t = today(), [y, m] = t.split('-').map(Number), pad = n => String(n).padStart(2, '0');
+  const mStart = (yy, mm) => `${yy}-${pad(mm)}-01`, mEnd = (yy, mm) => new Date(Date.UTC(yy, mm, 0)).toISOString().slice(0, 10);
+  const pm = m === 1 ? [y - 1, 12] : [y, m - 1];
+  const Q = [['النهارده', t], ['امبارح', addDays(t, -1)], ['أول الشهر', mStart(y, m)], ['آخر الشهر', mEnd(y, m)], ['أول الشهر اللي فات', mStart(...pm)], ['آخر الشهر اللي فات', mEnd(...pm)]];
+  box.innerHTML = `<div class="dp-cur"><button type="button" data-step="-1" title="اليوم اللي قبله">→ قبل</button><b>${dmy(inp.value)}</b><button type="button" data-step="1" title="اليوم اللي بعده">بعد ←</button></div>
+    <div class="dp-q">${Q.map(([l, v]) => `<button type="button" data-v="${v}">${l}</button>`).join('')}</div>
+    <input class="dp-in" inputmode="numeric" placeholder="اكتب اليوم: 14 أو 14/12 وEnter">`;
+  document.body.append(box);
+  const r = inp.getBoundingClientRect(), w = Math.min(320, innerWidth - 16);
+  box.style.width = w + 'px'; box.style.top = (r.bottom + scrollY + 4) + 'px';
+  box.style.left = Math.max(8, Math.min(r.right - w, innerWidth - w - 8)) + scrollX + 'px';
+  const set = v => { if (!v) return; fireDate(inp, v); $('.dp-cur b', box).textContent = dmy(v); };
+  box.addEventListener('mousedown', e => { if (!e.target.matches('.dp-in')) e.preventDefault(); });
+  box.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.step) set(addDays(inp.value || t, +b.dataset.step)); else { set(b.dataset.v); close(); } });
+  const di = $('.dp-in', box);
+  di.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); const v = parseDay(di.value, inp.value || t); if (!v) return toast('اكتب اليوم صح، زي 14 أو 14/12', 'err'); set(v); close(); inp.focus(); } else if (e.key === 'Escape') close(); });
+  const close = () => { box.remove(); document.removeEventListener('mousedown', out, true); };
+  const out = e => { if (!box.contains(e.target) && e.target !== inp) close(); };
+  document.addEventListener('mousedown', out, true);
+  inp.addEventListener('keydown', e => { if (e.key === 'Escape' || e.key === 'Tab') close(); }, { once: true });
+  addEventListener('hashchange', close, { once: true });
+}
+document.addEventListener('focusin', e => { const t = e.target; if (t.matches?.('input[type=date]:not([disabled]):not([readonly])') && !t.closest('.dpop')) datePop(t); });
 // ---------- التراجع عن عملية (لكل اليوزرات) ----------
 // بيعرض عملياتك انت النهارده، والتراجع = إلغاء العملية بسبب مسجل باسمك (مفيش مسح نهائي أبدًا)
 async function undoDialog() {
@@ -1803,8 +1869,8 @@ SCREENS.approve = async (el) => {
       <div id="walert"></div>
       <div class="row"><div class="form-group" style="flex:2"><label class="req">العميل</label><input id="ec" autocomplete="off" placeholder="اكتب جزء من اسم العميل أو التليفون (F3)"></div>
         <div class="form-group"><label>المندوب</label><select id="ed">${peopleOptions('driver')}</select><small class="muted" id="edl"></small></div>
-        <div class="form-group" style="flex:0 0 110px"><label>نوع البيع</label><select id="est"><option>جملة</option><option>قطاعي</option></select></div>
-        <div class="form-group"><label class="req">المحاسب</label>${S.me.role === 'accountant' ? `<input id="ea" value="${esc(S.me.full_name)}" readonly title="الفاتورة بتتسجل باسمك تلقائي">` : `<select id="ea"><option value="">—</option>${accts.map(a => `<option ${defAcct === a.name ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select>`}</div></div>
+        <div class="form-group" style="flex:0 0 110px" hidden><label>نوع البيع</label><select id="est"><option>جملة</option><option>قطاعي</option></select></div>
+        <div class="form-group"><label class="req">المحاسب</label><input id="ea" value="${esc(S.me.full_name)}" readonly title="الفاتورة بتتسجل باسم اليوزر اللي داخل تلقائي"></div></div>
       <div class="search-box" style="margin-bottom:6px">${ico('search')}<input id="ep" placeholder="أضف صنف: اكتب أي جزء من الاسم، ↑↓ واختار بـ Enter (F2)" style="padding-inline-start:40px"></div>
       <div class="chips" id="etop" style="margin:0 0 10px"></div>
       <div class="bird-wrap"><button class="bird-tg" id="bgt" type="button"></button><div id="bgrid"></div></div>
@@ -2027,6 +2093,22 @@ SCREENS.approve = async (el) => {
     if (!r) return;
     await q(sb.rpc('cancel_invoice', { p_id: E.id, p_reason: r })); toast('رجعت لأمين المخزن'); S.dirty = false; SCREENS.approve(el); indicators();
   };
+  // تحذيرات بتحمي من الغلط قبل الاعتماد (مش بتمنع، بتنبه بس)
+  async function smartWarnings(net) {
+    const W = [], sub = linesTotal(E.lines);
+    E.lines.forEach(l => { const p = prod(l.product_id), sp = Number(p?.sale_price || 0), av = S.stock.get(l.product_id)?.available, nm = esc(p?.name || '');
+      if (sp > 0 && l.price > sp * 1.5) W.push(`سعر <b>${nm}</b> ${money(l.price)} أعلى من العادي (${money(sp)}) بكتير`);
+      if (sp > 0 && l.qty >= 20 && Math.abs(l.qty - sp) < 0.01) W.push(`كمية <b>${nm}</b> (${fmt(l.qty)}) نفس سعره بالظبط: يمكن السعر اتكتب مكان الكمية؟`);
+      if (p?.kind !== 'طيور' && av != null && !l._src && l.qty > av) W.push(`<b>${nm}</b>: الكمية ${fmt(l.qty)} والمتاح في المخزن ${fmt(av)} بس`); });
+    if (E.paid > net + 0.009) W.push(`المدفوع ${money(E.paid)} أكبر من الفاتورة بـ ${money(E.paid - net)}: الزيادة هتنزل من رصيده القديم`);
+    if (sub > 0 && E.discount > sub * 0.15) W.push(`الخصم ${money(E.discount)} أكتر من 15% من الفاتورة`);
+    const c = byId(S.customers, E.customer_id); if (c && !c.phone) W.push('العميل ملوش رقم تليفون: مش هتعرف تبعتله الفاتورة واتساب');
+    try { const ts = await q(sb.from('invoices').select('id,invoice_no,discount').eq('customer_id', E.customer_id).eq('status', 'approved').eq('biz_date', today()));
+      if (ts.length) { const ls = await q(sb.from('invoice_lines').select('invoice_id,qty,price').in('invoice_id', ts.map(t => t.id)).eq('active', true));
+        const dup = ts.find(t => Math.abs(linesTotal(ls.filter(l => l.invoice_id === t.id)) - Number(t.discount || 0) - net) < 0.5);
+        W.unshift(dup ? `<b>ممكن تكون مكررة:</b> فيه فاتورة رقم ${dup.invoice_no || dup.id} لنفس العميل النهارده بنفس المبلغ` : `العميل ده ليه ${ts.length} فاتورة معتمدة النهارده قبل كده`); } } catch { }
+    return W;
+  }
   const approve = async (printIt, btn) => {
     if (!E.customer_id) { $('#ec').focus(); return toast('اختار العميل', 'err'); }
     if (!$('#ea').value) { $('#ea').focus(); return toast(accts.length ? 'اختار اسم المحاسب الشغال من القايمة' : 'مفيش محاسبين متسجلين: المدير يضيفهم من البيانات الأساسية ← السواقين والمناديب والمحاسبين (النوع: محاسب)', 'err'); }
@@ -2035,7 +2117,8 @@ SCREENS.approve = async (el) => {
     if (E.paid < 0) return toast('المدفوع مينفعش يبقى بالسالب', 'err');
     const low = E.lines.filter(l => l.price < Number(prod(l.product_id)?.sale_price || 0));
     const net = linesTotal(E.lines) - E.discount;
-    if (!(await ask('اعتماد الفاتورة', `العميل: <b>${esc(cname(E.customer_id))}</b><br>${E.lines.length} صنف · الصافي <b class="num">${money(net)}</b> جنيه${E.paid ? `<br>المدفوع <b class="num">${money(E.paid)}</b> (في ${esc(accName(E.pay_account))}) · المتبقي <b class="num">${money(net - E.paid)}</b>` : ''}${low.length ? `<br><span class="text-danger">في ${low.length} صنف سعره أقل من سعر البيع العادي.</span>` : ''}<br>بعد الاعتماد المخزون والمديونية هيتحدثوا.`, { ok: printIt ? 'اعتماد وطباعة' : 'اعتماد' }))) return;
+    const W = await smartWarnings(net);
+    if (!(await ask(W.length ? 'راجع قبل الاعتماد' : 'اعتماد الفاتورة', `العميل: <b>${esc(cname(E.customer_id))}</b><br>${E.lines.length} صنف · الصافي <b class="num">${money(net)}</b> جنيه${E.paid ? `<br>المدفوع <b class="num">${money(E.paid)}</b> (في ${esc(accName(E.pay_account))}) · المتبقي <b class="num">${money(net - E.paid)}</b>` : ''}${low.length ? `<br><span class="text-danger">في ${low.length} صنف سعره أقل من سعر البيع العادي.</span>` : ''}${W.length ? `<div class="alert alert-warn" style="margin:10px 0 0"><b>⚠ خد بالك:</b><ul style="margin:4px 0 0;padding-inline-start:18px">${W.map(w => `<li>${w}</li>`).join('')}</ul></div>` : ''}<br>بعد الاعتماد المخزون والمديونية هيتحدثوا.`, { ok: W.length ? (printIt ? 'راجعت، اعتمد واطبع' : 'راجعت، اعتمد') : (printIt ? 'اعتماد وطباعة' : 'اعتماد') }))) return;
     await busy(btn, async () => {
       const prev = await balanceOf(E.customer_id);
       const r = await q(sb.rpc('approve_invoice', { p: { ...E, approver_name: $('#ea').value } }));
@@ -3122,6 +3205,7 @@ SCREENS.dash = async (el) => {
       <div class="stat-card click s-info" onclick="location.hash='balances'"><span class="lb">كل اللي لينا</span><span class="v">${money(sum(netParties(cb, sbal).owed))}</span><span class="d">إجمالي اللي على العملاء</span></div>
       <div class="stat-card click" onclick="location.hash='balances'"><span class="lb">كل اللي علينا</span><span class="v">${money(sum(netParties(cb, sbal).weOwe))}</span><span class="d">إجمالي المستحق</span></div></div>
     ${preq.length || low || out ? `<div class="alert alert-warn">${[preq.length ? `${preq.length} طلب تغيير سعر جملة مستني موافقتك` : '', out ? `${out} صنف نفد من المخزون` : '', low ? `${low} صنف تحت حد الطلب` : ''].filter(Boolean).join(' · ')}</div>` : ''}
+    <div id="dash-wa"></div>
     <div class="cols-3">
       <div class="page-section"><div class="section-title">فواتير مستنية اعتماد<span class="sp"></span><a href="#approve" class="btn btn-ghost btn-sm">الكل</a></div>
         ${pend.length ? pend.slice(0, 6).map(i => `<div class="list-row"><div class="grow"><b>${esc(cname(i.customer_id))}</b><br><small>#${i.id} · ${esc(uname(i.created_by))} · ${tm(i.created_at)}</small></div>${stBadge('pending')}</div>`).join('') : empty('مفيش', '', 'check')}</div>
@@ -3135,6 +3219,7 @@ SCREENS.dash = async (el) => {
         <div class="list-row click" onclick="location.hash='stock/stale'"><div class="grow">رواكد (أكتر من 30 يوم)</div>${badge('stale', stale)}</div></div>
       <div class="page-section" style="grid-column:span 2"><div class="section-title">آخر العمليات<span class="sp"></span><a href="#audit" class="btn btn-ghost btn-sm">سجل التعديلات</a></div>
         ${audit.length ? audit.map(a => `<div class="list-row"><div class="avatar" style="width:28px;height:28px;font-size:12px">${esc((a.user_name || '؟')[0])}</div><div class="grow"><b>${esc(a.user_name || 'النظام')}</b> · ${act(a)} ${AR[a.table_name] || ''} ${a.new_data?.id ? '#' + a.new_data.id : ''}</div><small class="num">${dt(a.at)}</small></div>`).join('') : empty('لسه مفيش عمليات')}</div></div>`;
+  waWho();
 };
 
 // =====================================================================
