@@ -15,6 +15,7 @@ const tokens = (new URLSearchParams(location.search).get('t') || '').split(',').
   if (!tokens.length) return fail();
   const res = await Promise.all(tokens.map(t => sb.rpc('get_invoice_by_token', { p_token: t }).then(x => x.data).catch(() => null)));
   const ok = res.filter(Boolean); if (!ok.length) return fail();
+  const balLbl = v => v < 0 ? 'رصيد ليك عندنا' : 'الباقي عليك';
   const row = (k, v, cls = '') => `<div class="${cls}"><span>${k}</span><b>${v}</b></div>`;
   const html = ok.map(x => { const sub = x.lines.reduce((a, l) => a + l.qty * l.price, 0), net = sub - Number(x.discount || 0), c = x.customer || {};
     return `<div class="inv2"><div class="i2-h"><div class="i2-co"><img src="../img/logo.jpg"><b>${esc(C.COMPANY)}</b></div><div class="i2-title">فاتورة بيع${x.sale_type === 'قطاعي' ? ' (قطاعي)' : ''}</div></div>
@@ -25,7 +26,7 @@ const tokens = (new URLSearchParams(location.search).get('t') || '').split(',').
       ${x.lines.map((l, i) => `<tr><td class="c">${i + 1}</td><td>${esc(l.name)}</td><td class="n">${fmt(l.qty)}</td><td class="n">${money(l.price)}</td><td class="n">${money(l.qty * l.price)}</td></tr>`).join('')}</tbody></table>
       <div class="i2-bottom">${x.notes ? `<div class="i2-n"><b>ملاحظات:</b> ${esc(x.notes)}</div>` : '<div class="i2-sp"></div>'}
       <div class="i2-t">${row('عدد الأصناف', x.lines.length)}${Number(x.discount) ? row('الإجمالي', money(sub)) + row('الخصم', money(x.discount)) : ''}${row('صافي الفاتورة', money(net) + ' ج', 'net')}
-        ${Number(x.paid) ? row('المدفوع', money(x.paid)) + row('المتبقي', money(net - x.paid)) : ''}</div></div>
+        ${x.prev_balance != null ? row('الرصيد السابق', money(x.prev_balance)) + row('المدفوع', money(x.paid)) + row(balLbl(x.prev_balance + net - x.paid), money(Math.abs(x.prev_balance + net - x.paid)) + ' ج', 'bal') : Number(x.paid) ? row('المدفوع', money(x.paid)) + row('المتبقي', money(net - x.paid)) : ''}</div></div>
       <div class="i2-sp"></div>
       <div class="i2-f"><div class="i2-acc">المحاسب: <b>${esc(x.approver_name || '')}</b>${x.approver_phone ? ` · <b dir="ltr">${esc(x.approver_phone)}</b>` : ''}</div><div class="i2-cm">${esc(C.COMPLAINTS || '')}</div></div></div>`; });
   const bal = ok[ok.length - 1].balance;
@@ -39,8 +40,11 @@ const tokens = (new URLSearchParams(location.search).get('t') || '').split(',').
       <div class="fx-info">${kv('دكتور /', c.name)}${kv('التليفون', c.phone, 1)}${kv('العنوان', c.address)}${kv('المندوب', x.driver)}</div>
       <div class="fx-items"><div class="fx-ih"><span>الصنف</span><span>الإجمالي</span></div>
         ${x.lines.map(l => `<div class="fx-it"><div class="nm">${esc(l.name)}</div><div class="ln"><span><b>${fmt(l.qty)}</b> × ${money(l.price)}</span><b>${money(l.qty * l.price)}</b></div></div>`).join('')}</div>
-      <div class="fx-tot">${tr('عدد الأصناف', x.lines.length)}${Number(x.discount) ? tr('الإجمالي', money(sub)) + tr('الخصم', money(x.discount)) : ''}
-        ${tr('صافي الفاتورة', money(net) + ' ج', 'net')}${Number(x.paid) ? tr('المدفوع', money(x.paid)) + tr('المتبقي', money(net - x.paid) + ' ج') : ''}</div>
+      <div class="fx-tot">${tr('عدد الأصناف', x.lines.length)}${Number(x.discount) ? tr('الإجمالي قبل الخصم', money(sub)) + tr('الخصم', money(x.discount), 'dis') : ''}</div>
+      ${x.prev_balance != null ? (() => { const after = x.prev_balance + net - Number(x.paid || 0); return `<div class="fx-acct"><div class="fx-at">حساب حضرتك</div>
+        ${tr('الرصيد السابق', money(x.prev_balance) + ' ج', 'prev')}${tr('+ إجمالي الفاتورة', money(net) + ' ج', 'tot')}${tr('− المدفوع', money(x.paid) + ' ج', 'paid')}
+        ${tr(balLbl(after), money(Math.abs(after)) + ' ج', after < 0 ? 'rem cr' : 'rem')}</div>`; })()
+        : `<div class="fx-tot">${tr('صافي الفاتورة', money(net) + ' ج', 'net')}${Number(x.paid) ? tr('المدفوع', money(x.paid)) + tr('المتبقي', money(net - x.paid) + ' ج') : ''}</div>`}
       ${x.notes ? `<div class="fx-notes"><b>ملاحظات:</b> ${esc(x.notes)}</div>` : ''}
       ${x.approver_name ? `<div class="fx-acc">المحاسب: <b>${esc(x.approver_name)}</b></div>` : ''}</section>`; };
   const acc = [...ok].reverse().find(x => tel(x.approver_phone)), mgr = tel(C.MANAGER_PHONE);
@@ -48,7 +52,8 @@ const tokens = (new URLSearchParams(location.search).get('t') || '').split(',').
     + (mgr ? `<a class="fx-call mgr" href="tel:${mgr}">📞 ${esc(C.MANAGER_TITLE || 'المدير')}<small>${esc(C.MANAGER_NAME || '')}</small></a>` : '');
   $('#app').innerHTML = `<div class="fx">
     <header class="fx-h"><img src="../img/logo.jpg" alt=""><div><b>${esc(C.COMPANY)}</b><span>فاتورة بيع</span></div><button class="fx-pdf" id="pubp">حفظ PDF / طباعة</button></header>
-    ${bal != null ? `<div class="fx-bal">رصيد حضرتك الحالي: <b dir="ltr">${money(bal)}</b> ج</div>` : ''}
+    ${(() => { const L = ok[ok.length - 1], after = L.prev_balance != null ? L.prev_balance + L.lines.reduce((a, l) => a + l.qty * l.price, 0) - Number(L.discount || 0) - Number(L.paid || 0) : null;
+      return bal != null && (after == null || Math.abs(after - bal) > 0.009) ? `<div class="fx-bal">${after == null ? 'رصيد حضرتك الحالي' : 'رصيد حضرتك لحد النهارده'}: <b dir="ltr">${money(bal)}</b> ج</div>` : ''; })()}
     ${ok.map(card).join('')}
     ${btns ? `<div class="fx-help">لو في أي استفسار عن الفاتورة كلّمنا</div>` : ''}
     <div class="fx-foot">${esc(C.COMPLAINTS || '')}</div></div>
