@@ -713,3 +713,12 @@ html,body{overflow-x:hidden}
 @media(max-width:980px){.wh-inv{grid-template-columns:minmax(0,1fr)}.wh-inv .sticky{position:static}}
 @media(max-width:600px){.wh-inv #cart th:nth-child(1),.wh-inv #cart td:nth-child(1){display:none}.wh-inv #cart th:nth-child(3),.wh-inv #cart td:nth-child(3){width:70px!important}.wh-inv #cart th:nth-child(4),.wh-inv #cart td:nth-child(4){width:78px!important}.wh-inv #cart th:nth-child(5),.wh-inv #cart td:nth-child(5){width:76px}.wh-inv #cart td,.wh-inv #cart th{font-size:13px}.wh-inv .res{grid-template-columns:1fr 80px 80px;padding:10px}.wh-inv .res-head{grid-template-columns:1fr 80px 80px}}
 @media(max-width:1450px){.tb-date{display:none}}
+/* البيانات الأساسية: عمود الاسم عريض ومثبّت وقت التمرير */
+.mtbl th:nth-child(2),.mtbl td:nth-child(2){position:sticky;right:0;z-index:2;background:#fff;box-shadow:-4px 0 6px -4px rgba(20,38,63,.18)}
+.mtbl thead th:nth-child(2){background:#E8EFF4;z-index:3}
+.mtbl tr.dim td:nth-child(2){background:#F7F9FA}
+.mtbl td select{min-width:95px}
+.mtbl td input[type=number]{min-width:80px}
+.mtbl td input[data-k=name]{font-weight:700}
+.mtbl table.data-table{overflow:visible}
+@media(max-width:600px){.mtbl td input[data-k=name]{width:170px!important}}

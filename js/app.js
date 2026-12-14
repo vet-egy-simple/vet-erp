@@ -2789,14 +2789,15 @@ SCREENS.master = async (el, arg) => {
     if (type === 'rep') return `<select data-k="${k}" ${dis}>${peopleOptions('rep', v)}</select>`;
     if (type === 'supp') return `<select data-k="${k}" ${dis}><option value="">—</option>${(S.suppliers || []).map(x => `<option value="${x.id}" ${x.id === v ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>`;
     if (type === 'bool') return `<input type="checkbox" data-k="${k}" ${v ? 'checked' : ''} ${dis}>`;
-    return `<input data-k="${k}" ${type === 'n' ? 'type="number" style="width:110px"' : ''} value="${esc(v ?? '')}" ${dis}>`;
+    const w = { name: 260, company: 150, unit: 70, pub_main: 150, pub_sub: 150, pub_desc: 200, phone: 130, address: 180 }[k];
+    return `<input data-k="${k}" ${type === 'n' ? 'type="number" style="width:95px"' : w ? `style="width:${w}px"` : ''} ${k === 'name' ? `title="${esc(v ?? '')}"` : ''} value="${esc(v ?? '')}" ${dis}>`;
   };
   el.innerHTML = `<div class="page-header"><h2>${M.t}</h2><span class="muted">(${rows.filter(r => r.active).length} شغال)</span><span class="sp"></span>
       <div class="search-box" style="width:260px">${ico('search')}<input id="mf" placeholder="بحث" style="padding-inline-start:40px"></div>
       <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="moff"> المتوقف كمان</label></div>
     ${canEdit ? `<div class="page-section"><div class="section-title">${ico('plus')} إضافة جديد</div><div class="row" id="newr" style="align-items:flex-end">${M.cols.map(c => `<div class="form-group"><label>${c[1]}</label>${input(c, c[2] === 'n' ? 0 : null)}</div>`).join('')}
       <div class="form-group" style="flex:0"><button class="btn btn-primary" data-add>إضافة</button></div></div></div>` : ''}
-    <div class="page-section"><div id="mt"></div><p class="muted" style="font-size:12.5px;margin-bottom:0">مفيش مسح: لو حاجة مبقتش شغالة شيل علامة «شغال». سعر الجملة والأرصدة الافتتاحية للمدير بس.</p></div>`;
+    <div class="page-section"><div id="mt" class="mtbl"></div><p class="muted" style="font-size:12.5px;margin-bottom:0">مفيش مسح: لو حاجة مبقتش شغالة شيل علامة «شغال». سعر الجملة والأرصدة الافتتاحية للمدير بس.</p></div>`;
   const draw = () => {
     const rs = rows.filter(r => (showOff || r.active) && Object.values(r).join(' ').includes(term));
     $('#mt').innerHTML = rs.length ? table(`<th>م</th>${M.cols.map(c => `<th>${c[1]}</th>`).join('')}<th>شغال</th><th></th>`,
