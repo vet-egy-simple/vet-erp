@@ -2293,17 +2293,21 @@ async function custMoves(id) {
   const invs = await q(sb.from('invoices').select('*').eq('customer_id', id).eq('status', 'approved'));
   const tot = invs.length ? await q(sb.from('v_invoice_totals').select('*').in('id', invs.map(i => i.id))) : [];
   const pays = await q(sb.from('customer_payments').select('*').eq('customer_id', id).eq('status', 'posted'));
-  return { open: Number(c.opening_balance), rows: [...invs.map(i => ({ d: i.biz_date, k: 'فاتورة بيع' + (i.sale_type === 'قطاعي' ? ' (قطاعي)' : ''), no: i.invoice_no, dr: Number(byId(tot, i.id)?.total || 0), cr: 0, n: i.notes, inv: i.id, u: i.approver_name || uname(i.created_by), at: i.approved_at || i.created_at })),
+  const il = []; for (let k = 0; k < invs.length; k += 300) il.push(...await q(sb.from('invoice_lines').select('invoice_id,product_id,qty,price').in('invoice_id', invs.slice(k, k + 300).map(i => i.id)).eq('active', true).order('id')));
+  const itemsOf = i => [...il.filter(l => l.invoice_id === i.id).map(l => ({ name: prod(l.product_id)?.name || '#' + l.product_id, qty: +l.qty, price: +l.price })), ...(Number(i.discount) ? [{ name: 'خصم على الفاتورة', qty: null, price: null, v: -Number(i.discount) }] : [])];
+  return { open: Number(c.opening_balance), rows: [...invs.map(i => ({ d: i.biz_date, k: 'فاتورة بيع' + (i.sale_type === 'قطاعي' ? ' (قطاعي)' : ''), no: i.invoice_no, dr: Number(byId(tot, i.id)?.total || 0), cr: 0, n: i.notes, inv: i.id, items: itemsOf(i), u: i.approver_name || uname(i.created_by), at: i.approved_at || i.created_at })),
     ...pays.map(p => ({ d: p.pay_date, k: p.kind === 'discount' ? 'خصم مسموح به' : (p.invoice_id ? 'دفع مع فاتورة' : 'تحصيل') + ' (' + (accName(p.account_id) || METHOD[p.method] || '') + ')', no: p.kind === 'payment' ? 'ق-' + p.id : '', dr: 0, cr: Number(p.amount), n: p.notes , u: uname(p.created_by), at: p.created_at}))] };
 }
 async function suppMoves(id) {
   const s = byId(S.suppliers, id);
   const ps = await q(sb.from('purchases').select('*').eq('supplier_id', id).eq('status', 'posted'));
-  const ls = ps.length ? await q(sb.from('purchase_lines').select('purchase_id,qty,cost').in('purchase_id', ps.map(p => p.id))) : [];
+  const ls = ps.length ? await q(sb.from('purchase_lines').select('purchase_id,product_id,qty,cost').in('purchase_id', ps.map(p => p.id)).order('id')) : [];
   const pays = await q(sb.from('supplier_payments').select('*').eq('supplier_id', id).eq('status', 'posted'));
   const R = { open: Number(s.opening_balance), rows: [...ps.map(p => ({ d: p.purchase_date, k: p.is_return ? 'مرتجع للمورد' : 'فاتورة شراء', no: p.supplier_invoice_no || '#' + p.id, pur: p.id, u: uname(p.created_by), at: p.created_at, dr: ls.filter(l => l.purchase_id === p.id).reduce((a, l) => a + l.qty * l.cost, 0) - Number(p.discount || 0), cr: 0, n: p.notes })),
     ...pays.map(p => ({ d: p.pay_date, k: (p.purchase_id ? 'دفع مع فاتورة شراء' : 'سداد') + ' (' + (accName(p.account_id) || METHOD[p.method] || '') + ')', no: 'ص-' + p.id, dr: 0, cr: Number(p.amount), n: p.notes, u: uname(p.created_by), at: p.created_at }))] };
-  R.rows.forEach(x => { const pu = x.pur && ps.find(p => p.id === x.pur); if (pu?.is_return) { x.cr = x.dr; x.dr = 0; } });
+  R.rows.forEach(x => { const pu = x.pur && ps.find(p => p.id === x.pur); if (!pu) return;
+    x.items = [...ls.filter(l => l.purchase_id === pu.id).map(l => ({ name: prod(l.product_id)?.name || '#' + l.product_id, qty: +l.qty, price: +l.cost })), ...(Number(pu.discount) ? [{ name: 'خصم المورد', qty: null, price: null, v: -Number(pu.discount) }] : [])];
+    if (pu.is_return) { x.cr = x.dr; x.dr = 0; } });
   return R;
 }
 const pSign = p => p?.is_return ? -1 : 1;
@@ -2341,33 +2345,59 @@ async function statement(t, id) {
   m.rows = m.rows.filter(r => r.d);
   const first = m.rows[0]?.d || today();
   const side = t === 'c' ? ['عليه', 'له'] : ['علينا له', 'لينا عنده'];
+  stmtModal(name, m, side, { linked, xlName: `statement-${t}${id}` });
+}
+// كشف حساب بشكل الإكسل؛ «تفصيلي» (الافتراضي) بيعرض كل فاتورة صنف صنف: التاريخ، الصنف، الكمية، السعر، القيمة، وبعدين إجمالي الفاتورة والرصيد
+function stmtModal(name, m, side, { linked = '', xlName = 'statement', head = '', onMd } = {}) {
+  m.rows = m.rows.filter(r => r.d);
+  m.rows.sort((a, b) => (a.d || '').localeCompare(b.d || '') || String(a.at || '').localeCompare(String(b.at || '')));
+  const first = m.rows[0]?.d || today(), hasItems = m.rows.some(r => r.items?.length);
+  let det = hasItems && localStorage.stmtDet !== '0';
   modal({ wide: true, title: `كشف حساب: ${esc(name)}`,
-    body: `<div class="row" style="align-items:flex-end"><div class="form-group"><label>من</label><input type="date" id="s1" value="${first < addDays(today(), -30) ? addDays(today(), -30) : first}"></div><div class="form-group"><label>إلى</label><input type="date" id="s2" value="${today()}"></div>
-      <div class="form-group" style="flex:0 0 auto"><div class="chips"><button class="chip" data-rg="m">الشهر ده</button><button class="chip" data-rg="all">من الأول</button></div></div>
-      <div class="form-group" style="flex:2">${linked ? `<div class="alert alert-info" style="margin:0">${linked} · الرصيد واحد للطرفين</div>` : ''}</div></div><div id="st"></div>`,
-    foot: `<button class="btn btn-secondary" id="sx">${ico('download')} Excel</button><button class="btn btn-info" id="sp">${ico('print')} طباعة</button>` },
-  (md) => {
+    body: `${head}<div class="row" style="align-items:flex-end"><div class="form-group"><label>من</label><input type="date" id="s1" value="${first < addDays(today(), -30) ? addDays(today(), -30) : first}"></div><div class="form-group"><label>إلى</label><input type="date" id="s2" value="${today()}"></div>
+      <div class="form-group" style="flex:0 0 auto"><div class="chips"><button class="chip" data-rg="m">الشهر ده</button><button class="chip" data-rg="all">من الأول</button>${hasItems ? `<button class="chip" id="sdet">تفصيلي بالأصناف</button>` : ''}</div></div>
+      ${linked ? `<div class="form-group" style="flex:2"><div class="alert alert-info" style="margin:0">${linked} · الرصيد واحد للطرفين</div></div>` : ''}</div><div id="st"></div>`,
+    foot: `<button class="btn btn-secondary" id="sx">${ico('download')} Excel</button><button class="btn btn-info" id="sp">${ico('print')} طباعة / PDF</button>` },
+  (md, close) => {
     let html = '', xl = [];
     const bl = v => `${money(Math.abs(v))} <small class="faint">${Math.abs(v) < 0.005 ? '' : v > 0 ? side[0] : side[1]}</small>`;
     const draw = () => {
+      $('#sdet', md)?.classList.toggle('on', det);
       const a = $('#s1', md).value, b = $('#s2', md).value;
       let bal = m.open + m.rows.filter(r => r.d < a).reduce((x, r) => x + r.dr - r.cr, 0);
       const rs = m.rows.filter(r => r.d >= a && r.d <= b); let tdr = 0, tcr = 0;
-      xl = [['التاريخ', 'البيان', 'رقم المستند', 'مدين', 'دائن', 'الرصيد', 'المحاسب', 'ملاحظات'], [a, 'رصيد سابق', '', '', '', bal, '', '']];
-      html = table('<th style="width:92px">التاريخ</th><th>البيان</th><th>رقم المستند</th><th class="n">مدين</th><th class="n">دائن</th><th class="n">الرصيد</th><th>المحاسب</th><th>ملاحظات</th>',
-        `<tr class="tot"><td class="num">${a}</td><td><b>رصيد سابق</b></td><td></td><td class="n"></td><td class="n"></td><td class="n"><b>${bl(bal)}</b></td><td></td><td></td></tr>` + rs.map(r => { bal += r.dr - r.cr; tdr += r.dr; tcr += r.cr;
-          xl.push([r.d, String(r.k).replace(/<[^>]+>/g, ''), r.no ?? '', r.dr || '', r.cr || '', bal, r.u || '', r.n || '']);
-          return `<tr ${r.inv ? `class="click" data-inv="${r.inv}" title="دوس تفتح الفاتورة"` : r.pur ? `class="click" data-pur="${r.pur}" title="دوس تفتح فاتورة الشراء"` : ''}><td class="num">${r.d}</td><td>${r.k}</td><td class="num">${esc(r.no ?? '')}</td><td class="n">${r.dr ? money(r.dr) : ''}</td><td class="n">${r.cr ? money(r.cr) : ''}</td><td class="n"><b>${bl(bal)}</b></td><td><small>${esc(r.u || '')}</small></td><td><small>${esc(r.n || '')}</small></td></tr>`; }).join('')
-        + `<tr class="tot"><td></td><td><b>الإجمالي (${rs.length} حركة)</b></td><td></td><td class="n"><b>${money(tdr)}</b></td><td class="n"><b>${money(tcr)}</b></td><td class="n"><b>${bl(bal)}</b></td><td></td><td></td></tr>`,
-        { max: false, cls: 'xl' });
-      xl.push(['', 'الإجمالي', '', tdr, tcr, bal, '', '']);
+      const IC = det ? 4 : 0, blank = n => '<td></td>'.repeat(n);
+      const H = det ? ['التاريخ', 'البيان', 'رقم المستند', 'الصنف', 'الكمية', 'السعر', 'القيمة', 'مدين', 'دائن', 'الرصيد'] : ['التاريخ', 'البيان', 'رقم المستند', 'مدين', 'دائن', 'الرصيد', 'المحاسب', 'ملاحظات'];
+      xl = [H, [a, 'رصيد سابق', ...Array(det ? 5 : 3).fill(''), ...(det ? ['', ''] : []), bal, ...(det ? [] : ['', ''])].slice(0, H.length)];
+      xl[1] = H.map((h, k) => k === 0 ? a : k === 1 ? 'رصيد سابق' : h === 'الرصيد' ? bal : '');
+      const click = r => r.inv ? `class="click" data-inv="${r.inv}" title="دوس تفتح الفاتورة"` : r.pur ? `class="click" data-pur="${r.pur}" title="دوس تفتح فاتورة الشراء"` : '';
+      let body = `<tr class="tot"><td class="num">${a}</td><td><b>رصيد سابق</b></td>${blank(1 + IC)}<td></td><td></td><td class="n"><b>${bl(bal)}</b></td>${det ? '' : '<td></td><td></td>'}</tr>`;
+      for (const r of rs) {
+        bal += r.dr - r.cr; tdr += r.dr; tcr += r.cr;
+        const k = String(r.k).replace(/<[^>]+>/g, '');
+        if (det && r.items?.length) {
+          r.items.forEach((it, j) => { const v = it.v ?? it.qty * it.price;
+            body += `<tr class="it" ${click(r)}><td class="num">${j ? '' : r.d}</td><td>${j ? '' : r.k}</td><td class="num">${j ? '' : esc(r.no ?? '')}</td><td>${esc(it.name)}</td><td class="n">${it.qty == null ? '' : fmt(it.qty)}</td><td class="n">${it.price == null ? '' : money(it.price)}</td><td class="n">${money(v)}</td><td></td><td></td><td></td></tr>`;
+            xl.push([r.d, k, r.no ?? '', it.name, it.qty ?? '', it.price ?? '', v, '', '', '']); });
+          body += `<tr class="sub" ${click(r)}><td></td><td colspan="6"><b>إجمالي ${esc(k)} ${esc(r.no ?? '')}</b></td><td class="n"><b>${r.dr ? money(r.dr) : ''}</b></td><td class="n"><b>${r.cr ? money(r.cr) : ''}</b></td><td class="n"><b>${bl(bal)}</b></td></tr>`;
+          xl.push(['', 'إجمالي ' + k + ' ' + (r.no ?? ''), '', '', '', '', '', r.dr || '', r.cr || '', bal]);
+        } else {
+          body += `<tr ${click(r)}><td class="num">${r.d}</td><td>${r.k}</td><td class="num">${esc(r.no ?? '')}</td>${det ? blank(4) : ''}<td class="n">${r.dr ? money(r.dr) : ''}</td><td class="n">${r.cr ? money(r.cr) : ''}</td><td class="n"><b>${bl(bal)}</b></td>${det ? '' : `<td><small>${esc(r.u || '')}</small></td><td><small>${esc(r.n || '')}</small></td>`}</tr>`;
+          xl.push(det ? [r.d, k, r.no ?? '', '', '', '', '', r.dr || '', r.cr || '', bal] : [r.d, k, r.no ?? '', r.dr || '', r.cr || '', bal, r.u || '', r.n || '']);
+        }
+      }
+      body += `<tr class="tot"><td></td><td><b>الإجمالي (${rs.length} حركة)</b></td>${blank(1 + IC)}<td class="n"><b>${money(tdr)}</b></td><td class="n"><b>${money(tcr)}</b></td><td class="n"><b>${bl(bal)}</b></td>${det ? '' : '<td></td><td></td>'}</tr>`;
+      xl.push(H.map((h, k) => k === 1 ? 'الإجمالي' : h === 'مدين' ? tdr : h === 'دائن' ? tcr : h === 'الرصيد' ? bal : ''));
+      html = table(H.map(h => `<th${['الكمية', 'السعر', 'القيمة', 'مدين', 'دائن', 'الرصيد'].includes(h) ? ' class="n"' : ''}${h === 'التاريخ' ? ' style="width:92px"' : ''}>${h}</th>`).join(''), body, { max: false, cls: 'xl' + (det ? ' det' : '') });
       $('#st', md).innerHTML = html;
     };
     $('#s1', md).onchange = $('#s2', md).onchange = draw; draw();
-    md.addEventListener('click', e => { const c = e.target.closest('[data-rg]'); if (!c) return; $('#s1', md).value = c.dataset.rg === 'all' ? (m.rows[0]?.d || today()) : today().slice(0, 8) + '01'; $('#s2', md).value = today(); draw(); });
+    md.addEventListener('click', e => { const c = e.target.closest('[data-rg]'); if (c) { $('#s1', md).value = c.dataset.rg === 'all' ? (m.rows[0]?.d || today()) : today().slice(0, 8) + '01'; $('#s2', md).value = today(); return draw(); }
+      if (e.target.closest('#sdet')) { det = !det; localStorage.stmtDet = det ? '1' : '0'; return draw(); } });
     $('#st', md).onclick = e => { const r = e.target.closest('[data-inv],[data-pur]'); if (!r) return; r.dataset.inv ? showInvoice(+r.dataset.inv) : showPurchase(+r.dataset.pur); };
     $('#sp', md).onclick = () => printReport('كشف حساب: ' + name, `من ${$('#s1', md).value} إلى ${$('#s2', md).value}`, html, { landscape: true });
-    $('#sx', md).onclick = () => exportExcel(`statement-${t}${id}-${$('#s2', md).value}`, [{ name: 'كشف حساب', rows: [[name], ...xl] }]);
+    $('#sx', md).onclick = () => exportExcel(`${xlName}-${$('#s2', md).value}`, [{ name: 'كشف حساب', rows: [[name], ...xl] }]);
+    onMd?.(md, close);
   });
 }
 

@@ -483,3 +483,24 @@ input:focus,select:focus,textarea:focus{border-color:var(--brand-red)!important;
 .pub-wrap{max-width:860px;margin:0 auto;padding:12px}
 .pub-bar{display:flex;align-items:center;gap:10px;background:var(--primary);color:#fff;padding:10px 14px;border-radius:10px;margin-bottom:10px}
 .pub-doc{background:#fff;border:1px solid var(--border);border-radius:10px;padding:14px;overflow-x:auto}
+/* ---------- الموبايل: مفيش تمرير أفقي للصفحة، الجداول العريضة بتتمرر جوه مكانها بس ---------- */
+.split>*,.split-3>*,.cols-2>*,.cols-3>*,.stats>*,.gm-grid>*,.main-col,.main-content{min-width:0}
+html,body{overflow-x:hidden}
+@media(max-width:900px){
+  .split,.split-3,.cols-2,.cols-3{grid-template-columns:minmax(0,1fr)!important}
+  .section-title,.page-header,.btn-row,.chips,.meta{flex-wrap:wrap}
+  .row>*{min-width:min(140px,100%)}
+  .table-wrap{max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch}
+  .modal{width:calc(100vw - 16px)!important;max-width:calc(100vw - 16px)!important}
+  .modal-body{overflow-x:hidden}
+  input,select,textarea{max-width:100%;font-size:16px}
+  .page-section{padding:12px}
+  .row>.chips,.row>label,.row>.search-box{flex:1 1 100%!important;min-width:0}
+  .chips{overflow:visible}
+  .data-table.xl td,.data-table.xl th{white-space:nowrap}
+  .modal-f{flex-wrap:wrap;gap:6px}.modal-f .btn{flex:1 1 auto}
+  .summary .r{flex-wrap:wrap;gap:6px}.summary .r input,.summary .r select{width:min(130px,42vw)}
+}
+.data-table.det tr.it td{background:#fff;font-size:13px;color:#333}
+.data-table.det tr.sub td{background:#EEF2F8;border-bottom:2px solid var(--primary)}
+.topbar b,.topbar small{white-space:nowrap}
