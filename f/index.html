@@ -8,7 +8,7 @@
 <title>فاتورة</title>
 <link rel="icon" href="../img/logo.jpg">
 <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="../css/app.css?v=202612140510">
+<link rel="stylesheet" href="../css/app.css?v=202612140530">
 <style>
 html,body{height:auto!important;overflow:visible!important}
 body{background:#EEF2F5;margin:0;font-family:Cairo,'Segoe UI',Tahoma,sans-serif;color:#1F2D3D;-webkit-text-size-adjust:100%}
@@ -54,6 +54,32 @@ body{background:#EEF2F5;margin:0;font-family:Cairo,'Segoe UI',Tahoma,sans-serif;
 .fx-call small{font-weight:600;font-size:12px;opacity:.9}
 .fx-call.acc{background:#168568}.fx-call.mgr{background:#164A5B}
 .alert{margin:30px 12px;padding:14px;border-radius:12px;background:#FFF4E5;color:#8A4B06}
+.fx-stmt{display:flex;flex-direction:column;align-items:center;width:100%;margin:14px 0 4px;padding:12px;border:2px solid #164A5B;border-radius:14px;background:#fff;color:#164A5B;font:800 18px Cairo,sans-serif;cursor:pointer}
+.fx-stmt small{font-weight:600;font-size:13px;color:#526777}
+.fx-back{display:block;margin:10px 0;background:none;border:0;color:#164A5B;font:700 15px Cairo,sans-serif;cursor:pointer;padding:4px 0}
+.fx-load{text-align:center;padding:40px;color:#526777}
+.st-now{display:flex;justify-content:space-between;align-items:center;gap:8px;background:#164A5B;color:#fff;border-radius:14px;padding:14px 16px;font-size:16px}
+.st-now b{font-size:22px}.st-now small{font-size:13px;opacity:.85}
+.st-filter{padding:10px 12px}
+.st-chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
+.fx-chip{border:1px solid #C9D6DF;background:#F3F6F8;border-radius:20px;padding:6px 12px;font:600 14px Cairo,sans-serif;color:#164A5B;cursor:pointer}
+.st-dates{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:14px;color:#526777}
+.st-dates input{font:14px Cairo,sans-serif;padding:6px;border:1px solid #C9D6DF;border-radius:8px;max-width:150px}
+.st-dates button{background:#164A5B;color:#fff;border:0;border-radius:8px;padding:7px 16px;font:700 14px Cairo,sans-serif}
+.st-row{display:flex;justify-content:space-between;gap:10px;padding:10px 14px;border-bottom:1px solid #EEF2F5}
+details.st-row{display:block}details.st-row summary{display:flex;justify-content:space-between;gap:10px;list-style:none;cursor:pointer}
+details.st-row summary::-webkit-details-marker{display:none}
+.st-l,.st-r{display:flex;flex-direction:column;min-width:0}.st-r{align-items:flex-end;text-align:left}
+.st-l small,.st-r small{color:#718096;font-size:12.5px}.st-l b{font-size:15px}
+.st-r .up{color:#245A83;font-size:16px}.st-r .dn{color:#168568;font-size:16px}
+.st-row.open{background:#F7F9FA}
+.st-lines{margin-top:8px;padding:8px 10px;background:#F7F9FA;border-radius:10px;font-size:14px}
+.st-lines div{display:flex;justify-content:space-between;gap:8px;padding:3px 0}
+.st-empty{padding:20px;text-align:center;color:#718096}
+#print-area .st-print{padding:12mm 10mm;font-family:Cairo,sans-serif;direction:rtl;color:#000;font-size:12px}
+.sp-h{display:flex;gap:12px;align-items:center;border-bottom:2px solid #164A5B;padding-bottom:8px;margin-bottom:10px}.sp-h img{width:60px}
+.st-print table{width:100%;border-collapse:collapse}.st-print th,.st-print td{border:1px solid #999;padding:4px 6px;text-align:right;vertical-align:top}
+.st-print th{background:#E8EFF4}.sp-l{font-size:10.5px;color:#444}.sp-t td{font-weight:800;background:#F3F6F8}.sp-f{margin-top:10px}
 @media print{.fx,.fx-bar,#app{display:none!important}}
 </style>
 </head>
@@ -61,7 +87,7 @@ body{background:#EEF2F5;margin:0;font-family:Cairo,'Segoe UI',Tahoma,sans-serif;
 <!-- صفحة الفاتورة للعميل بس: مفيش فيها أي رابط أو دخول لبرنامج الحسابات -->
 <div id="app"><div class="loading" style="padding:40px;text-align:center">جاري فتح الفاتورة...</div></div>
 <div id="print-area"></div>
-<script src="../js/config.js?v=202612140510"></script>
-<script type="module" src="f.js?v=202612140510"></script>
+<script src="../js/config.js?v=202612140530"></script>
+<script type="module" src="f.js?v=202612140530"></script>
 </body>
 </html>
