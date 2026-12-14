@@ -722,3 +722,7 @@ html,body{overflow-x:hidden}
 .mtbl td input[data-k=name]{font-weight:700}
 .mtbl table.data-table{overflow:visible}
 @media(max-width:600px){.mtbl td input[data-k=name]{width:170px!important}}
+/* مؤشر الشغل من غير نت */
+.offb{border:0;border-radius:20px;padding:5px 12px;font:700 13px Cairo,sans-serif;cursor:pointer;white-space:nowrap;margin-inline:4px}
+.offb.off{background:#FDECEE;color:#B4232F}.offb.sync{background:#FFF4E5;color:#8A4B06}.offb.ok{background:#E7F5EF;color:#0F5E49}.offb.bad{background:#D94355;color:#fff}
+.offb[hidden]{display:none}

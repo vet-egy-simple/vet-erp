@@ -51,8 +51,95 @@ function toast(msg, kind = 'ok') {
 }
 async function q(p) {
   const { data, error } = await p;
-  if (error) { toast(error.message || 'حصل خطأ', 'err'); throw error; }
+  if (error) { if (!isNetErr(error)) toast(error.message || 'حصل خطأ', 'err'); else if (Date.now() - (q.lastNet || 0) > 20000) { q.lastNet = Date.now(); toast('مفيش نت دلوقتي: الحاجة دي محتاجة نت. جرّب تاني لما النت يرجع.', 'warn'); } throw error; }
   return data;
+}
+// ---------- الشغل من غير نت (034) ----------
+// فواتير أمين المخزن والتحصيلات والمصروفات بتتحفظ على الجهاز لو النت قاطع، وبتترفع لوحدها بالترتيب لما يرجع.
+// كل عملية ليها client_uid، فلو الرفع اتقطع واتعاد مبتتسجلش مرتين. الاعتماد والأرصدة والتقارير محتاجين نت.
+const isNetErr = e => !navigator.onLine || /Failed to fetch|NetworkError|Load failed|fetch failed|Network request failed|ERR_INTERNET|ERR_NETWORK/i.test(String(e?.message || e || ''));
+// قراءة مش ضرورية: لو مفيش نت ترجع قيمة بديلة من غير رسالة
+async function qSoft(p, fb = []) { try { const { data, error } = await p; if (error) { if (isNetErr(error)) return fb; throw error; } return data; } catch (e) { if (isNetErr(e)) return fb; toast(e.message || 'حصل خطأ', 'err'); throw e; } }
+// قراءة بتتحفظ على الجهاز وتتقري منه لو مفيش نت
+async function qCached(key, p) { const k = 'offc:' + key; try { const { data, error } = await p; if (error) throw error; try { localStorage[k] = JSON.stringify(data); } catch {} return data; }
+  catch (e) { if (isNetErr(e) && localStorage[k]) return JSON.parse(localStorage[k]); toast(isNetErr(e) ? 'مفيش نت ومفيش نسخة محفوظة للبيانات دي' : e.message, 'err'); throw e; } }
+const newUid = () => crypto.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => { const r = Math.random() * 16 | 0; return (c === 'x' ? r : (r & 3 | 8)).toString(16); });
+let _idb;
+const idb = () => _idb ||= new Promise((ok, no) => { const r = indexedDB.open('vet-erp-offline', 1); r.onupgradeneeded = () => r.result.createObjectStore('q', { keyPath: 'uid' }); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+const qTx = async (mode, fn) => { const d = await idb(); return new Promise((ok, no) => { const t = d.transaction('q', mode), r = fn(t.objectStore('q')); t.oncomplete = () => ok(r?.result); t.onerror = () => no(t.error); }); };
+const queueAll = async () => ((await qTx('readonly', st => st.getAll())) || []).filter(x => x.user === S.me?.id).sort((a, b) => a.at.localeCompare(b.at));
+const queuePut = it => qTx('readwrite', st => st.put(it));
+const queueDel = uid => qTx('readwrite', st => st.delete(uid));
+async function runOp(op) {
+  if (op.type === 'rpc') { const { data, error } = await sb.rpc(op.name, op.args); if (error) throw error; return data; }
+  const { data, error } = await sb.from(op.table).insert(op.row).select();
+  if (error) { if (error.code === '23505' && /client_uid/.test(error.message || '')) return null; throw error; }   // اترفعت قبل كده
+  return data;
+}
+// بتنفّذ دلوقتي لو فيه نت، ولو مفيش بتحفظ على الجهاز. بترجع { queued } أو { data }
+async function submitOrQueue(op, desc) {
+  const uid = newUid();
+  if (op.type === 'rpc') op.args.p.client_uid = uid; else op.row.client_uid = uid;
+  if (navigator.onLine) { try { return { data: await runOp(op) }; } catch (e) { if (!isNetErr(e)) { toast(e.message || 'حصل خطأ', 'err'); throw e; } } }
+  await queuePut({ uid, op, desc, user: S.me.id, at: new Date().toISOString(), err: null });
+  offBadge(); toast('مفيش نت: اتحفظت على الجهاز، وهتترفع لوحدها أول ما النت يرجع', 'warn');
+  return { queued: true };
+}
+let _syncing = false, _synced = 0;
+async function syncQueue() {
+  if (_syncing || !navigator.onLine || !S.me) return offBadge();
+  const items = (await queueAll()).filter(x => !x.err); if (!items.length) return offBadge();
+  _syncing = true; offBadge(); let ok = 0;
+  try {
+    for (const it of items) {
+      try { await runOp(it.op); await queueDel(it.uid); ok++; }
+      catch (e) { if (isNetErr(e)) break; it.err = e.message || String(e); it.err_at = new Date().toISOString(); await queuePut(it); toast(`عملية اترفضت: ${it.desc} · ${it.err}`, 'err'); }
+    }
+  } finally { _syncing = false; }
+  if (ok) { _synced = Date.now(); toast(`✓ اترفع ${ok} عملية كانت مستنية على الجهاز`); try { await loadRefs(); } catch {} if (S.route) route(); }
+  offBadge();
+}
+async function offBadge() {
+  const b = $('#offb'); if (!b) return;
+  const all = S.me ? await queueAll().catch(() => []) : [], wait = all.filter(x => !x.err).length, bad = all.filter(x => x.err).length;
+  let t = '', cls = '';
+  if (!navigator.onLine) { t = `📴 أوفلاين${wait ? ` · ${wait} مستنية الرفع` : ''}`; cls = 'off'; }
+  else if (_syncing) { t = `⏳ بيرفع ${wait}...`; cls = 'sync'; }
+  else if (wait) { t = `⏳ ${wait} مستنية الرفع`; cls = 'sync'; }
+  else if (Date.now() - _synced < 15000) { t = '✓ اتحمّل كل حاجة'; cls = 'ok'; }
+  if (bad) { t += `${t ? ' · ' : ''}⚠ ${bad} اترفضت`; cls = 'bad'; }
+  b.textContent = t; b.className = 'offb ' + cls; b.hidden = !t;
+}
+function queueModal() {
+  queueAll().then(all => modal({ title: 'العمليات اللي على الجهاز', wide: true,
+    body: `<p class="muted">${navigator.onLine ? 'النت شغال.' : 'مفيش نت دلوقتي.'} العمليات دي اتعملت من غير نت، وبتترفع لوحدها بالترتيب أول ما النت يرجع.</p>` + (all.length ? table('<th>إمتى</th><th>العملية</th><th>الحالة</th><th></th>', all.map(x => `<tr><td class="num">${dt(x.at)}</td><td>${esc(x.desc)}</td>
+      <td>${x.err ? `<span class="text-danger">اترفضت: ${esc(x.err)}</span>` : 'مستنية الرفع'}</td><td>${x.err ? `<button class="btn btn-secondary btn-sm" data-qr="${x.uid}">إعادة المحاولة</button><button class="btn btn-ghost btn-sm text-danger" data-qd="${x.uid}">شيلها</button>` : ''}</td></tr>`).join('')) : empty('مفيش عمليات مستنية', 'كل حاجة اترفعت', 'check')),
+    foot: `<button class="btn btn-secondary" data-x>قفل</button>${all.some(x => !x.err) ? '<button class="btn btn-primary" id="qsync">ارفع دلوقتي</button>' : ''}` }, (m, close) => {
+    m.onclick = async e => {
+      const r = e.target.closest('[data-qr]')?.dataset.qr, d = e.target.closest('[data-qd]')?.dataset.qd;
+      if (r) { const it = all.find(x => x.uid === r); it.err = null; await queuePut(it); close(); await syncQueue(); queueModal(); }
+      if (d) { const it = all.find(x => x.uid === d); if (!(await ask('شيل العملية', `«${esc(it.desc)}» مش هتترفع خالص. متأكد؟`, { ok: 'شيلها', danger: true }))) return; await queueDel(d); close(); offBadge(); queueModal(); }
+    };
+    $('#qsync', m) && ($('#qsync', m).onclick = async () => { close(); await syncQueue(); queueModal(); });
+  }));
+}
+addEventListener('online', () => { offBadge(); setTimeout(syncQueue, 1500); });
+addEventListener('offline', () => offBadge());
+setInterval(() => { if (navigator.onLine) syncQueue(); }, 60000);
+// نسخة محلية من البيانات الأساسية لكل يوزر (من غير سعر الجملة للأدوار اللي مبتشوفهوش)
+const REFS_KEY = () => 'offRefs:' + S.me.id;
+function saveRefsCache() {
+  try {
+    const strip = canMoney() ? (x => x) : (({ wholesale_price, cost, ...r }) => r);
+    localStorage[REFS_KEY()] = JSON.stringify({ at: Date.now(), products: S.products.map(strip), customers: S.customers, people: S.people, profiles: S.profiles,
+      stock: [...S.stock.values()], suppliers: S.suppliers || null, accounts: S.accounts || null });
+    localStorage.offMe = JSON.stringify(S.me);
+  } catch (e) { console.warn('cache', e); }
+}
+function loadRefsCache() {
+  const c = JSON.parse(localStorage[REFS_KEY()] || 'null'); if (!c) return false;
+  Object.assign(S, { products: c.products, customers: c.customers, people: c.people, profiles: c.profiles, suppliers: c.suppliers, accounts: c.accounts, refsAt: c.at });
+  S.stock = new Map(c.stock.map(x => [x.product_id, x])); return true;
 }
 function modal({ title, body, foot = '', wide = false }, onMount) {
   const bg = document.createElement('div'); bg.className = 'modal-bg';
@@ -101,6 +188,10 @@ const isMgr = () => S.me.role === 'manager';
 const canMoney = () => ['manager', 'accountant'].includes(S.me.role);
 
 async function loadRefs() {
+  try { await loadRefsLive(); S.refsAt = Date.now(); saveRefsCache(); }
+  catch (e) { if (isNetErr(e) && loadRefsCache()) return; throw e; }
+}
+async function loadRefsLive() {
   const [products, customers, people, stock, profiles] = await Promise.all([
     q(sb.from('products').select('*').order('name')),
     q(sb.from('customers').select('*').order('name')),
@@ -140,7 +231,7 @@ if (!CASH_ON) G.cash[1] = G.cash[1].filter(([k]) => !['dcash', 'treasury'].inclu
 let _bip = null;
 const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone;
 const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
-if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
 addEventListener('beforeinstallprompt', e => { e.preventDefault(); _bip = e; installBtn(); });
 addEventListener('appinstalled', () => { _bip = null; installBtn(); toast('البرنامج اتنزل على الجهاز'); });
 function installBtn() {
@@ -200,17 +291,25 @@ async function publicInvoice(tokens) {
 async function boot() {
   // اللينكات القديمة (#inv/...) بتتحول لصفحة الفاتورة المستقلة، فالعميل عمره ما يشوف البرنامج
   if (location.hash.startsWith('#inv/')) return location.replace('f/?t=' + location.hash.slice(5));
-  const { data: { session } } = await sb.auth.getSession();
+  let { data: { session } } = await sb.auth.getSession().catch(() => ({ data: {} }));
+  const offMe = JSON.parse(localStorage.offMe || 'null');
+  // من غير نت: لو اليوزر ده كان داخل على الجهاز ده قبل كده، يكمل بالنسخة المحفوظة لحد ما النت يرجع
+  if (!session && !navigator.onLine && offMe) session = { user: { id: offMe.id }, offline: true };
   if (!session) return renderLogin();
-  const me = await q(sb.from('profiles').select('*').eq('id', session.user.id).maybeSingle());
+  let me;
+  try { const r = await sb.from('profiles').select('*').eq('id', session.user.id).maybeSingle(); if (r.error) throw r.error; me = r.data; }
+  catch (e) { if (!isNetErr(e) || offMe?.id !== session.user.id) { toast(e.message || 'حصل خطأ', 'err'); throw e; } me = offMe; }
   if (!me || !me.active) { await sb.auth.signOut(); return renderLogin('اليوزر ده متوقف. كلم المدير.'); }
   S.me = me;
   await loadRefs();
   renderShell();
+  $('#offb').onclick = queueModal;
+  if (S.refsAt && !navigator.onLine) toast(`مفيش نت: شغال بالنسخة المحفوظة على الجهاز (${dt(new Date(S.refsAt).toISOString())})`, 'warn');
   window.addEventListener('hashchange', route);
   document.addEventListener('keydown', globalKeys);
   route();
-  live();
+  try { live(); } catch (e) { console.warn(e); }
+  offBadge(); setTimeout(syncQueue, 3000);
 }
 
 const loginBox = inner => `<div class="login-wrap"><div class="login"><div class="lg"><img src="img/logo.jpg" alt=""><b>${esc(C.COMPANY)}</b><small>نظام الحسابات والمخزن</small></div>${inner}</div></div>`;
@@ -264,7 +363,7 @@ function renderShell() {
         <a class="sb-item" href="#" id="logout">${ico('logout')}<span>${sessionStorage.mgrSess ? 'رجوع للمدير' : 'تسجيل خروج'}</span></a></div></aside>
     <div class="scrim" id="scrim"></div>
     <div class="main-col">${sessionStorage.mgrSess ? `<div class="sw-bar">أنت داخل دلوقتي كـ <b>${esc(S.me.full_name)}</b> (${ROLE[S.me.role] || ''}) · أي حاجة تعملها هتتسجل باسمه <button class="btn btn-sm" id="swback">رجوع للمدير</button></div>` : ''}<header class="topbar">
-      <button class="icon-btn only-m" id="mnu" aria-label="القائمة">${ico('menu')}</button>
+      <button class="icon-btn only-m" id="mnu" aria-label="القائمة">${ico('menu')}</button><button class="offb" id="offb" hidden title="العمليات اللي اتعملت من غير نت"></button>
       <button class="icon-btn no-m" id="col" title="تصغير القائمة">${ico('collapse')}</button>
       <button class="icon-btn flip no-m" id="nvb" title="رجوع للشاشة اللي قبلها">${ico('chev')}</button><button class="icon-btn no-m" id="nvf" title="الشاشة اللي بعدها">${ico('chev')}</button><button class="btn btn-ghost btn-sm" id="undo" title="ترجع عن عملية عملتها بالغلط">${ico('undo')}<span class="no-m"> تراجع</span></button>
       <span class="crumb" id="crumb"></span><h1 id="ptitle"></h1><span class="sp"></span>
@@ -457,7 +556,7 @@ async function route() {
   indicators();
   // عنصر جديد كل مرة عشان أحداث الشاشة اللي قبلها متتراكمش
   const old = $('#main'), main = old.cloneNode(false); old.replaceWith(main); main.innerHTML = '<div class="loading">جاري التحميل...</div>';
-  try { await SCREENS[r](main, arg); } catch (e) { console.error(e); main.innerHTML = empty('حصل خطأ في تحميل الصفحة', String(e.message || ''), 'alert'); }
+  try { await SCREENS[r](main, arg); } catch (e) { console.error(e); main.innerHTML = isNetErr(e) ? empty('الصفحة دي محتاجة نت', 'مفيش نت دلوقتي. فاتورة المخزن والتحصيل والمصروفات شغالين من غير نت.', 'alert') : empty('حصل خطأ في تحميل الصفحة', String(e.message || ''), 'alert'); }
 }
 
 // اختصارات الكيبورد: كل شاشة بتسجل اختصاراتها في S.keys
@@ -591,8 +690,10 @@ async function quickPay(customerId, after) {
       const c = findCustomer($('#qc', m).value), a = Number($('#qa', m).value);
       if (!c || !(a > 0)) return toast('اختار العميل واكتب المبلغ', 'err');
       await busy(btn, async () => {
-        const [row] = await q(sb.from('customer_payments').insert({ customer_id: c.id, amount: a, kind: 'payment', account_id: +$('#qm', m).value || null, collector_id: $('#qco', m).value ? +$('#qco', m).value : null, notes: $('#qn', m).value || null }).select());
-        toast('اتسجل السداد'); close(); after?.();
+        const r = await submitOrQueue({ type: 'insert', table: 'customer_payments', row: { customer_id: c.id, amount: a, kind: 'payment', account_id: +$('#qm', m).value || null, collector_id: $('#qco', m).value ? +$('#qco', m).value : null, notes: $('#qn', m).value || null } }, `سداد ${money(a)} ج من ${c.name}`);
+        if (r.queued) { close(); return; }
+        const [row] = r.data || [];
+        toast('اتسجل السداد'); close(); after?.(); if (!row) return;
         if (pr) printVoucher({ kind: 'in', no: 'ق-' + row.id, date: row.pay_date, party: c.name, amount: a, statement: 'سداد من الحساب' + (accName(row.account_id) ? ' · في ' + accName(row.account_id) : ''), method: row.method, notes: row.notes });
       });
     };
@@ -783,11 +884,17 @@ SCREENS.invoice = async (el) => {
     const p = { lines: cart.map(l => ({ product_id: l.product_id, qty: l.qty, price: l.price })), discount: Number($('#disc').value || 0), notes: $('#notes').value };
     if (c) p.customer_id = c.id; else p.customer = { name: cv.split(' | ')[0], phone: $('#cph').value, address: $('#cad').value, rep_id: $('#crep').value || null };
     await busy(btn, async () => {
-      const id = editId ? await q(sb.rpc('update_warehouse_invoice', { p_id: editId, p })) : await q(sb.rpc('create_warehouse_invoice', { p }));
-      toast(editId ? `اتعدلت الفاتورة #${id}` : `اتحفظت الفاتورة #${id}`);
+      let newId = null;
+      if (!editId) {
+        const r = await submitOrQueue({ type: 'rpc', name: 'create_warehouse_invoice', args: { p } }, `فاتورة مخزن: ${c ? c.name : p.customer.name} (${p.lines.length} صنف)`);
+        if (r.queued) { delete localStorage[DK]; S.dirty = false; if (printIt) toast('الطباعة هتبقى متاحة بعد ما الفاتورة تترفع', 'warn'); return SCREENS.invoice(el); }
+        newId = r.data;
+      }
+      const id = editId ? await q(sb.rpc('update_warehouse_invoice', { p_id: editId, p })) : null;
+      toast(editId ? `اتعدلت الفاتورة #${id}` : `اتحفظت الفاتورة #${newId}`);
       delete localStorage[DK]; S.dirty = false;
       await loadRefs();
-      if (printIt) printInvoices(await fetchInvoices([id]));
+      if (printIt && (id || newId)) printInvoices(await fetchInvoices([id || newId]));
       SCREENS.invoice(el); indicators();
     });
   };
@@ -2398,8 +2505,8 @@ SCREENS.prices = async (el) => {
 // ---------- التحصيلات والخصومات ----------
 SCREENS.payments = async (el) => {
   const [cp, spay] = await Promise.all([
-    q(sb.from('customer_payments').select('*').order('id', { ascending: false }).limit(50)),
-    q(sb.from('supplier_payments').select('*').order('id', { ascending: false }).limit(30)),
+    qSoft(sb.from('customer_payments').select('*').order('id', { ascending: false }).limit(50)),
+    qSoft(sb.from('supplier_payments').select('*').order('id', { ascending: false }).limit(30)),
   ]);
   const collectors = S.people.filter(p => ['driver', 'rep'].includes(p.kind) && p.active);
   el.innerHTML = `<div class="cols-2"><div class="page-section"><div class="section-title">${ico('cash')} تحصيل من عميل / خصم</div>
@@ -2435,7 +2542,8 @@ SCREENS.payments = async (el) => {
     const c = findCustomer($('#pc').value); const a = Number($('#pa').value);
     if (!c || !(a > 0)) return toast('اختار العميل واكتب المبلغ', 'err');
     await busy(e.currentTarget, async () => {
-      await q(sb.from('customer_payments').insert({ customer_id: c.id, amount: a, kind: $('#pk').value, collector_id: $('#pco').value || null, pay_date: $('#pd').value, notes: $('#pn').value, account_id: $('#pk').value === 'payment' ? +$('#pm').value || null : null }));
+      const r = await submitOrQueue({ type: 'insert', table: 'customer_payments', row: { customer_id: c.id, amount: a, kind: $('#pk').value, collector_id: $('#pco').value || null, pay_date: $('#pd').value, notes: $('#pn').value, account_id: $('#pk').value === 'payment' ? +$('#pm').value || null : null } }, `${$('#pk').value === 'discount' ? 'خصم' : 'تحصيل'} ${money(a)} ج من ${c.name}`);
+      if (r.queued) return SCREENS.payments(el);
       toast('اتسجل'); SCREENS.payments(el);
     });
   };
@@ -2821,7 +2929,7 @@ SCREENS.master = async (el, arg) => {
 
 // ---------- المصروفات (على العربيات) ----------
 SCREENS.expenses = async (el) => {
-  const [items, vehicles] = await Promise.all([q(sb.from('expense_items').select('*').order('name')), q(sb.from('vehicles').select('*').order('name'))]);
+  const [items, vehicles] = await Promise.all([qCached('expense_items', sb.from('expense_items').select('*').order('name')), qCached('vehicles', sb.from('vehicles').select('*').order('name'))]);
   const act = items.filter(i => i.active), staff = S.people.filter(p => p.active && ['driver', 'employee', 'rep', 'accountant', 'other'].includes(p.kind));
   el.innerHTML = `<div class="page-section"><div class="section-title">${ico('plus')} مصروف جديد</div>
     <div class="row" style="align-items:flex-end"><div class="form-group"><label>التاريخ</label><input type="date" id="xd" value="${today()}"></div>
@@ -2843,7 +2951,7 @@ SCREENS.expenses = async (el) => {
   const load = async () => {
     let qq = sb.from('expenses').select('*').gte('exp_date', $('#x1').value).lte('exp_date', $('#x2').value).order('exp_date', { ascending: false }).order('id', { ascending: false });
     if ($('#xfi').value) qq = qq.eq('item_id', +$('#xfi').value); if ($('#xfv').value) qq = qq.eq('vehicle_id', +$('#xfv').value);
-    const rs = await q(qq), ok = rs.filter(r => r.status === 'posted');
+    const rs = await qSoft(qq), ok = rs.filter(r => r.status === 'posted');
     const grp = key => { const m = new Map(); ok.forEach(r => m.set(key(r), (m.get(key(r)) || 0) + Number(r.amount))); return [...m].sort((a, b) => b[1] - a[1]); };
     const iname = id => items.find(i => i.id === id)?.name || '', vname = id => vehicles.find(v => v.id === id)?.name || '';
     const total = ok.reduce((a, r) => a + Number(r.amount), 0);
@@ -2861,7 +2969,8 @@ SCREENS.expenses = async (el) => {
     if (!$('#xi').value || !(a > 0)) return toast('اختار البند واكتب المبلغ', 'err');
     if (needV() && !$('#xv').value) { $('#xv').focus(); return toast('المصروف ده لازم يتسجل على عربية', 'err'); }
     await busy(e.currentTarget, async () => {
-      await q(sb.from('expenses').insert({ exp_date: $('#xd').value, item_id: +$('#xi').value, amount: a, vehicle_id: $('#xv').value ? +$('#xv').value : null, person_id: $('#xp').value ? +$('#xp').value : null, account_id: +$('#xm').value || null, notes: $('#xn').value || null }));
+      const r = await submitOrQueue({ type: 'insert', table: 'expenses', row: { exp_date: $('#xd').value, item_id: +$('#xi').value, amount: a, vehicle_id: $('#xv').value ? +$('#xv').value : null, person_id: $('#xp').value ? +$('#xp').value : null, account_id: +$('#xm').value || null, notes: $('#xn').value || null } }, `مصروف ${money(a)} ج: ${$('#xi').selectedOptions[0]?.textContent || ''}`);
+      if (r.queued) { $('#xa').value = ''; $('#xn').value = ''; return; }
       toast('اتسجل المصروف'); $('#xa').value = ''; $('#xn').value = ''; load();
     });
   };
