@@ -2298,6 +2298,52 @@ SCREENS.opening = async (el) => {
   draw();
 };
 
+// ---------- استيراد ليستة البيع من تاب Public (مرة أخيرة) ثم وقف الشيت (031) ----------
+const PUBLIC_CSV = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vRY3wL5muxfGtXfB4cG1wgpeC8CQqFJigzCGpEeKiRgpf-DfpFlfX0P5EcDUX512WyExUJ24yg0_2gD/pub?gid=836546166&single=true&output=csv';
+function parseCSV(t) {
+  const rows = []; let r = [], f = '', qd = false;
+  for (let i = 0; i < t.length; i++) { const c = t[i];
+    if (qd) { if (c === '"') { if (t[i + 1] === '"') { f += '"'; i++; } else qd = false; } else f += c; }
+    else if (c === '"') qd = true; else if (c === ',') { r.push(f); f = ''; } else if (c === '\n') { r.push(f); rows.push(r); r = []; f = ''; } else if (c !== '\r') f += c; }
+  if (f !== '' || r.length) { r.push(f); rows.push(r); }
+  return rows;
+}
+async function importPublicList(after) {
+  let txt;
+  try { const res = await fetch(PUBLIC_CSV + '&_=' + Date.now(), { cache: 'no-store' }); if (!res.ok) throw new Error(res.status); txt = await res.text(); }
+  catch (e) { return toast('مقدرتش أقرا تاب Public من الشيت: ' + e.message, 'err'); }
+  const seen = new Set(), list = [];
+  parseCSV(txt).slice(1).forEach(r => {
+    const name = String(r[2] || '').replace(/\s+/g, ' ').trim(); if (!r[0]?.trim() || !name) return;
+    const k = normAr(name); if (seen.has(k)) return; seen.add(k);
+    const v = parseFloat(String(r[4] || '').replace(/,/g, ''));
+    list.push({ main: r[0].trim(), sub: (r[1] || '').trim(), name, desc: (r[3] || '').trim(), price: isNaN(v) ? null : v, sort: list.length + 1 });
+  });
+  if (list.length < 5) return toast('تاب Public راجع فاضي، مفيش حاجة اتغيرت', 'err');
+  const byName = new Map(S.products.map(p => [normAr(p.name), p]));
+  const match = [], add = [], off = [], chg = [];
+  list.forEach(it => { const p = byName.get(normAr(it.name));
+    if (!p) add.push(it); else if (!p.active) off.push(it.name);
+    else { match.push({ ...it, id: p.id }); if (p.kind !== 'طيور' && it.price > 0 && Number(it.price) !== Number(p.sale_price)) chg.push({ name: p.name, old: p.sale_price, new: it.price }); } });
+  const L = (arr, t) => arr.length ? `<details style="margin-top:8px"><summary>${t} (${arr.length})</summary><div style="margin-top:6px">${arr.map(esc).join('، ')}</div></details>` : '';
+  modal({ title: 'استيراد ليستة البيع من الشيت', wide: true,
+    body: `<p>في تاب Public <b>${list.length}</b> صنف: <b>${match.length}</b> موجودين في السيستم، و<b>${add.length}</b> هيتضافوا أصناف جديدة.</p>
+      <p class="muted">بعد الاستيراد: الأصناف دي بس هي اللي تظهر في ليستة البيع، ومزامنة شيت Master هتقف، والأسعار هتتحدد من السيستم بس.</p>
+      ${chg.length ? `<details open><summary>أسعار هتتغير عشان تبقى زي الليستة (${chg.length})</summary>${table('<th>الصنف</th><th class="n">في السيستم</th><th class="n">في الليستة</th>', chg.map(c => `<tr><td>${esc(c.name)}</td><td class="n">${money(c.old)}</td><td class="n">${money(c.new)}</td></tr>`).join(''))}</details>` : '<p>✓ كل الأسعار زي السيستم.</p>'}
+      ${L(add.map(a => a.name), 'أصناف جديدة هتتضاف')}${L(off, 'موقوفة في السيستم (مش هتظهر)')}`,
+    foot: `<button class="btn btn-secondary" data-x>رجوع</button><button class="btn btn-success" id="impgo">استورد ووقف الشيت</button>` }, (m, close) => {
+    $('#impgo', m).onclick = e => busy(e.currentTarget, async () => {
+      if (add.length) {
+        const ins = await q(sb.from('products').insert(add.map(a => ({ name: a.name, company: a.sub || null, kind: /مستلزم/.test(a.main) ? 'مستلزمات' : 'دواء', sale_price: a.price > 0 ? a.price : 0 }))).select('id,name'));
+        ins.forEach(p => { const a = add.find(x => normAr(x.name) === normAr(p.name)); if (a) match.push({ ...a, id: p.id }); });
+      }
+      const r = await q(sb.rpc('import_public_list', { p_items: match }));
+      await q(sb.from('app_settings').upsert({ key: 'sheet_price_sync', value: false }));
+      toast(`اتستورد ${r.shown} صنف في الليستة · ${r.price_changed} سعر اتعدّل · الشيت وقف`); close(); await loadRefs(); after?.();
+    });
+  });
+}
+
 SCREENS.prices = async (el) => {
   let kind = sessionStorage.priceKind || 'طيور', term = '';
   const kinds = ['الكل', ...new Set(S.products.map(p => p.kind))];
@@ -2305,12 +2351,16 @@ SCREENS.prices = async (el) => {
   const lastChange = id => logs.find(l => l.row_id === String(id) && l.old_data && Number(l.old_data.sale_price) !== Number(l.new_data.sale_price));
   // آخر تحديث تلقائي من شيت قائمة الأسعار (013)
   const sy = ((await sb.from('price_sync_log').select('*').order('id', { ascending: false }).limit(1)).data || [])[0];
+  const syncOn = ((await sb.from('app_settings').select('value').eq('key', 'sheet_price_sync')).data || [])[0]?.value !== false;
+  const srcBox = `<div class="page-section"><div class="section-title">${ico('tag')} مصدر أسعار البيع</div>
+    ${syncOn ? `<div class="alert alert-warn">أسعار الأدوية والمستلزمات لسه بتتحدث من شيت «قائمة الأسعار» كل 5 دقايق.</div>` : `<div class="alert alert-info">✓ السيستم هو المرجع: أسعار البيع بتتحدد من هنا بس، وشيت Master مبقاش بيغيّر حاجة. ليستة البيع على الموقع بتاخد من هنا.</div>`}
+    ${isMgr() ? `<div class="row" style="gap:8px">${syncOn ? `<button class="btn btn-primary" id="pimp" style="flex:0 0 auto">${ico('download')} استيراد ليستة البيع من الشيت (آخر مرة) ووقف الشيت</button>` : `<button class="btn btn-secondary btn-sm" id="pimp" style="flex:0 0 auto">استيراد الليستة من الشيت تاني</button><button class="btn btn-ghost btn-sm" id="pson" style="flex:0 0 auto">رجّع مزامنة الشيت</button>`}</div>` : `<p class="muted" style="margin:0">سعر بيع الأدوية والمستلزمات بيحدده المدير. الطيور والكتاكيت بتتحط هنا كل يوم.</p>`}</div>`;
   const L = (arr, t) => arr?.length ? `<details style="margin-top:8px"><summary>${t} (${arr.length})</summary><div style="margin-top:6px">${arr.map(esc).join('، ')}</div></details>` : '';
   const syncBox = sy ? `<div class="page-section"><div class="section-title">${ico('clock')} الأصناف وأسعار البيع من شيت قائمة الأسعار <small>آخر تحديث: ${dt(sy.at)}</small></div>
     <div class="muted">في الشيت ${sy.total} صنف · اتضاف ${sy.added || 0} صنف جديد · اتغير سعر ${sy.updated}${sy.dups?.length ? ` · <span class="text-warning">${sy.dups.length} اسم متكرر في الشيت</span>` : ''}${sy.inactive?.length ? ` · <span class="text-warning">${sy.inactive.length} موقوف في البرنامج</span>` : ''}</div>
     ${sy.changes.length ? `<details style="margin-top:8px"><summary>الأسعار اللي اتغيرت (${sy.changes.length})</summary>${table('<th>الصنف</th><th class="n">كان</th><th class="n">بقى</th>', sy.changes.map(c => `<tr><td>${esc(c.name)}</td><td class="n">${money(c.old)}</td><td class="n">${money(c.new)}</td></tr>`).join(''))}</details>` : ''}
     ${L(sy.created, 'أصناف اتضافت من الشيت')}${L(sy.dups, 'أسماء متكررة في الشيت (اتاخد أول واحد)')}${L(sy.inactive, 'أصناف في الشيت بس موقوفة في البرنامج')}</div>` : '';
-  el.innerHTML = syncBox + `<div class="page-section"><div class="row" style="align-items:center"><div class="search-box" style="flex:2">${ico('search')}<input id="pq" placeholder="بحث بالصنف" style="padding-inline-start:40px"></div></div>
+  el.innerHTML = srcBox + (syncOn ? syncBox : '') + `<div class="page-section"><div class="row" style="align-items:center"><div class="search-box" style="flex:2">${ico('search')}<input id="pq" placeholder="بحث بالصنف" style="padding-inline-start:40px"></div></div>
     <div class="chips">${kinds.map(k => `<button class="chip" data-k="${esc(k)}">${esc(k)}</button>`).join('')}</div><div id="pt"></div>
     <div class="row" style="margin-top:12px;align-items:center"><span class="muted" id="pchg"></span><button class="btn btn-primary" id="sv" style="flex:0 0 auto">حفظ الأسعار المتغيرة</button></div></div>`;
   const draw = () => {
@@ -2319,7 +2369,7 @@ SCREENS.prices = async (el) => {
     $('#pt').innerHTML = ps.length ? table(`<th>الصنف</th>${canMoney() ? '<th class="n">سعر الجملة</th>' : ''}<th class="n">السعر الحالي</th><th>السعر الجديد</th><th class="n">المكسب</th><th>آخر تعديل</th>`, ps.map(p => {
       const lc = lastChange(p.id);
       return `<tr><td><b>${esc(p.name)}</b></td>${canMoney() ? `<td class="n">${money(p.wholesale_price)}</td>` : ''}<td class="n">${money(p.sale_price)}</td>
-        <td style="width:140px"><input type="number" data-id="${p.id}" value="${p.sale_price}"></td><td class="n" data-m="${p.id}">${money(p.sale_price - p.wholesale_price)}</td>
+        <td style="width:140px"><input type="number" data-id="${p.id}" value="${p.sale_price}" ${p.kind !== 'طيور' && !isMgr() ? 'disabled title="المدير بس"' : ''}></td><td class="n" data-m="${p.id}">${money(p.sale_price - p.wholesale_price)}</td>
         <td class="muted" style="font-size:12.5px">${lc ? `${esc(lc.user_name || '')} · ${dt(lc.at)}<br>كان ${money(lc.old_data.sale_price)}` : '—'}</td></tr>`; }).join('')) : empty('مفيش أصناف');
     chg();
   };
@@ -2331,6 +2381,10 @@ SCREENS.prices = async (el) => {
   el.querySelector('.chips').onclick = e => { if (e.target.dataset.k) { kind = sessionStorage.priceKind = e.target.dataset.k; draw(); } };
   $('#pq').oninput = e => { term = e.target.value.trim(); draw(); };
   $('#pt').oninput = e => { const id = e.target.dataset.id; if (!id) return; const p = prod(+id); $(`[data-m="${id}"]`).textContent = money(Number(e.target.value) - p.wholesale_price); chg(); };
+  $('#pimp') && ($('#pimp').onclick = () => importPublicList(() => SCREENS.prices(el)));
+  $('#pson') && ($('#pson').onclick = async () => {
+    if (!await ask('رجّع مزامنة الشيت', 'أسعار الأدوية والمستلزمات هترجع تتغير من شيت Master كل 5 دقايق، وأي سعر حطيته هنا ممكن يتغير. متأكد؟', { ok: 'رجّعها', danger: true })) return;
+    await q(sb.from('app_settings').upsert({ key: 'sheet_price_sync', value: true })); toast('المزامنة رجعت'); SCREENS.prices(el); });
   $('#sv').onclick = async e => {
     const ch = chg(); if (!ch.length) return toast('مفيش أسعار اتغيرت', 'warn');
     await busy(e.currentTarget, async () => {
@@ -2716,7 +2770,7 @@ function purchaseReturn(pu, ls, after) {
 
 // ---------- البيانات الأساسية ----------
 const MASTER = {
-  products: { t: 'الأصناف', cols: [['name', 'الاسم'], ['company', 'الشركة'], ['kind', 'النوع', ['دواء', 'مستلزمات', 'طيور', 'أخرى']], ['unit', 'الوحدة'], ['sale_price', 'سعر البيع', 'n'], ['retail_price', 'سعر القطاعي', 'n'], ['wholesale_price', 'سعر الجملة', 'n', 'mgr'], ['min_qty', 'حد الطلب', 'n']] },
+  products: { t: 'الأصناف', cols: [['name', 'الاسم'], ['company', 'الشركة'], ['kind', 'النوع', ['دواء', 'مستلزمات', 'طيور', 'أخرى']], ['unit', 'الوحدة'], ['sale_price', 'سعر البيع', 'n', 'mgr'], ['retail_price', 'سعر القطاعي', 'n'], ['wholesale_price', 'سعر الجملة', 'n', 'mgr'], ['min_qty', 'حد الطلب', 'n'], ['pub_show', 'في ليستة البيع', 'bool', 'mgr'], ['pub_main', 'قسم الليستة', null, 'mgr'], ['pub_sub', 'القسم الفرعي', null, 'mgr'], ['pub_desc', 'وصف في الليستة', null, 'mgr']] },
   customers: { t: 'العملاء', cols: [['name', 'الاسم'], ['phone', 'التليفون'], ['address', 'العنوان'], ['line', 'الخط', ['', 'بحري', 'قبلي']], ['rep_id', 'المندوب', 'rep'], ['supplier_id', 'نفس الشخص كمورد', 'supp'], ['opening_balance', 'رصيد افتتاحي', 'n', 'mgr']] },
   suppliers: { t: 'الموردين', cols: [['name', 'الاسم'], ['phone', 'التليفون'], ['opening_balance', 'رصيد افتتاحي', 'n', 'mgr']] },
   people: { t: 'السواقين والمناديب والموظفين والشركاء', mgr: true, cols: [['kind', 'النوع', ['driver', 'rep', 'accountant', 'employee', 'partner', 'other']], ['name', 'الاسم'], ['phone', 'التليفون'], ['opening_balance', 'رصيد افتتاحي (موجب = عليه)', 'n', 'mgr']] },
