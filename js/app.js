@@ -679,7 +679,7 @@ SCREENS.invoice = async (el) => {
   el.innerHTML = `<div class="page-header"><h2>${editId ? 'تعديل فاتورة #' + editId : 'فاتورة جديدة'}</h2><span class="status-badge ${editId ? 'st-pending' : 'st-info'}">${editId ? 'تعديل' : 'جديدة'}</span>
       <div class="meta"><span>${ico('calendar')} ${today()}</span><span>أمين المخزن: ${esc(S.me.full_name)}</span></div><span class="sp"></span>
       <button class="btn btn-ghost btn-sm" id="keys">اختصارات <span class="kbd">?</span></button></div>
-    <div class="split"><div>
+    <div class="split wh-inv"><div>
       <div class="search-box">${ico('search')}<input class="search-lg" id="ps" placeholder="ابحث باسم الصنف أو الشركة... (F2)" autocomplete="off"></div>
       <div class="chips">${kinds.map(k => `<button class="chip ${k === filter ? 'on' : ''}" data-k="${esc(k)}">${esc(k)}</button>`).join('')}<span class="faint" id="pc" style="margin-inline-start:auto;align-self:center"></span></div>
       <div class="results"><div class="res-head"><span>الصنف</span><span>سعر البيع</span><span>المتاح</span></div><div id="pl"></div></div></div>
