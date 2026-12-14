@@ -686,7 +686,7 @@ SCREENS.invoice = async (el) => {
       <div class="results"><div class="res-head"><span>الصنف</span><span>سعر البيع</span><span>المتاح</span></div><div id="pl"></div></div></div>
     <div class="page-section sticky">
       <div class="section-title">بيانات العميل</div>
-      <input id="cu" placeholder="اكتب حرف من اسم العميل أو رقمه واختار (F3)، أو اكتب الاسم بإيدك" autocomplete="off">
+      <div style="position:relative"><input id="cu" placeholder="اكتب حرف من اسم العميل أو رقمه واختار (F3)، أو اكتب الاسم بإيدك" autocomplete="off"></div>
       <div id="cinfo"></div>
       <div id="newc" hidden><div class="alert alert-warn" style="margin-top:8px">✍ اسم مكتوب بإيدك: هيتكتب على الفاتورة بس، ومش هيتسجل عميل في السيستم. الحسابات هي اللي هتربطه بالعميل الصح وقت الاعتماد.</div>
         <div class="row"><div class="form-group"><label>تليفون</label><input id="cph" dir="ltr"></div><div class="form-group"><label>المندوب</label><select id="crep">${peopleOptions('rep')}</select></div></div>
@@ -735,7 +735,8 @@ SCREENS.invoice = async (el) => {
   };
   const custInfo = () => {
     const v = $('#cu').value.trim(), c = findCustomer(v);
-    $('#newc').hidden = !v || !!c;
+    const anyMatch = v && S.customers.some(x => x.active && matchAr(x.name + ' ' + (x.phone || ''), v));
+    $('#newc').hidden = !v || !!c || (document.activeElement === $('#cu') && anyMatch);
     $('#cinfo').innerHTML = c ? `<div class="cust-card"><span>${ico('phone')} ${esc(c.phone || '—')}</span><span>${esc(c.address || '')}</span>${c.rep_id ? `<span>المندوب: ${esc(pname(c.rep_id))}</span>` : ''}</div>` : '';
     persist();
   };
@@ -765,6 +766,7 @@ SCREENS.invoice = async (el) => {
   };
   $('#disc').oninput = totals; $('#notes').oninput = persist;
   $('#cu').oninput = custInfo;
+  $('#cu').addEventListener('blur', () => setTimeout(custInfo, 200));
   picker($('#cu'), { items: () => S.customers.filter(c => c.active), text: c => c.name + ' ' + (c.phone || '') + ' ' + (c.address || ''), label: c => c.name, sub: c => esc([c.phone, c.address].filter(Boolean).join(' · ')), max: 30,
     onPick: c => { $('#cu').value = custLabel(c); custInfo(); $('#ps').focus(); } });
   $('#keys').onclick = showShortcuts;
