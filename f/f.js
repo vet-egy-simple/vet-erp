@@ -15,12 +15,6 @@ const tokens = (new URLSearchParams(location.search).get('t') || '').split(',').
   if (!tokens.length) return fail();
   const res = await Promise.all(tokens.map(t => sb.rpc('get_invoice_by_token', { p_token: t }).then(x => x.data).catch(() => null)));
   const ok = res.filter(Boolean); if (!ok.length) return fail();
-  // شكل الطباعة نفسه على الشاشة
-  const st = document.createElement('style');
-  st.textContent = [...document.styleSheets].flatMap(sh => { try { return [...sh.cssRules]; } catch { return []; } })
-    .filter(x => x.media && [...x.media].includes('print')).flatMap(x => [...x.cssRules]).filter(x => x.selectorText && !/body|#print-area$|^#print-area\s*$/.test(x.selectorText))
-    .map(x => x.selectorText.split(',').map(z => '.pub-doc ' + z.trim().replace(/^#print-area(\.a4)?\s*/, '')).join(', ') + '{' + x.style.cssText + '}').join('\n');
-  document.head.append(st);
   const row = (k, v, cls = '') => `<div class="${cls}"><span>${k}</span><b>${v}</b></div>`;
   const html = ok.map(x => { const sub = x.lines.reduce((a, l) => a + l.qty * l.price, 0), net = sub - Number(x.discount || 0), c = x.customer || {};
     return `<div class="inv2"><div class="i2-h"><div class="i2-co"><img src="../img/logo.jpg"><b>${esc(C.COMPANY)}</b></div><div class="i2-title">فاتورة بيع${x.sale_type === 'قطاعي' ? ' (قطاعي)' : ''}</div></div>
@@ -35,9 +29,30 @@ const tokens = (new URLSearchParams(location.search).get('t') || '').split(',').
       <div class="i2-sp"></div>
       <div class="i2-f"><div class="i2-acc">المحاسب: <b>${esc(x.approver_name || '')}</b>${x.approver_phone ? ` · <b dir="ltr">${esc(x.approver_phone)}</b>` : ''}</div><div class="i2-cm">${esc(C.COMPLAINTS || '')}</div></div></div>`; });
   const bal = ok[ok.length - 1].balance;
-  $('#app').innerHTML = `<div class="pub-wrap"><div class="pub-bar"><b>${esc(C.COMPANY)}</b><button class="btn btn-secondary" id="pubp">حفظ PDF / طباعة</button></div>
-    ${bal != null ? `<div class="alert alert-info">رصيد حضرتك الحالي: <b class="num">${money(bal)}</b> ج</div>` : ''}<div class="pub-doc">${html.join('')}</div>
-    <div class="pub-foot">${esc(C.COMPLAINTS || '')}</div></div>`;
+  // شاشة الموبايل: كروت مرتبة (والطباعة/PDF بشكل الفاتورة العادي من #print-area)
+  const tel = p => String(p || '').replace(/[^\d+]/g, '');
+  const card = x => { const sub = x.lines.reduce((a, l) => a + l.qty * l.price, 0), net = sub - Number(x.discount || 0), c = x.customer || {};
+    const kv = (k, v, ltr) => v ? `<div class="kv"><span>${k}</span><b${ltr ? ' dir="ltr"' : ''}>${esc(v)}</b></div>` : '';
+    const tr = (k, v, cls = '') => `<div class="tr ${cls}"><span>${k}</span><b>${v}</b></div>`;
+    return `<section class="fx-card">
+      <div class="fx-no"><span>فاتورة رقم <b>${esc(x.invoice_no)}</b></span><span>${esc(x.biz_date)}</span></div>
+      <div class="fx-info">${kv('دكتور /', c.name)}${kv('التليفون', c.phone, 1)}${kv('العنوان', c.address)}${kv('المندوب', x.driver)}</div>
+      <div class="fx-items"><div class="fx-ih"><span>الصنف</span><span>الإجمالي</span></div>
+        ${x.lines.map(l => `<div class="fx-it"><div class="nm">${esc(l.name)}</div><div class="ln"><span><b>${fmt(l.qty)}</b> × ${money(l.price)}</span><b>${money(l.qty * l.price)}</b></div></div>`).join('')}</div>
+      <div class="fx-tot">${tr('عدد الأصناف', x.lines.length)}${Number(x.discount) ? tr('الإجمالي', money(sub)) + tr('الخصم', money(x.discount)) : ''}
+        ${tr('صافي الفاتورة', money(net) + ' ج', 'net')}${Number(x.paid) ? tr('المدفوع', money(x.paid)) + tr('المتبقي', money(net - x.paid) + ' ج') : ''}</div>
+      ${x.notes ? `<div class="fx-notes"><b>ملاحظات:</b> ${esc(x.notes)}</div>` : ''}
+      ${x.approver_name ? `<div class="fx-acc">المحاسب: <b>${esc(x.approver_name)}</b></div>` : ''}</section>`; };
+  const acc = [...ok].reverse().find(x => tel(x.approver_phone)), mgr = tel(C.MANAGER_PHONE);
+  const btns = (acc ? `<a class="fx-call acc" href="tel:${tel(acc.approver_phone)}">📞 اتصل بالحسابات<small>${esc(acc.approver_name || '')}</small></a>` : '')
+    + (mgr ? `<a class="fx-call mgr" href="tel:${mgr}">📞 ${esc(C.MANAGER_TITLE || 'المدير')}<small>${esc(C.MANAGER_NAME || '')}</small></a>` : '');
+  $('#app').innerHTML = `<div class="fx">
+    <header class="fx-h"><img src="../img/logo.jpg" alt=""><div><b>${esc(C.COMPANY)}</b><span>فاتورة بيع</span></div><button class="fx-pdf" id="pubp">حفظ PDF / طباعة</button></header>
+    ${bal != null ? `<div class="fx-bal">رصيد حضرتك الحالي: <b dir="ltr">${money(bal)}</b> ج</div>` : ''}
+    ${ok.map(card).join('')}
+    ${btns ? `<div class="fx-help">لو في أي استفسار عن الفاتورة كلّمنا</div>` : ''}
+    <div class="fx-foot">${esc(C.COMPLAINTS || '')}</div></div>
+    ${btns ? `<div class="fx-bar">${btns}</div>` : ''}`;
   $('#print-area').className = 'a4'; $('#print-area').innerHTML = html.join('');
   $('#pubp').onclick = () => { const ps = document.createElement('style'); ps.textContent = '@page{size:A4 portrait;margin:0}'; document.head.append(ps); window.print(); };
 })();
