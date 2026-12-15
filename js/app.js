@@ -18,9 +18,51 @@ const METHOD = { cash: 'كاش', transfer: 'تحويل بنكي', wallet: 'مح�
 const ACC_KIND = { cash: 'خزنة', wallet: 'محفظة', bank: 'بنك', custody: 'عهدة' };
 const defAccount = () => { const a = (S.accounts || []).filter(x => x.active); return (a.find(x => x.id === +localStorage.defAcct) || a.find(x => x.kind === 'cash') || a[0])?.id; };
 const accountOptions = (sel = defAccount()) => Object.entries(ACC_KIND).map(([k, v]) => { const xs = (S.accounts || []).filter(a => a.active && a.kind === k);
-  return xs.length ? `<optgroup label="${v}">${xs.map(a => `<option value="${a.id}" ${a.id === sel ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</optgroup>` : ''; }).join('');
+  return xs.length ? `<optgroup label="${v}">${xs.map(a => `<option data-acc value="${a.id}" ${a.id === sel ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</optgroup>` : ''; }).join('');
 const custodyOf = personId => (S.accounts || []).find(a => a.kind === 'custody' && a.holder_id === personId && a.active)?.id;
 const accName = id => (S.accounts || []).find(a => a.id === id)?.name || '';
+
+// ---------- اختيار بالبحث لأي حساب (15/12): اكتب حرف أو اتنين من الاسم ← النتايج ← أسهم و Enter ----------
+// بيشتغل لوحده على أي قايمة حسابات (option[data-acc]) أو أي select عليه data-search. الـ select الأصلي بيفضل موجود ومخفي
+// وشايل القيمة، فكل الكود القديم ($('#x').value / onchange) شغال زي ما هو.
+const normAcc = s => String(s || '').toLowerCase().replace(/[أإآٱ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/[ؤ]/g, 'و').replace(/[ئ]/g, 'ي')
+  .replace(/[ً-ْـ]/g, '').replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/^(ح\s*\/|حساب)\s*/, '').trim();
+const _selVal = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value');
+function enhanceSelect(sel) {
+  if (sel._ss || sel.multiple) return; sel._ss = true;
+  const w = document.createElement('div'); w.className = 'ss-wrap';
+  const inp = document.createElement('input'); inp.className = 'ss-in'; inp.autocomplete = 'off'; inp.placeholder = 'اكتب أول حروف الاسم…';
+  const box = document.createElement('div'); box.className = 'ss-list'; box.hidden = true;
+  w.style.cssText = sel.style.cssText; sel.parentNode.insertBefore(w, sel); w.append(inp, box, sel); sel.classList.add('ss-hidden'); sel.tabIndex = -1;
+  if (sel.id) { const lb = document.querySelector(`label[for="${sel.id}"]`); if (lb) lb.htmlFor = ''; }
+  let hits = [], cur = 0;
+  const opts = () => [...sel.options].map(o => ({ v: o.value, t: o.textContent.trim(), g: o.parentElement.tagName === 'OPTGROUP' ? o.parentElement.label : '', o }));
+  const sync = () => { const o = sel.selectedOptions[0]; inp.value = o && o.value !== '' ? o.textContent.trim() : ''; inp.title = inp.value; inp.disabled = sel.disabled; };
+  Object.defineProperty(sel, 'value', { configurable: true, get() { return _selVal.get.call(this); }, set(v) { _selVal.set.call(this, v); sync(); } });
+  new MutationObserver(sync).observe(sel, { childList: true, subtree: true, attributes: true, attributeFilter: ['disabled'] });
+  const draw = () => { box.innerHTML = hits.length ? hits.map((h, i) => `<div class="ss-it${i === cur ? ' on' : ''}${h.v === sel.value ? ' sel' : ''}" data-i="${i}">${esc(h.t || '—')}${h.g ? `<small>${esc(h.g)}</small>` : ''}</div>`).join('') : '<div class="ss-none">مفيش حساب بالاسم ده</div>';
+    box.querySelector('.on')?.scrollIntoView({ block: 'nearest' }); };
+  const open = all => { const qv = all ? '' : normAcc(inp.value); const os = opts();
+    // اللي بيبدأ بالحروف الأول، وبعده اللي فيه الحروف في أي مكان
+    hits = qv ? [...os.filter(h => normAcc(h.t).startsWith(qv)), ...os.filter(h => !normAcc(h.t).startsWith(qv) && (normAcc(h.t).includes(qv) || normAcc(h.g).startsWith(qv)))] : os;
+    cur = Math.max(0, hits.findIndex(h => h.v === sel.value)); if (qv) cur = 0; box.hidden = false; draw(); };
+  const pick = h => { if (!h) return; box.hidden = true; if (h.v !== sel.value) { sel.value = h.v; sel.dispatchEvent(new Event('change', { bubbles: true })); } else sync(); };
+  inp.onfocus = () => { inp.select(); open(true); };
+  inp.onclick = () => { if (box.hidden) { inp.select(); open(true); } };
+  inp.oninput = () => open(false);
+  inp.onkeydown = e => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); if (box.hidden) return open(true); cur = (cur + (e.key === 'ArrowDown' ? 1 : -1) + hits.length) % Math.max(1, hits.length); draw(); }
+    else if (e.key === 'Enter') { if (!box.hidden && hits.length) { e.preventDefault(); e.stopPropagation(); pick(hits[cur]); } }
+    else if (e.key === 'Escape') { if (!box.hidden) { e.stopPropagation(); box.hidden = true; sync(); } }
+    else if (e.key === 'Tab') { if (!box.hidden && hits.length && inp.value !== sel.selectedOptions[0]?.textContent.trim()) pick(hits[cur]); else box.hidden = true; }
+  };
+  inp.onblur = () => setTimeout(() => { if (document.activeElement !== inp) { box.hidden = true; sync(); } }, 150);
+  box.onmousedown = e => { e.preventDefault(); const i = e.target.closest('[data-i]')?.dataset.i; if (i != null) pick(hits[+i]); };
+  sync();
+}
+const enhanceAll = root => root.querySelectorAll?.('select').forEach(s => { if (!s._ss && (s.hasAttribute('data-search') || s.querySelector('option[data-acc]'))) enhanceSelect(s); });
+new MutationObserver(ms => ms.forEach(m => m.addedNodes.forEach(n => { if (n.nodeType !== 1) return; const sl = n.tagName === 'SELECT' ? n : n.closest?.('select'); if (sl) { if (!sl._ss && (sl.hasAttribute('data-search') || sl.querySelector('option[data-acc]'))) enhanceSelect(sl); } else enhanceAll(n); })))
+  .observe(document.documentElement, { childList: true, subtree: true });
 
 // ---------- صور الإيصالات مع حركات الفلوس (039) ----------
 // الصورة بتتصغر على الجهاز (أقصى 1600 بكسل، JPEG) قبل الرفع، فبتبقى حوالي 100–250 ك.ب.
@@ -1616,7 +1658,7 @@ SCREENS.drivers = async (el) => {
 // =====================================================================
 // خزن/محافظ/بنوك من غير العهد
 const cashAccOptions = (sel = defAccount()) => Object.entries(ACC_KIND).filter(([k]) => k !== 'custody').map(([k, v]) => { const xs = (S.accounts || []).filter(a => a.active && a.kind === k);
-  return xs.length ? `<optgroup label="${v}">${xs.map(a => `<option value="${a.id}" ${a.id === sel ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</optgroup>` : ''; }).join('');
+  return xs.length ? `<optgroup label="${v}">${xs.map(a => `<option data-acc value="${a.id}" ${a.id === sel ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</optgroup>` : ''; }).join('');
 const daysAgo = d => Math.round((new Date(today()) - new Date(d)) / 864e5);
 
 SCREENS.dcash = async (el) => {
@@ -2595,13 +2637,13 @@ SCREENS.payments = async (el) => {
       <div class="form-group"><label class="req">العميل</label><input id="pc" list="pcl" placeholder="اسم العميل أو التليفون"><datalist id="pcl">${customerOptions()}</datalist></div>
       <div class="row"><div class="form-group"><label>النوع</label><select id="pk"><option value="payment">تحصيل</option><option value="discount">خصم مسموح به (بيتسجل مصروف)</option></select></div>
         <div class="form-group"><label class="req">المبلغ</label><input id="pa" type="number" min="0"></div></div>
-      <div class="row"><div class="form-group"><label>اتحصل مع</label><select id="pco"><option value="">—</option>${collectors.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select></div>
+      <div class="row"><div class="form-group"><label>اتحصل مع</label><select data-search id="pco"><option value="">—</option>${collectors.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select></div>
         <div class="form-group"><label>التاريخ</label><input type="date" id="pd" value="${today()}"></div></div>
       <div class="row"><div class="form-group"><label>استلمت في</label><select id="pm">${accountOptions()}</select></div><div class="form-group" style="flex:2"><label>ملاحظات</label><input id="pn"></div></div>${attachZone('attp')}
       <div class="summary" id="pbal" hidden></div>
       <button class="btn btn-primary btn-block" id="psv">حفظ</button></div>
     <div class="page-section"><div class="section-title">${ico('truck')} سداد لمورد</div>
-      <div class="form-group"><label class="req">المورد</label><select id="ss2"><option value="">—</option>${S.suppliers.map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join('')}</select></div>
+      <div class="form-group"><label class="req">المورد</label><select data-search id="ss2"><option value="">—</option>${S.suppliers.map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join('')}</select></div>
       <div class="row"><div class="form-group"><label class="req">المبلغ</label><input id="sa" type="number" min="0"></div><div class="form-group"><label>التاريخ</label><input type="date" id="sdd" value="${today()}"></div></div>
       <div class="row"><div class="form-group"><label>اتدفع من</label><select id="sm2">${accountOptions()}</select></div><div class="form-group" style="flex:2"><label>ملاحظات</label><input id="sn2"></div></div>${attachZone('atts')}<button class="btn btn-primary btn-block" id="ssv">حفظ</button></div></div>
     <div class="cols-2"><div class="page-section"><div class="section-title">آخر التحصيلات والخصومات</div>
@@ -3118,9 +3160,9 @@ SCREENS.expenses = async (el) => {
     <div class="row" style="align-items:flex-end"><div class="form-group"><label>التاريخ</label><input type="date" id="xd" value="${today()}"></div>
       <div class="form-group"><label class="req">البند</label><select id="xi"><option value="">—</option>${act.map(i => `<option value="${i.id}">${esc(i.name)}${i.needs_vehicle ? ' 🚚' : ''}</option>`).join('')}</select></div>
       <div class="form-group"><label id="xvl">العربية</label><select id="xv"><option value="">—</option>${vehicles.filter(v => v.active).map(v => `<option value="${v.id}">${esc(v.name)}${v.plate ? ' · ' + esc(v.plate) : ''}</option>`).join('')}</select></div>
-      <div class="form-group"><label>السواق / الموظف</label><select id="xp"><option value="">—</option>${staff.map(p => `<option value="${p.id}">${esc(p.name)} (${KIND_AR[p.kind]})</option>`).join('')}</select></div>
+      <div class="form-group"><label>السواق / الموظف</label><select data-search id="xp"><option value="">—</option>${staff.map(p => `<option value="${p.id}">${esc(p.name)} (${KIND_AR[p.kind]})</option>`).join('')}</select></div>
       <div class="form-group"><label class="req">المبلغ</label><input id="xa" type="number" min="0"></div>
-      <div class="form-group"><label>على حساب مورد (آجل)</label><select id="xsu"><option value="">— لا، اتدفع كاش —</option>${(S.suppliers || []).filter(x => x.is_expense).map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join('')}</select></div>
+      <div class="form-group"><label>على حساب مورد (آجل)</label><select data-search id="xsu"><option value="">— لا، اتدفع كاش —</option>${(S.suppliers || []).filter(x => x.is_expense).map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join('')}</select></div>
       <div class="form-group" id="xmw"><label>اتدفع من</label><select id="xm">${accountOptions()}</select></div>
       <div class="form-group" id="xsnw" hidden><label>رقم فاتورة المورد</label><input id="xsn"></div>
       <div class="form-group" style="flex:2"><label>ملاحظات</label><input id="xn"></div>
@@ -3214,7 +3256,7 @@ SCREENS.treasury = async (el) => {
   const accById = id => (S.accounts || []).find(a => a.id === id);
   const voucher = kind => modal({ title: kind === 'in' ? 'إشعار استلام نقدية' : 'إشعار صرف نقدية',
     body: `<div class="form-group"><label class="req">${kind === 'in' ? 'استلمنا من' : 'صرفنا إلى'}</label><input id="vp"></div>
-      <div class="form-group"><label>يتسجل على حساب (موظف / سواق / شريك)</label><select id="vpp"><option value="">— محدش (بيان بس) —</option>${S.people.filter(x => x.active && (x.kind !== 'partner' || isMgr())).map(x => `<option value="${x.id}">${esc(x.name)} (${KIND_AR[x.kind] || ''})</option>`).join('')}</select></div><div class="form-group"><label>البيان (وذلك عن)</label><input id="vs" placeholder="${kind === 'in' ? 'رأس مال / إيداع' : 'سحب / مسحوبات'}"></div>
+      <div class="form-group"><label>يتسجل على حساب (موظف / سواق / شريك)</label><select data-search id="vpp"><option value="">— محدش (بيان بس) —</option>${S.people.filter(x => x.active && (x.kind !== 'partner' || isMgr())).map(x => `<option value="${x.id}">${esc(x.name)} (${KIND_AR[x.kind] || ''})</option>`).join('')}</select></div><div class="form-group"><label>البيان (وذلك عن)</label><input id="vs" placeholder="${kind === 'in' ? 'رأس مال / إيداع' : 'سحب / مسحوبات'}"></div>
       <div class="row"><div class="form-group"><label class="req">المبلغ</label><input type="number" min="0" id="va"></div><div class="form-group"><label>${kind === 'in' ? 'استلمت في' : 'اتدفع من'}</label><select id="vac">${accountOptions()}</select></div><div class="form-group"><label>التاريخ</label><input type="date" id="vd" value="${today()}"></div></div><div class="form-group"><label>ملاحظات</label><input id="vn"></div>${attachZone()}`,
     foot: `<button class="btn ${kind === 'in' ? 'btn-success' : 'btn-danger'}" id="vsv">${ico('print')} حفظ وطباعة</button>` },
   (m, close) => { const getAtt = bindAttach(m); $('#vpp', m).onchange = e => { if (e.target.value && !$('#vp', m).value) $('#vp', m).value = byId(S.people, +e.target.value)?.name || ''; };
