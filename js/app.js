@@ -1,5 +1,6 @@
 // برنامج الحسابات والمخزن - الشركة البيطرية
-import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/+esm';
+// مكتبة Supabase محفوظة جوه البرنامج نفسه (ملف واحد) بدل 9 ملفات من CDN ورا بعض: أسرع بكتير في أول فتح
+const { createClient } = window.supabase;
 
 const C = window.VET_CONFIG;
 const sb = createClient(C.SUPABASE_URL, C.SUPABASE_ANON_KEY);
@@ -308,21 +309,24 @@ async function loadRefs() {
   catch (e) { if (isNetErr(e) && loadRefsCache()) return; throw e; }
 }
 async function loadRefsLive() {
-  const [products, customers, people, stock, profiles] = await Promise.all([
+  // كل الطلبات مع بعض في نفس اللحظة (كانت 3 مراحل ورا بعض)
+  const money = canMoney(), sup = ['manager', 'accountant', 'warehouse', 'gm'].includes(S.me.role);
+  const [products, customers, people, stock, profiles, suppliers, accs, bals] = await Promise.all([
     q(sb.from('products').select('*').order('name')),
     q(sb.from('customers').select('*').order('name')),
     q(sb.from('people').select('*').order('name')),
     q(sb.from('v_stock').select('*').eq('warehouse_id', 1)),
     // أسماء كل الموظفين (012)، ولو الدالة لسه مش موجودة نرجع للجدول
     sb.rpc('staff_names').then(r => r.error ? q(sb.from('profiles').select('id,full_name,role,active')) : r.data),
+    sup ? q(sb.from('suppliers').select('*').order('name')) : null,
+    money ? sb.from('accounts').select('*').order('id') : null,
+    money ? sb.from('v_customer_balance').select('customer_id,balance') : null,
   ]);
+  if (bals?.error) throw bals.error;
   Object.assign(S, { products, customers, people, profiles });
   S.stock = new Map(stock.map(s => [s.product_id, s]));
-  if (['manager', 'accountant', 'warehouse', 'gm'].includes(S.me.role))
-    S.suppliers = await q(sb.from('suppliers').select('*').order('name'));
-  if (canMoney()) { const r = await sb.from('accounts').select('*').order('id'); S.accounts = r.error ? [] : r.data;
-    const b = await sb.from('v_customer_balance').select('customer_id,balance'); if (b.error) throw b.error;
-    S.balances = Object.fromEntries(b.data.map(x => [x.customer_id, Number(x.balance)])); }
+  if (sup) S.suppliers = suppliers;
+  if (money) { S.accounts = accs.error ? [] : accs.data; S.balances = Object.fromEntries(bals.data.map(x => [x.customer_id, Number(x.balance)])); }
 }
 function stockState(s, staleDays = 30) {
   if (!s) return ['out', 'مش متاح'];
@@ -414,12 +418,36 @@ async function boot() {
   // من غير نت: لو اليوزر ده كان داخل على الجهاز ده قبل كده، يكمل بالنسخة المحفوظة لحد ما النت يرجع
   if (!session && !navigator.onLine && offMe) session = { user: { id: offMe.id }, offline: true };
   if (!session) return renderLogin();
+  // فتح سريع: لو اليوزر ده فتح على الجهاز ده قبل كده، البرنامج يفتح فورًا بالنسخة المحفوظة،
+  // واليوزر والبيانات يتحدثوا من السيرفر في الخلفية في نفس اللحظة
+  const fast = offMe?.id === session.user.id && localStorage['offRefs:' + offMe.id];
+  const meP = sb.from('profiles').select('*').eq('id', session.user.id).maybeSingle().then(r => { if (r.error) throw r.error; return r.data; });
   let me;
-  try { const r = await sb.from('profiles').select('*').eq('id', session.user.id).maybeSingle(); if (r.error) throw r.error; me = r.data; }
-  catch (e) { if (!isNetErr(e) || offMe?.id !== session.user.id) { toast(e.message || 'حصل خطأ', 'err'); throw e; } me = offMe; }
+  if (fast) { me = offMe; meP.catch(() => {}); }
+  else {
+    try { me = await meP; }
+    catch (e) { if (!isNetErr(e) || offMe?.id !== session.user.id) { toast(e.message || 'حصل خطأ', 'err'); throw e; } me = offMe; }
+  }
   if (!me || !me.active) { await sb.auth.signOut(); return renderLogin('اليوزر ده متوقف. كلم المدير.'); }
   S.me = me;
+  if (fast && loadRefsCache()) {
+    startApp();
+    meP.then(async fresh => {
+      if (!fresh || !fresh.active) { await sb.auth.signOut(); return location.reload(); }
+      if (fresh.role !== me.role) return location.reload();
+      S.me = fresh;
+    }).catch(() => {});
+    const r0 = S.route;
+    loadRefs().then(() => {
+      // الشاشة اللي مفتوحة تتحدث بالأرقام الجديدة، إلا لو اليوزر بدأ يكتب أو غيّر الشاشة
+      if (S.route === r0 && !S.dirty && !$('.modal-bg') && !document.activeElement?.matches('input,textarea,select')) route();
+    }).catch(e => { if (!isNetErr(e)) console.warn(e); });
+    return;
+  }
   await loadRefs();
+  startApp();
+}
+function startApp() {
   renderShell();
   $('#offb').onclick = queueModal;
   if (S.refsAt && !navigator.onLine) toast(`مفيش نت: شغال بالنسخة المحفوظة على الجهاز (${dt(new Date(S.refsAt).toISOString())})`, 'warn');
@@ -432,8 +460,8 @@ async function boot() {
 
 const loginBox = inner => `<div class="login-wrap"><div class="login"><div class="lg"><img src="img/logo.jpg" alt=""><b>${esc(C.COMPANY)}</b><small>نظام الحسابات والمخزن</small></div>${inner}</div></div>`;
 async function renderLogin(msg) {
-  const { data: setup } = await sb.rpc('needs_setup');
-  if (setup) return renderSetup();
+  // الشاشة تظهر فورًا، والتأكد من «أول تشغيل» يحصل في الخلفية
+  sb.rpc('needs_setup').then(({ data }) => { if (data && $('#lf')) renderSetup(); }, () => {});
   $('#app').innerHTML = loginBox(`<form id="lf"><div class="form-group"><label>اسم المستخدم</label><input name="u" autocomplete="username" dir="ltr" required autofocus></div>
     <div class="form-group"><label>كلمة السر</label><input name="p" type="password" autocomplete="current-password" required></div>
     <button class="btn btn-primary btn-lg btn-block">دخول</button><div class="err">${esc(msg || '')}</div></form>`);

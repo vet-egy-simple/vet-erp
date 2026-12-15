@@ -1,6 +1,6 @@
 // صفحة الفاتورة العامة للعميل: f/?t=<رمز>[,<رمز>]
 // مستقلة تمامًا عن البرنامج: بتقرا الفاتورة بالرمز بس (من غير دخول)، ومفيهاش أي رابط للسيستم.
-import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/+esm';
+const { createClient } = window.supabase;
 const C = window.VET_CONFIG;
 const sb = createClient(C.SUPABASE_URL, C.SUPABASE_ANON_KEY, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } });
 const $ = s => document.querySelector(s);
