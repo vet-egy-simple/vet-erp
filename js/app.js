@@ -234,7 +234,7 @@ const G = {
 // النقديات والخزنة متخبيين لحد ما المستخدم يقرر يشغلهم (localStorage.cashOn = '1' يرجّعهم)
 const CASH_ON = localStorage.cashOn === '1';
 document.documentElement.classList.toggle('no-cash', !CASH_ON);
-if (!CASH_ON) G.cash[1] = G.cash[1].filter(([k]) => !['dcash', 'treasury'].includes(k));
+if (!CASH_ON) G.cash[1] = G.cash[1].filter(([k]) => k !== 'dcash'); // الخزن والمحافظ واختيار الحساب ظاهرين دايمًا (15/12)
 // ---------- تنزيل البرنامج كتطبيق (PWA) ----------
 let _bip = null;
 const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone;
