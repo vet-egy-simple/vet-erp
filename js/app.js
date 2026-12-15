@@ -156,8 +156,21 @@ const P = {
 const ico = (n, extra = '') => `<svg class="i" viewBox="0 0 24 24" ${extra}>${P[n] || ''}</svg>`;
 
 // ---------- تنبيهات ونوافذ ----------
+// رسائل قاعدة البيانات بالإنجليزي تتحول لعربي مفهوم (الأصل يفضل في الـ console للمراجعة)
+const AR_ERR = [
+  [/duplicate key|already exists|unique constraint/i, 'الاسم أو الرقم ده متسجل قبل كده. دور عليه في القايمة بدل ما تضيفه تاني.'],
+  [/violates foreign key|still referenced/i, 'مينفعش: البيان ده مربوط بفواتير أو حركات. اوقفه بدل ما تمسحه.'],
+  [/violates not-null|null value in column/i, 'في خانة مطلوبة فاضية. كمّل البيانات وجرب تاني.'],
+  [/violates check constraint/i, 'في رقم أو اختيار مش مقبول (مثلًا كمية بالسالب أو صفر). راجع الخانات.'],
+  [/JWT expired|invalid jwt|refresh token|not authenticated|session/i, 'الدخول خلص. اقفل البرنامج وافتحه تاني وادخل باليوزر.'],
+  [/permission denied|row-level security|not allowed|insufficient_privilege/i, 'اليوزر بتاعك مش مسموح له بالعملية دي. كلم المدير.'],
+  [/invalid input syntax/i, 'في خانة مكتوب فيها حاجة غلط (حروف مكان أرقام مثلًا).'],
+  [/statement timeout|canceling statement/i, 'السيرفر اتأخر في الرد. استنى ثواني وجرب تاني.'],
+  [/Invalid login credentials/i, 'اسم الدخول أو كلمة السر غلط.'],
+];
+const arMsg = m => { m = String(m ?? ''); if (/[\u0600-\u06FF]/.test(m)) return m; const hit = AR_ERR.find(([re]) => re.test(m)); if (hit) { console.warn(m); return hit[1]; } return m; };
 function toast(msg, kind = 'ok') {
-  const d = document.createElement('div'); d.className = 'toast ' + (kind === true ? 'err' : kind); d.textContent = msg;
+  const d = document.createElement('div'); d.className = 'toast ' + (kind === true ? 'err' : kind); d.textContent = arMsg(msg);
   $('#toast').append(d); setTimeout(() => d.remove(), kind === 'err' || kind === true ? 7000 : 3500);
 }
 async function q(p) {
@@ -3945,5 +3958,7 @@ async function crmCustomer(id, calls, after) {
   });
 }
 
+// عجلة الماوس متغيرش الأرقام وإنت بتنزل في الصفحة (كمية/سعر بيتغير من غير ما تاخد بالك)
+document.addEventListener('wheel', e => { const t = e.target; if (t instanceof HTMLInputElement && t.type === 'number' && t === document.activeElement) t.blur(); }, { passive: true });
 window.addEventListener('beforeunload', e => { if (S.dirty) { e.preventDefault(); e.returnValue = ''; } });
 boot();
