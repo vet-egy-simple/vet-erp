@@ -7,8 +7,8 @@
 <meta name="referrer" content="no-referrer">
 <title>فاتورة</title>
 <link rel="icon" href="../img/logo.jpg">
-<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="../css/app.css?v=202612140530">
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+<link rel="stylesheet" href="../css/app.css?v=202612160100">
 <style>
 html,body{height:auto!important;overflow:visible!important}
 body{background:#EEF2F5;margin:0;font-family:Cairo,'Segoe UI',Tahoma,sans-serif;color:#1F2D3D;-webkit-text-size-adjust:100%}
@@ -87,7 +87,8 @@ details.st-row summary::-webkit-details-marker{display:none}
 <!-- صفحة الفاتورة للعميل بس: مفيش فيها أي رابط أو دخول لبرنامج الحسابات -->
 <div id="app"><div class="loading" style="padding:40px;text-align:center">جاري فتح الفاتورة...</div></div>
 <div id="print-area"></div>
-<script src="../js/config.js?v=202612140530"></script>
-<script type="module" src="f.js?v=202612140530"></script>
+<script src="../js/config.js?v=202612160100"></script>
+<script src="../js/supabase-2.120.0.js"></script>
+<script type="module" src="f.js?v=202612160100"></script>
 </body>
 </html>
