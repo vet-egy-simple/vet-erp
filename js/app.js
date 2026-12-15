@@ -738,11 +738,11 @@ function printInvoices(list, { compact = false, onlyHtml = false } = {}) {
 // الورقة المجمعة (زي البرنامج القديم): صف لكل فاتورة — م، تأكيد، الاسم، السواق، الإجمالي، بيض، فرشة، ملاحظات
 function printSummary(list, day) {
   const qtyOf = (lines, re) => lines.filter(l => re.test(prod(l.product_id)?.name || '')).reduce((t, l) => t + Number(l.qty), 0);
-  const rows = list.map(({ inv, lines }) => ({ inv, total: linesTotal(lines) - Number(inv.discount || 0), egg: qtyOf(lines, /طبق|اطباق|أطباق|(^|\s)بيض/), bed: qtyOf(lines, /فرش/) }));
+  const rows = list.map(({ inv, lines }) => ({ inv, total: linesTotal(lines) - Number(inv.discount || 0), egg: qtyOf(lines, /طبق|اطباق|أطباق|(^|\s)بيض/), bed: qtyOf(lines, /فرش|نشار/) }));
   const sum = k => rows.reduce((t, r) => t + r[k], 0);
   const pad = Math.max(0, 30 - rows.length);
-  printReport(`الورقة المجمعة — يوم ${day || today()}`, `عدد الفواتير: ${rows.length} • إجمالي اليوم: ${money(sum('total'))} • أطباق البيض: ${fmt(sum('egg'))} • الفرشة: ${fmt(sum('bed'))}`,
-    `<table class="sumt"><thead><tr><th style="width:5%">م</th><th style="width:6%">تأكيد</th><th>الاسم</th><th style="width:14%">المندوب</th><th style="width:11%">الإجمالي</th><th style="width:7%">بيض</th><th style="width:7%">فرشة</th><th style="width:22%">ملاحظات</th></tr></thead><tbody>
+  printReport(`الورقة المجمعة — يوم ${day || today()}`, `عدد الفواتير: ${rows.length} • إجمالي اليوم: ${money(sum('total'))} • أطباق البيض: ${fmt(sum('egg'))} • الفرشة وبديل النشارة: ${fmt(sum('bed'))}`,
+    `<table class="sumt"><thead><tr><th style="width:5%">م</th><th style="width:6%">تأكيد</th><th>الاسم</th><th style="width:14%">المندوب</th><th style="width:11%">الإجمالي</th><th style="width:7%">بيض</th><th style="width:7%">فرشة / بديل نشارة</th><th style="width:22%">ملاحظات</th></tr></thead><tbody>
     ${rows.map((r, i) => `<tr><td>${i + 1}</td><td></td><td>${esc(icname(r.inv))}</td><td>${esc(pname(r.inv.driver_id) || '')}</td><td>${money(r.total)}</td><td>${r.egg ? fmt(r.egg) : ''}</td><td>${r.bed ? fmt(r.bed) : ''}</td><td></td></tr>`).join('')}
     ${Array.from({ length: pad }, (_, i) => `<tr><td>${rows.length + i + 1}</td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>`).join('')}</tbody></table>`);
 }
@@ -788,13 +788,13 @@ async function quickPay(customerId, after) {
   modal({ title: `${ico('cash')} سداد سريع`, body: `<div class="form-group"><label class="req">العميل</label><input id="qc" list="qcl" value="${c0 ? esc(custLabel(c0)) : ''}"><datalist id="qcl">${customerOptions()}</datalist></div>
     <div class="row"><div class="form-group"><label class="req">المبلغ</label><input id="qa" type="number" min="0"></div><div class="form-group acc-sel"><label>استلمت في</label><select id="qm">${accountOptions()}</select></div></div>
     <div class="row"><div class="form-group"><label>اتحصل مع</label><select id="qco"><option value="">—</option>${collectors.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select></div><div class="form-group" style="flex:2"><label>ملاحظات</label><input id="qn"></div></div>
-    <div class="summary" id="qbal" hidden></div>`,
+    ${attachZone()}<div class="summary" id="qbal" hidden></div>`,
     foot: `<button class="btn btn-success" id="qs">حفظ</button><button class="btn btn-info" id="qsp">${ico('print')} حفظ وطباعة إشعار</button>` },
   (m, close) => {
     let cur = null;
     const show = () => { const a = Number($('#qa', m).value) || 0; $('#qbal', m).hidden = cur == null; if (cur != null) $('#qbal', m).innerHTML = `<div class="r"><span class="muted">الرصيد قبل</span><b class="num">${money(cur)}</b></div><div class="r net"><span>الرصيد بعد</span><b>${money(cur - a)}</b></div>`; };
     const load = async () => { const c = findCustomer($('#qc', m).value); cur = c ? await balanceOf(c.id) : null; show(); };
-    $('#qc', m).onchange = load; $('#qa', m).oninput = show;
+    const getAtt = bindAttach(m); $('#qc', m).onchange = load; $('#qa', m).oninput = show;
     $('#qco', m).onchange = e => { const a = custodyOf(+e.target.value); $('#qm', m).value = a || defAccount() || ''; }; load(); setTimeout(() => $(c0 ? '#qa' : '#qc', m)?.focus(), 50);
     const save = async (btn, pr) => {
       const c = findCustomer($('#qc', m).value), a = Number($('#qa', m).value);
@@ -802,7 +802,7 @@ async function quickPay(customerId, after) {
       await busy(btn, async () => {
         const r = await submitOrQueue({ type: 'insert', table: 'customer_payments', row: { customer_id: c.id, amount: a, kind: 'payment', account_id: +$('#qm', m).value || null, collector_id: $('#qco', m).value ? +$('#qco', m).value : null, notes: $('#qn', m).value || null } }, `سداد ${money(a)} ج من ${c.name}`);
         if (r.queued) { localEffect({ customer: c.id, delta: -a }); close(); after?.(); return; }
-        const [row] = r.data || [];
+        const [row] = r.data || []; await uploadAttachments('customer', row?.id, getAtt());
         toast('اتسجل السداد'); close(); after?.(); if (!row) return;
         if (pr) printVoucher({ kind: 'in', no: 'ق-' + row.id, date: row.pay_date, party: c.name, amount: a, statement: 'سداد من الحساب' + (accName(row.account_id) ? ' · في ' + accName(row.account_id) : ''), method: row.method, notes: row.notes });
       });
