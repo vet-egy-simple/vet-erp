@@ -2911,14 +2911,30 @@ const MASTER = {
   vehicles: { t: 'العربيات', mgr: true, cols: [['name', 'الاسم'], ['plate', 'رقم اللوحة']] },
   expense_items: { t: 'بنود المصروفات', mgr: true, cols: [['name', 'البند'], ['needs_vehicle', 'لازم عربية', 'bool']] },
 };
+// تصنيفات ليستة البيع: توحيد الكتابة (مسافات زيادة، أ/ا، ة/ه، ى/ي، ڤ/ف) عشان ميتكررش نفس القسم
+const catNorm = v => (v ?? '').replace(/\s+/g, ' ').trim();
+const catKey = v => catNorm(v).replace(/[ًٌٍَُِّْـ]/g, '').replace(/[أإآٱ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/ڤ/g, 'ف').toLowerCase();
+const CAT_K = ['pub_main', 'pub_sub'], CAT_AR = { pub_main: 'قسم الليستة', pub_sub: 'القسم الفرعي' };
 const KIND_AR = { driver: 'سواق', rep: 'مندوب', accountant: 'محاسب', employee: 'موظف', partner: 'شريك', other: 'أخرى' };
 SCREENS.master = async (el, arg) => {
   const tab = MASTER[arg] ? arg : 'products', M = MASTER[tab];
   const rows = await q(sb.from(tab).select('*').order('id'));
   const canEdit = !M.mgr || isMgr();
-  let term = '', showOff = false;
-  const input = (c, v) => {
+  let term = '', showOff = false, fMain = '', fSub = '';
+  const isP = tab === 'products', extra = { pub_main: new Set(), pub_sub: new Set() };
+  // كل التصنيفات الموجودة (مكتوبة مرة واحدة بعد التنظيف)؛ للفرعي: اللي تحت القسم المختار الأول
+  const memo = new Map();
+  const cats = (k, main) => { const mk = k + '|' + catKey(main); if (memo.has(mk)) return memo.get(mk); const m = new Map();
+    const add = (v, own) => { const n = catNorm(v); if (n && !m.has(catKey(n))) m.set(catKey(n), { v: n, own }); };
+    if (k === 'pub_sub' && main) rows.forEach(r => catKey(r.pub_main) === catKey(main) && add(r.pub_sub, 1));
+    rows.forEach(r => add(r[k], k === 'pub_sub' && main ? 0 : 1)); extra[k].forEach(v => add(v, 1));
+    const out = [...m.values()].sort((a, b) => b.own - a.own || a.v.localeCompare(b.v, 'ar')); memo.set(mk, out); return out; };
+  const catOpts = (k, v, main) => { const L = cats(k, main), cur = catKey(v), own = L.filter(x => x.own), oth = L.filter(x => !x.own);
+    const o = x => `<option value="${esc(x.v)}" ${catKey(x.v) === cur ? 'selected' : ''}>${esc(x.v)}</option>`;
+    return `<option value="">—</option>${own.map(o).join('')}${oth.length ? `<optgroup label="أقسام فرعية تحت أقسام تانية">${oth.map(o).join('')}</optgroup>` : ''}<option value="__new">➕ تصنيف جديد…</option>`; };
+  const input = (c, v, main) => {
     const [k, , type, perm] = c; const dis = (perm === 'mgr' && !isMgr()) || !canEdit ? 'disabled' : '';
+    if (isP && CAT_K.includes(k)) return `<select data-k="${k}" data-cat style="width:160px" ${dis}>${catOpts(k, v, main)}</select>`;
     if (Array.isArray(type)) return `<select data-k="${k}" ${dis}>${type.map(o => `<option value="${o}" ${o === (v ?? '') ? 'selected' : ''}>${KIND_AR[o] || o || '—'}</option>`).join('')}</select>`;
     if (type === 'rep') return `<select data-k="${k}" ${dis}>${peopleOptions('rep', v)}</select>`;
     if (type === 'supp') return `<select data-k="${k}" ${dis}><option value="">—</option>${(S.suppliers || []).map(x => `<option value="${x.id}" ${x.id === v ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>`;
@@ -2929,19 +2945,45 @@ SCREENS.master = async (el, arg) => {
   el.innerHTML = `<div class="page-header"><h2>${M.t}</h2><span class="muted">(${rows.filter(r => r.active).length} شغال)</span><span class="sp"></span>
       <div class="search-box" style="width:260px">${ico('search')}<input id="mf" placeholder="بحث" style="padding-inline-start:40px"></div>
       <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="moff"> المتوقف كمان</label></div>
+    ${isP ? `<div class="page-section"><div class="row" style="align-items:flex-end"><div class="form-group"><label>فلتر: قسم الليستة</label><select id="fmain"></select></div>
+      <div class="form-group"><label>فلتر: القسم الفرعي</label><select id="fsub"></select></div><span style="flex:1"></span>
+      ${isMgr() ? `<button class="btn btn-secondary" id="catmerge" style="flex:0 0 auto;white-space:nowrap">توحيد التصنيفات المتكررة</button>` : ''}</div></div>` : ''}
     ${canEdit ? `<div class="page-section"><div class="section-title">${ico('plus')} إضافة جديد</div><div class="row" id="newr" style="align-items:flex-end">${M.cols.map(c => `<div class="form-group"><label>${c[1]}</label>${input(c, c[2] === 'n' ? 0 : null)}</div>`).join('')}
       <div class="form-group" style="flex:0"><button class="btn btn-primary" data-add>إضافة</button></div></div></div>` : ''}
     <div class="page-section"><div id="mt" class="mtbl"></div><p class="muted" style="font-size:12.5px;margin-bottom:0">مفيش مسح: لو حاجة مبقتش شغالة شيل علامة «شغال». سعر الجملة والأرصدة الافتتاحية للمدير بس.</p></div>`;
   const draw = () => {
-    const rs = rows.filter(r => (showOff || r.active) && Object.values(r).join(' ').includes(term));
+    const fOk = (k, f, r) => !f || (f === '__none' ? !catNorm(r[k]) : catKey(r[k]) === catKey(f));
+    const rs = rows.filter(r => (showOff || r.active) && Object.values(r).join(' ').includes(term) && (!isP || (fOk('pub_main', fMain, r) && fOk('pub_sub', fSub, r))));
     $('#mt').innerHTML = rs.length ? table(`<th>م</th>${M.cols.map(c => `<th>${c[1]}</th>`).join('')}<th>شغال</th><th></th>`,
-      rs.map((r, i) => `<tr data-id="${r.id}" class="${r.active ? '' : 'dim'}"><td class="idx">${i + 1}</td>${M.cols.map(c => `<td>${input(c, r[c[0]])}</td>`).join('')}
+      rs.map((r, i) => `<tr data-id="${r.id}" class="${r.active ? '' : 'dim'}"><td class="idx">${i + 1}</td>${M.cols.map(c => `<td>${input(c, r[c[0]], r.pub_main)}</td>`).join('')}
       <td><input type="checkbox" data-k="active" ${r.active ? 'checked' : ''} ${canEdit ? '' : 'disabled'}></td><td>${canEdit ? '<button class="btn btn-secondary btn-sm" data-save hidden>حفظ</button>' : ''}</td></tr>`).join(''),
       { foot: `<div class="tbl-foot"><span>${rs.length} سطر</span></div>` }) : empty('مفيش بيانات', canEdit ? 'ضيف من الفورم اللي فوق' : '');
   };
   const val = box => { const o = {}; $$('[data-k]', box).forEach(i => { if (i.disabled) return; let v = i.type === 'checkbox' ? i.checked : i.value; if (i.type === 'number') v = Number(v); if (v === '' && i.tagName === 'SELECT') v = null; if (['rep_id', 'supplier_id'].includes(i.dataset.k)) v = v ? +v : null; o[i.dataset.k] = v; }); return o; };
+  const fill = () => { if (!isP) return; const act = rows.filter(r => showOff || r.active);
+    const cnt = (k, v, base) => base.filter(r => catKey(r[k]) === catKey(v)).length;
+    const mk = (k, base, cur, main) => { const none = base.filter(r => !catNorm(r[k])).length;
+      return `<option value="">الكل (${base.length})</option>${cats(k, main).filter(x => cnt(k, x.v, base)).map(x => `<option value="${esc(x.v)}" ${catKey(x.v) === catKey(cur) ? 'selected' : ''}>${esc(x.v)} (${cnt(k, x.v, base)})</option>`).join('')}${none ? `<option value="__none" ${cur === '__none' ? 'selected' : ''}>من غير قسم (${none})</option>` : ''}`; };
+    $('#fmain').innerHTML = mk('pub_main', act, fMain);
+    const inMain = act.filter(r => !fMain || (fMain === '__none' ? !catNorm(r.pub_main) : catKey(r.pub_main) === catKey(fMain)));
+    $('#fsub').innerHTML = mk('pub_sub', inMain, fSub, fMain === '__none' ? '' : fMain); };
+  if (isP) {
+    $('#fmain').onchange = e => { fMain = e.target.value; fSub = ''; fill(); draw(); };
+    $('#fsub').onchange = e => { fSub = e.target.value; draw(); };
+    // اختيار «تصنيف جديد»: لو الاسم موجود بكتابة تانية ياخد الموجود
+    if (el._catCh) { el.removeEventListener('change', el._catCh); el.removeEventListener('focusin', el._catFo); }
+    el._catFo = e => { const s = e.target.closest?.('select[data-cat]'); if (s) s.dataset.prev = s.value; };
+    el._catCh = async e => { const s = e.target.closest('select[data-cat]'); if (!s) return; const box = s.closest('tr, #newr'), k = s.dataset.k;
+      if (s.value === '__new') { const n = catNorm(await ask(`${CAT_AR[k]} جديد`, 'اكتب اسم التصنيف:', { ok: 'إضافة', input: 'الاسم' }) || '');
+        const hit = n && cats(k).find(x => catKey(x.v) === catKey(n));
+        if (hit) toast(`«${hit.v}» موجود بالفعل، اخترناه`); else if (n) { extra[k].add(n); memo.clear(); }
+        const main = $('[data-k="pub_main"]', box)?.value; s.innerHTML = catOpts(k, hit ? hit.v : (n || s.dataset.prev || ''), k === 'pub_sub' ? main : undefined); s.dataset.prev = s.value; }
+      if (k === 'pub_main') { const sub = $('[data-k="pub_sub"]', box); if (sub && !sub.disabled) sub.innerHTML = catOpts('pub_sub', sub.value, s.value); } };
+    el.addEventListener('change', el._catCh); el.addEventListener('focusin', el._catFo);
+    $('#catmerge') && ($('#catmerge').onclick = () => mergeCats(rows, () => { loadRefs(); SCREENS.master(el, tab); }));
+  }
   $('#mf').oninput = e => { term = e.target.value.trim(); draw(); };
-  $('#moff').onchange = e => { showOff = e.target.checked; draw(); };
+  $('#moff').onchange = e => { showOff = e.target.checked; fill(); draw(); };
   el.addEventListener('input', e => { const tr = e.target.closest('tr[data-id]'); if (tr) { const b = $('[data-save]', tr); if (b) b.hidden = false; } });
   el.addEventListener('change', e => { const tr = e.target.closest('tr[data-id]'); if (tr) { const b = $('[data-save]', tr); if (b) b.hidden = false; } });
   el.onclick = async e => {
@@ -2950,8 +2992,48 @@ SCREENS.master = async (el, arg) => {
     else return;
     await loadRefs(); SCREENS.master(el, tab);
   };
-  draw();
+  fill(); draw();
 };
+
+// توحيد التصنيفات: يقترح الأسماء المتشابهة، ويعرض الأصناف اللي هتتغير قبل التأكيد
+function mergeCats(rows, after) {
+  const groups = k => { const m = new Map(); rows.forEach(r => { const v = r[k] ?? ''; if (!catNorm(v) && v === '') return; const g = m.get(catKey(v)) || new Map(); g.set(v, (g.get(v) || 0) + 1); m.set(catKey(v), g); });
+    return [...m.values()].filter(g => g.size > 1 || [...g.keys()].some(v => v !== catNorm(v))); };
+  const show = v => v === '' ? '(فاضي)' : `«${esc(v)}»${v !== catNorm(v) ? ' <small class="text-danger">(فيه مسافة زيادة)</small>' : ''}`;
+  const sugg = CAT_K.flatMap(k => groups(k).map(g => { const vs = [...g].sort((a, b) => b[1] - a[1]); const to = catNorm(vs[0][0]);
+    return { k, from: vs.map(x => x[0]).filter(v => v !== to), to, txt: vs.map(([v, n]) => `${show(v)} (${n})`).join(' + ') }; }))
+    .filter(s => s.from.length && s.to !== '');
+  const blanks = CAT_K.map(k => [k, rows.filter(r => r[k] === '')]).filter(x => x[1].length);
+  const vals = k => { const m = new Map(); rows.forEach(r => { const v = r[k]; if (v != null && v !== '') m.set(v, (m.get(v) || 0) + 1); }); return [...m].sort((a, b) => a[0].localeCompare(b[0], 'ar')); };
+  modal({ wide: true, title: 'توحيد التصنيفات المتكررة',
+    body: `<div class="section-title">مقترحات (نفس الاسم بكتابة مختلفة)</div>
+      ${sugg.length ? table('<th>الخانة</th><th>المكتوب حاليًا</th><th>هيبقى</th><th></th>', sugg.map((s, i) => `<tr><td>${CAT_AR[s.k]}</td><td>${s.txt}</td><td><b>${esc(s.to)}</b></td><td><button class="btn btn-secondary btn-sm" data-sg="${i}">شوف الأصناف</button></td></tr>`).join(''), { max: false }) : '<p class="muted">مفيش أسماء متكررة بكتابة مختلفة.</p>'}
+      ${blanks.filter(([k]) => k === 'pub_main').map(([k, rs]) => `<div class="alert alert-warn">${rs.length} صنف بيظهروا في ليستة البيع في قسم من غير اسم (${rs.map(r => esc(r.name)).join('، ')}). اختارلهم قسم: من فلتر «قسم الليستة» اختار «من غير قسم».</div>`).join('')}
+      <div class="section-title" style="margin-top:14px">دمج يدوي</div>
+      <div class="row" style="align-items:flex-end"><div class="form-group"><label>الخانة</label><select id="mk">${CAT_K.map(k => `<option value="${k}">${CAT_AR[k]}</option>`).join('')}</select></div>
+        <div class="form-group" style="flex:2"><label>غيّر من</label><select id="mfr"></select></div>
+        <div class="form-group" style="flex:2"><label>إلى</label><input id="mto" list="mtol" placeholder="اختار أو اكتب اسم"><datalist id="mtol"></datalist></div>
+        <div class="form-group" style="flex:0"><button class="btn btn-secondary" id="mpv">شوف الأصناف</button></div></div>
+      <div id="mprev"></div>`,
+    foot: `<button class="btn btn-primary" id="mgo" disabled>تأكيد التغيير</button>` },
+  (m, close) => {
+    let plan = null;
+    const fillK = () => { const k = $('#mk', m).value, vs = vals(k);
+      $('#mfr', m).innerHTML = vs.map(([v, n]) => `<option value="${esc(v)}">${show(v)} (${n})</option>`).join('');
+      $('#mtol', m).innerHTML = [...new Set(vs.map(([v]) => catNorm(v)))].map(v => `<option value="${esc(v)}">`).join(''); };
+    const preview = (k, from, to) => { to = catNorm(to); const hit = rows.filter(r => from.includes(r[k]));
+      if (!to) { plan = null; $('#mgo', m).disabled = true; return toast('اختار الاسم الجديد', 'err'); }
+      plan = { k, to, ids: hit.filter(r => r[k] !== to).map(r => r.id) };
+      $('#mprev', m).innerHTML = `<div class="alert alert-info">هيتغير ${CAT_AR[k]} لـ <b>${esc(to)}</b> في ${plan.ids.length} صنف:</div>` + table('<th>الصنف</th><th>قسم الليستة</th><th>القسم الفرعي</th>',
+        hit.filter(r => plan.ids.includes(r.id)).map(r => `<tr class="${r.active ? '' : 'dim'}"><td>${esc(r.name)}</td><td>${show(r.pub_main ?? '')}</td><td>${show(r.pub_sub ?? '')}</td></tr>`).join(''), { max: false });
+      $('#mgo', m).disabled = !plan.ids.length; };
+    $('#mk', m).onchange = fillK; fillK();
+    $('#mpv', m).onclick = () => preview($('#mk', m).value, [$('#mfr', m).value], $('#mto', m).value);
+    m.addEventListener('click', e => { const i = e.target.closest('[data-sg]')?.dataset.sg; if (i != null) { const s = sugg[+i]; preview(s.k, s.from, s.to); } });
+    $('#mgo', m).onclick = e => { if (!plan?.ids.length) return;
+      busy(e.currentTarget, async () => { await q(sb.from('products').update({ [plan.k]: plan.to }).in('id', plan.ids)); toast(`اتوحّد في ${plan.ids.length} صنف`); close(); after(); }); };
+  });
+}
 
 // ---------- المصروفات (على العربيات) ----------
 SCREENS.expenses = async (el) => {
