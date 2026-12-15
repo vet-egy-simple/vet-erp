@@ -2906,7 +2906,7 @@ function personMove(id, kind, after) {
   modal({ title: `حركة على حساب: ${esc(pe.name)}`,
     body: `<div class="row"><div class="form-group"><label class="req">نوع الحركة</label><select id="pmk">${ks.map(k => `<option value="${k}" ${k === kind ? 'selected' : ''}>${PM[k][0]}</option>`).join('')}</select></div>
       <div class="form-group"><label class="req">المبلغ</label><input id="pma" type="number" min="0"></div><div class="form-group"><label>التاريخ</label><input type="date" id="pmd" value="${today()}"></div></div>
-      <div class="row"><div class="form-group acc-sel" id="pmaw"><label id="pmal">من حساب</label><select id="pmac">${accountOptions()}</select></div><div class="form-group" style="flex:2"><label>البيان</label><input id="pms" placeholder="مثلًا: سلفة على المرتب / عجز يوم 12"></div></div>
+      <div class="row"><div class="form-group acc-sel" id="pmaw"><label id="pmal">من حساب</label><select id="pmac">${partyAccOptions()}</select></div><div class="form-group" style="flex:2"><label>البيان</label><input id="pms" placeholder="مثلًا: سلفة على المرتب / عجز يوم 12"></div></div>
       <div class="form-group"><label>ملاحظات</label><input id="pmn"></div>${attachZone()}<div class="alert alert-info" id="pmh" style="margin:0"></div>`,
     foot: `<button class="btn btn-primary" id="pmsv">حفظ</button>` },
   (m, close) => {
@@ -2915,6 +2915,10 @@ function personMove(id, kind, after) {
       $('#pmh', m).innerHTML = `«${lb}» ${sd > 0 ? '<b>بتزوّد اللي عليه</b>' : '<b>بتقلل اللي عليه</b> (أو بتزوّد اللي ليه)'}${cash === 'out' ? '، والفلوس بتخرج من الحساب اللي اخترته' : cash === 'in' ? '، والفلوس بتدخل الحساب اللي اخترته' : '، ومن غير ما تأثر على الخزنة'}.`; };
     const getAtt = bindAttach(m); $('#pmk', m).onchange = upd; upd(); setTimeout(() => $('#pma', m).focus(), 50);
     $('#pmsv', m).onclick = e => { const a = Number($('#pma', m).value); if (!(a > 0)) return toast('اكتب المبلغ', 'err');
+      const pq = partyOf($('#pmac', m).value), k = $('#pmk', m).value, cash = PM[k][2];
+      if (pq && cash) return busy(e.currentTarget, async () => {   // سلفة/رد من حساب عميل/مورد/شخص تاني: قيد على الطرفين
+        const x = await q(sb.rpc('post_party_transfer', { p: cash === 'out' ? { cr: pq, dr: { t: 'person', id }, dr_kind: k, amount: a, date: $('#pmd', m).value, notes: $('#pms', m).value } : { cr: { t: 'person', id }, cr_kind: k, dr: pq, amount: a, date: $('#pmd', m).value, notes: $('#pms', m).value } }));
+        await uploadAttachments('person', cash === 'out' ? x.dr_row : x.cr_row, getAtt()); toast('اتسجلت الحركة'); close(); after?.(); });
       busy(e.currentTarget, async () => { const nid = await q(sb.rpc('add_person_move', { p: { person_id: id, kind: $('#pmk', m).value, amount: a, m_date: $('#pmd', m).value, account_id: +$('#pmac', m).value || null, statement: $('#pms', m).value, notes: $('#pmn', m).value } }));
         await uploadAttachments('person', nid, getAtt()); toast('اتسجلت الحركة'); close(); after?.(); }); };
   });
@@ -3272,12 +3276,17 @@ SCREENS.treasury = async (el) => {
     if (!o.name) return toast('اكتب اسم الحساب', 'err'); if (a) o.active = $('#aact', m).checked;
     await busy(e.currentTarget, async () => { await q(a ? sb.from('accounts').update(o).eq('id', a.id) : sb.from('accounts').insert(o)); toast('اتحفظ'); close(); reload(); }); }; });
   // تحويل بين حسابين (ومنه استلام العهدة)
-  const transfer = (from, amt) => modal({ title: from && accById(from)?.kind === 'custody' ? 'استلام العهدة' : 'تحويل بين حسابين', body: `<div class="row"><div class="form-group"><label class="req">من</label><select id="tf">${accountOptions(from)}</select></div><div class="form-group"><label class="req">إلى</label><select id="tt">${accountOptions(from ? defAccount() : null)}</select></div></div>
+  const transfer = (from, amt) => modal({ title: from && accById(from)?.kind === 'custody' ? 'استلام العهدة' : 'تحويل بين حسابين', body: `<div class="row"><div class="form-group"><label class="req">من</label><select id="tf">${partyAccOptions(from)}</select></div><div class="form-group"><label class="req">إلى</label><select id="tt">${partyAccOptions(from ? defAccount() : null)}</select></div></div>
       <div class="row"><div class="form-group"><label class="req">المبلغ</label><input id="ta" type="number" min="0" value="${amt || ''}"></div><div class="form-group"><label>التاريخ</label><input type="date" id="td" value="${today()}"></div></div><div class="form-group"><label>ملاحظات</label><input id="tn"></div>${attachZone()}`,
     foot: `<button class="btn btn-success" id="tsv">حفظ</button>` },
   (m, close) => { const getAtt = bindAttach(m); $('#tsv', m).onclick = async e => {
-    const f = +$('#tf', m).value, t = +$('#tt', m).value, a = Number($('#ta', m).value);
-    if (!f || !t || f === t) return toast('اختار حسابين مختلفين', 'err'); if (!(a > 0)) return toast('اكتب المبلغ', 'err');
+    const fv = $('#tf', m).value, tv = $('#tt', m).value, a = Number($('#ta', m).value);
+    if (!fv || !tv || fv === tv) return toast('اختار حسابين مختلفين', 'err'); if (!(a > 0)) return toast('اكتب المبلغ', 'err');
+    const pf = partyOf(fv), pt = partyOf(tv);
+    if (pf || pt) return busy(e.currentTarget, async () => {   // طرف (عميل/مورد/شخص) في ناحية: قيد على الطرفين (042)
+      const x = await q(sb.rpc('post_party_transfer', { p: { cr: pf || { t: 'account', id: +fv }, dr: pt || { t: 'account', id: +tv }, amount: a, date: $('#td', m).value, notes: $('#tn', m).value } }));
+      await uploadAttachments(pf ? (pf.t === 'person' ? 'person' : pf.t) : (pt.t === 'person' ? 'person' : pt.t), x.cr_row || x.dr_row, getAtt()); toast('اتسجل التحويل'); close(); reload(); });
+    const f = +fv, t = +tv;
     await busy(e.currentTarget, async () => { const [tr] = await q(sb.from('account_transfers').insert({ from_id: f, to_id: t, amount: a, t_date: $('#td', m).value, notes: $('#tn', m).value || null }).select()); toast('اتسجل التحويل'); await uploadAttachments('transfer', tr?.id, getAtt()); close(); reload(); }); }; });
   const accById = id => (S.accounts || []).find(a => a.id === id);
   const voucher = kind => modal({ title: kind === 'in' ? 'إشعار استلام نقدية' : 'إشعار صرف نقدية',
