@@ -19,6 +19,12 @@ const ACC_KIND = { cash: 'خزنة', wallet: 'محفظة', bank: 'بنك', custo
 const defAccount = () => { const a = (S.accounts || []).filter(x => x.active); return (a.find(x => x.id === +localStorage.defAcct) || a.find(x => x.kind === 'cash') || a[0])?.id; };
 const accountOptions = (sel = defAccount()) => Object.entries(ACC_KIND).map(([k, v]) => { const xs = (S.accounts || []).filter(a => a.active && a.kind === k);
   return xs.length ? `<optgroup label="${v}">${xs.map(a => `<option data-acc value="${a.id}" ${a.id === sel ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</optgroup>` : ''; }).join('');
+// أي حساب في السيستم (041): الخزن والمحافظ والعهد + العملاء والموردين والأشخاص. قيمة الطرف بالشكل c:5 / s:3 / p:7
+const partyAccOptions = (sel = defAccount()) => accountOptions(sel)
+  + `<optgroup label="عملاء">${(S.customers || []).filter(c => c.active !== false).map(c => `<option data-acc value="c:${c.id}">${esc(c.name)}</option>`).join('')}</optgroup>`
+  + `<optgroup label="موردين">${(S.suppliers || []).map(x => `<option data-acc value="s:${x.id}">${esc(x.name)}</option>`).join('')}</optgroup>`
+  + `<optgroup label="أشخاص (سواقين/موظفين/شركاء)">${(S.people || []).filter(x => x.active && (x.kind !== 'partner' || isMgr())).map(x => `<option data-acc value="p:${x.id}">${esc(x.name)}</option>`).join('')}</optgroup>`;
+const partyOf = v => { const m = /^([csp]):(\d+)$/.exec(v || ''); return m ? { t: { c: 'customer', s: 'supplier', p: 'person' }[m[1]], id: +m[2] } : null; };
 const custodyOf = personId => (S.accounts || []).find(a => a.kind === 'custody' && a.holder_id === personId && a.active)?.id;
 const accName = id => (S.accounts || []).find(a => a.id === id)?.name || '';
 
@@ -791,7 +797,7 @@ async function quickPay(customerId, after) {
   const collectors = S.people.filter(p => ['driver', 'rep'].includes(p.kind) && p.active);
   const c0 = byId(S.customers, customerId);
   modal({ title: `${ico('cash')} سداد سريع`, body: `<div class="form-group"><label class="req">العميل</label><input id="qc" list="qcl" value="${c0 ? esc(custLabel(c0)) : ''}"><datalist id="qcl">${customerOptions()}</datalist></div>
-    <div class="row"><div class="form-group"><label class="req">المبلغ</label><input id="qa" type="number" min="0"></div><div class="form-group acc-sel"><label>استلمت في</label><select id="qm">${accountOptions()}</select></div></div>
+    <div class="row"><div class="form-group"><label class="req">المبلغ</label><input id="qa" type="number" min="0"></div><div class="form-group acc-sel"><label>استلمت في</label><select id="qm">${partyAccOptions()}</select></div></div>
     <div class="row"><div class="form-group"><label>اتحصل مع</label><select id="qco"><option value="">—</option>${collectors.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select></div><div class="form-group" style="flex:2"><label>ملاحظات</label><input id="qn"></div></div>
     ${attachZone()}<div class="summary" id="qbal" hidden></div>`,
     foot: `<button class="btn btn-success" id="qs">حفظ</button><button class="btn btn-info" id="qsp">${ico('print')} حفظ وطباعة إشعار</button>` },
@@ -805,6 +811,8 @@ async function quickPay(customerId, after) {
       const c = findCustomer($('#qc', m).value), a = Number($('#qa', m).value);
       if (!c || !(a > 0)) return toast('اختار العميل واكتب المبلغ', 'err');
       await busy(btn, async () => {
+        const pq = partyOf($('#qm', m).value);
+        if (pq) { const x = await q(sb.rpc('post_party_transfer', { p: { cr: { t: 'customer', id: c.id }, dr: pq, amount: a, notes: $('#qn', m).value } })); await uploadAttachments('customer', x.cr_row, getAtt()); toast('اتسجل التحويل'); close(); after?.(); return; }
         const r = await submitOrQueue({ type: 'insert', table: 'customer_payments', row: { customer_id: c.id, amount: a, kind: 'payment', account_id: +$('#qm', m).value || null, collector_id: $('#qco', m).value ? +$('#qco', m).value : null, notes: $('#qn', m).value || null } }, `سداد ${money(a)} ج من ${c.name}`);
         if (r.queued) { localEffect({ customer: c.id, delta: -a }); close(); after?.(); return; }
         const [row] = r.data || []; await uploadAttachments('customer', row?.id, getAtt());
@@ -2646,13 +2654,13 @@ SCREENS.payments = async (el) => {
         <div class="form-group"><label class="req">المبلغ</label><input id="pa" type="number" min="0"></div></div>
       <div class="row"><div class="form-group"><label>اتحصل مع</label><select data-search id="pco"><option value="">—</option>${collectors.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select></div>
         <div class="form-group"><label>التاريخ</label><input type="date" id="pd" value="${today()}"></div></div>
-      <div class="row"><div class="form-group"><label>استلمت في</label><select id="pm">${accountOptions()}</select></div><div class="form-group" style="flex:2"><label>ملاحظات</label><input id="pn"></div></div>${attachZone('attp')}
+      <div class="row"><div class="form-group"><label>استلمت في</label><select id="pm">${partyAccOptions()}</select></div><div class="form-group" style="flex:2"><label>ملاحظات</label><input id="pn"></div></div>${attachZone('attp')}
       <div class="summary" id="pbal" hidden></div>
       <button class="btn btn-primary btn-block" id="psv">حفظ</button></div>
     <div class="page-section"><div class="section-title">${ico('truck')} سداد لمورد</div>
       <div class="form-group"><label class="req">المورد</label><select data-search id="ss2"><option value="">—</option>${S.suppliers.map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join('')}</select></div>
       <div class="row"><div class="form-group"><label class="req">المبلغ</label><input id="sa" type="number" min="0"></div><div class="form-group"><label>التاريخ</label><input type="date" id="sdd" value="${today()}"></div></div>
-      <div class="row"><div class="form-group"><label>اتدفع من</label><select id="sm2">${accountOptions()}</select></div><div class="form-group" style="flex:2"><label>ملاحظات</label><input id="sn2"></div></div>${attachZone('atts')}<button class="btn btn-primary btn-block" id="ssv">حفظ</button></div></div>
+      <div class="row"><div class="form-group"><label>اتدفع من</label><select id="sm2">${partyAccOptions()}</select></div><div class="form-group" style="flex:2"><label>ملاحظات</label><input id="sn2"></div></div>${attachZone('atts')}<button class="btn btn-primary btn-block" id="ssv">حفظ</button></div></div>
     <div class="cols-2"><div class="page-section"><div class="section-title">آخر التحصيلات والخصومات</div>
       ${cp.length ? table('<th>العميل</th><th class="n">المبلغ</th><th>النوع</th><th>استلمت في</th><th>مع</th><th>التاريخ</th><th></th>', cp.map(x => `<tr class="${x.status === 'cancelled' ? 'dim' : ''}"><td>${esc(icname(x))}</td><td class="n">${money(x.amount)}</td>
         <td>${x.status === 'cancelled' ? badge('cancelled', 'ملغي') : x.kind === 'discount' ? badge('info', 'خصم') : badge('approved', 'تحصيل')}</td><td>${x.kind === 'discount' ? '—' : esc(accName(x.account_id) || METHOD[x.method] || '')}</td><td>${esc(pname(x.collector_id))}</td><td class="num">${x.pay_date}</td>
@@ -2674,6 +2682,8 @@ SCREENS.payments = async (el) => {
     const c = findCustomer($('#pc').value); const a = Number($('#pa').value);
     if (!c || !(a > 0)) return toast('اختار العميل واكتب المبلغ', 'err');
     await busy(e.currentTarget, async () => {
+      const pq = $('#pk').value === 'payment' && partyOf($('#pm').value);
+      if (pq) { const x = await q(sb.rpc('post_party_transfer', { p: { cr: { t: 'customer', id: c.id }, dr: pq, amount: a, date: $('#pd').value, notes: $('#pn').value } })); await uploadAttachments('customer', x.cr_row, getAttP()); toast('اتسجل التحويل'); return SCREENS.payments(el); }
       const r = await submitOrQueue({ type: 'insert', table: 'customer_payments', row: { customer_id: c.id, amount: a, kind: $('#pk').value, collector_id: $('#pco').value || null, pay_date: $('#pd').value, notes: $('#pn').value, account_id: $('#pk').value === 'payment' ? +$('#pm').value || null : null } }, `${$('#pk').value === 'discount' ? 'خصم' : 'تحصيل'} ${money(a)} ج من ${c.name}`);
       if (r.queued) { localEffect({ customer: c.id, delta: -a }); return SCREENS.payments(el); }
       await uploadAttachments('customer', r.data?.[0]?.id, getAttP()); toast('اتسجل'); SCREENS.payments(el);
@@ -2681,7 +2691,9 @@ SCREENS.payments = async (el) => {
   };
   $('#ssv').onclick = async e => {
     const a = Number($('#sa').value); if (!$('#ss2').value || !(a > 0)) return toast('اختار المورد واكتب المبلغ', 'err');
-    await busy(e.currentTarget, async () => { const [sp] = await q(sb.from('supplier_payments').insert({ supplier_id: +$('#ss2').value, amount: a, pay_date: $('#sdd').value, notes: $('#sn2').value, account_id: +$('#sm2').value || null }).select()); await uploadAttachments('supplier', sp?.id, getAttS()); toast('اتسجل'); SCREENS.payments(el); });
+    await busy(e.currentTarget, async () => { const pq = partyOf($('#sm2').value);
+      if (pq) { const x = await q(sb.rpc('post_party_transfer', { p: { cr: pq, dr: { t: 'supplier', id: +$('#ss2').value }, amount: a, date: $('#sdd').value, notes: $('#sn2').value } })); await uploadAttachments('supplier', x.dr_row, getAttS()); toast('اتسجل التحويل'); return SCREENS.payments(el); }
+      const [sp] = await q(sb.from('supplier_payments').insert({ supplier_id: +$('#ss2').value, amount: a, pay_date: $('#sdd').value, notes: $('#sn2').value, account_id: +$('#sm2').value || null }).select()); await uploadAttachments('supplier', sp?.id, getAttS()); toast('اتسجل'); SCREENS.payments(el); });
   };
   el.addEventListener('click', async e => {
     const pv = e.target.closest('[data-pv]')?.dataset.pv;
@@ -2763,8 +2775,8 @@ async function custMoves(id) {
   const il = []; for (let k = 0; k < invs.length; k += 300) il.push(...await q(sb.from('invoice_lines').select('invoice_id,product_id,qty,price').in('invoice_id', invs.slice(k, k + 300).map(i => i.id)).eq('active', true).order('id')));
   const itemsOf = i => [...il.filter(l => l.invoice_id === i.id).map(l => ({ name: prod(l.product_id)?.name || '#' + l.product_id, qty: +l.qty, price: +l.price })), ...(Number(i.discount) ? [{ name: 'خصم على الفاتورة', qty: null, price: null, v: -Number(i.discount) }] : [])];
   return { open: Number(c.opening_balance), rows: [...invs.map(i => ({ d: i.biz_date, k: 'فاتورة بيع' + (i.sale_type === 'قطاعي' ? ' (قطاعي)' : ''), no: i.invoice_no, dr: Number(byId(tot, i.id)?.total || 0), cr: 0, n: i.notes, inv: i.id, items: itemsOf(i), u: i.approver_name || uname(i.created_by), at: i.approved_at || i.created_at })),
-    ...pays.map(p => ({ d: p.pay_date, k: p.kind === 'discount' ? 'خصم مسموح به' : (p.invoice_id ? 'دفع مع فاتورة' : 'تحصيل') + ' (' + (accName(p.account_id) || METHOD[p.method] || '') + ')', no: p.kind === 'payment' ? 'ق-' + p.id : '', dr: 0, cr: Number(p.amount), n: p.notes , u: uname(p.created_by), at: p.created_at,
-      pay: p.kind === 'payment' ? { ref: 'customer', id: p.id, kind: 'in', no: 'ق-' + p.id, date: p.pay_date, party: c.name, amount: +p.amount, statement: (p.invoice_id ? 'دفع مع فاتورة' : 'سداد من الحساب') + (accName(p.account_id) ? ' · في ' + accName(p.account_id) : ''), method: p.method, notes: p.notes } : null }))] };
+    ...pays.map(p => ({ d: p.pay_date, k: p.party_xfer_id ? esc((p.notes || 'تحويل').split(' · ')[0]) : p.kind === 'discount' ? 'خصم مسموح به' : (p.invoice_id ? 'دفع مع فاتورة' : 'تحصيل') + ' (' + (accName(p.account_id) || METHOD[p.method] || '') + ')', no: p.party_xfer_id ? 'ت.ط-' + p.party_xfer_id : p.kind === 'payment' ? 'ق-' + p.id : '', dr: Math.max(0, -Number(p.amount)), cr: Math.max(0, Number(p.amount)), n: p.party_xfer_id ? (p.notes || '').split(' · ').slice(1).join(' · ') : p.notes , u: uname(p.created_by), at: p.created_at,
+      pay: p.kind === 'payment' ? { ref: 'customer', id: p.id, kind: +p.amount < 0 ? 'out' : 'in', no: p.party_xfer_id ? 'ت.ط-' + p.party_xfer_id : 'ق-' + p.id, date: p.pay_date, party: c.name, amount: Math.abs(+p.amount), statement: p.party_xfer_id ? (p.notes || '') : (p.invoice_id ? 'دفع مع فاتورة' : 'سداد من الحساب') + (accName(p.account_id) ? ' · في ' + accName(p.account_id) : ''), method: p.method, notes: p.notes } : null }))] };
 }
 async function suppMoves(id) {
   const s = byId(S.suppliers, id);
@@ -2773,8 +2785,8 @@ async function suppMoves(id) {
   const pays = await q(sb.from('supplier_payments').select('*').eq('supplier_id', id).eq('status', 'posted'));
   const exps = await q(sb.from('expenses').select('*,expense_items(name),vehicles(name)').eq('supplier_id', id).eq('status', 'posted'));
   const R = { open: Number(s.opening_balance), rows: [...exps.map(e => ({ d: e.exp_date, k: 'مصروف آجل: ' + (e.expense_items?.name || 'بند') + (e.vehicles?.name ? ' · ' + e.vehicles.name : ''), no: e.supplier_invoice_no || 'م-' + e.id, dr: Number(e.amount), cr: 0, n: e.notes, u: uname(e.created_by), at: e.created_at })), ...ps.map(p => ({ d: p.purchase_date, k: p.is_return ? 'مرتجع للمورد' : 'فاتورة شراء', no: p.supplier_invoice_no || '#' + p.id, pur: p.id, u: uname(p.created_by), at: p.created_at, dr: ls.filter(l => l.purchase_id === p.id).reduce((a, l) => a + l.qty * l.cost, 0) - Number(p.discount || 0), cr: 0, n: p.notes })),
-    ...pays.map(p => ({ d: p.pay_date, k: (p.purchase_id ? 'دفع مع فاتورة شراء' : 'سداد') + ' (' + (accName(p.account_id) || METHOD[p.method] || '') + ')', no: 'ص-' + p.id, dr: 0, cr: Number(p.amount), n: p.notes, u: uname(p.created_by), at: p.created_at,
-      pay: { ref: 'supplier', id: p.id, kind: 'out', no: 'ص-' + p.id, date: p.pay_date, party: s.name, amount: +p.amount, statement: (p.purchase_id ? 'دفع مع فاتورة شراء' : 'سداد لمورد') + (accName(p.account_id) ? ' · من ' + accName(p.account_id) : ''), method: p.method, notes: p.notes } }))] };
+    ...pays.map(p => ({ d: p.pay_date, k: p.party_xfer_id ? esc((p.notes || 'تحويل').split(' · ')[0]) : (p.purchase_id ? 'دفع مع فاتورة شراء' : 'سداد') + ' (' + (accName(p.account_id) || METHOD[p.method] || '') + ')', no: p.party_xfer_id ? 'ت.ط-' + p.party_xfer_id : 'ص-' + p.id, dr: Math.max(0, -Number(p.amount)), cr: Math.max(0, Number(p.amount)), n: p.party_xfer_id ? (p.notes || '').split(' · ').slice(1).join(' · ') : p.notes, u: uname(p.created_by), at: p.created_at,
+      pay: { ref: 'supplier', id: p.id, kind: +p.amount < 0 ? 'in' : 'out', no: p.party_xfer_id ? 'ت.ط-' + p.party_xfer_id : 'ص-' + p.id, date: p.pay_date, party: s.name, amount: Math.abs(+p.amount), statement: p.party_xfer_id ? (p.notes || '') : (p.purchase_id ? 'دفع مع فاتورة شراء' : 'سداد لمورد') + (accName(p.account_id) ? ' · من ' + accName(p.account_id) : ''), method: p.method, notes: p.notes } }))] };
   R.rows.forEach(x => { const pu = x.pur && ps.find(p => p.id === x.pur); if (!pu) return;
     x.items = [...ls.filter(l => l.purchase_id === pu.id).map(l => ({ name: prod(l.product_id)?.name || '#' + l.product_id, qty: +l.qty, price: +l.cost })), ...(Number(pu.discount) ? [{ name: 'خصم المورد', qty: null, price: null, v: -Number(pu.discount) }] : [])];
     if (pu.is_return) { x.cr = x.dr; x.dr = 0; } });
@@ -2982,10 +2994,12 @@ SCREENS.persons = async (el) => {
 // سداد سريع لمورد
 function supplierPay(id, after) {
   const s = byId(S.suppliers || [], id); if (!s) return;
-  modal({ title: `سداد للمورد: ${esc(s.name)}`, body: `<div class="row"><div class="form-group"><label class="req">المبلغ</label><input id="spa" type="number" min="0"></div><div class="form-group"><label>التاريخ</label><input type="date" id="spd" value="${today()}"></div><div class="form-group acc-sel"><label>اتدفع من</label><select id="spm">${accountOptions()}</select></div></div><div class="form-group"><label>ملاحظات</label><input id="spn"></div>${attachZone()}`,
+  modal({ title: `سداد للمورد: ${esc(s.name)}`, body: `<div class="row"><div class="form-group"><label class="req">المبلغ</label><input id="spa" type="number" min="0"></div><div class="form-group"><label>التاريخ</label><input type="date" id="spd" value="${today()}"></div><div class="form-group acc-sel"><label>اتدفع من</label><select id="spm">${partyAccOptions()}</select></div></div><div class="form-group"><label>ملاحظات</label><input id="spn"></div>${attachZone()}`,
     foot: `<button class="btn btn-primary" id="spsv">حفظ</button>` },
   (m, close) => { const getAtt = bindAttach(m); setTimeout(() => $('#spa', m).focus(), 50); $('#spsv', m).onclick = e => { const a = Number($('#spa', m).value); if (!(a > 0)) return toast('اكتب المبلغ', 'err');
-    busy(e.currentTarget, async () => { const [sp] = await q(sb.from('supplier_payments').insert({ supplier_id: id, amount: a, pay_date: $('#spd', m).value, notes: $('#spn', m).value || null, account_id: +$('#spm', m).value || null }).select()); await uploadAttachments('supplier', sp?.id, getAtt()); toast('اتسجل السداد'); close(); after?.(); }); }; });
+    busy(e.currentTarget, async () => { const pq = partyOf($('#spm', m).value);
+      if (pq) { const x = await q(sb.rpc('post_party_transfer', { p: { cr: pq, dr: { t: 'supplier', id }, amount: a, date: $('#spd', m).value, notes: $('#spn', m).value } })); await uploadAttachments('supplier', x.dr_row, getAtt()); toast('اتسجل التحويل'); close(); after?.(); return; }
+      const [sp] = await q(sb.from('supplier_payments').insert({ supplier_id: id, amount: a, pay_date: $('#spd', m).value, notes: $('#spn', m).value || null, account_id: +$('#spm', m).value || null }).select()); await uploadAttachments('supplier', sp?.id, getAtt()); toast('اتسجل السداد'); close(); after?.(); }); }; });
 }
 
 // بحث الحسابات (F10 أو زرار «الحسابات» فوق): أي جزء من الاسم أو التليفون ← حساب الشخص وحركاته
@@ -3172,7 +3186,7 @@ SCREENS.expenses = async (el) => {
       <div class="form-group"><label>السواق / الموظف</label><select data-search id="xp"><option value="">—</option>${staff.map(p => `<option value="${p.id}">${esc(p.name)} (${KIND_AR[p.kind]})</option>`).join('')}</select></div>
       <div class="form-group"><label class="req">المبلغ</label><input id="xa" type="number" min="0"></div>
       <div class="form-group"><label>على حساب مورد (آجل)</label><select data-search id="xsu"><option value="">— لا، اتدفع كاش —</option>${(S.suppliers || []).filter(x => x.is_expense).map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join('')}</select></div>
-      <div class="form-group" id="xmw"><label>اتدفع من</label><select id="xm">${accountOptions()}</select></div>
+      <div class="form-group" id="xmw"><label>اتدفع من</label><select id="xm">${partyAccOptions()}</select></div>
       <div class="form-group" id="xsnw" hidden><label>رقم فاتورة المورد</label><input id="xsn"></div>
       <div class="form-group" style="flex:2"><label>ملاحظات</label><input id="xn"></div>
       <div class="form-group" style="flex:0"><button class="btn btn-primary" id="xs">حفظ</button></div></div>${attachZone()}
@@ -3196,7 +3210,7 @@ SCREENS.expenses = async (el) => {
     html = `<div class="cols-2"><div><div class="section-title">حسب البند</div>${table('<th>البند</th><th class="n">المبلغ</th><th class="n">%</th>', grp(r => iname(r.item_id)).map(([k, v]) => `<tr><td>${esc(k)}</td><td class="n">${money(v)}</td><td class="n">${total ? Math.round(v / total * 100) : 0}%</td></tr>`).join(''), { max: false })}</div>
       <div><div class="section-title">حسب العربية</div>${table('<th>العربية</th><th class="n">المبلغ</th>', grp(r => vname(r.vehicle_id) || 'من غير عربية').map(([k, v]) => `<tr><td>${esc(k)}</td><td class="n">${money(v)}</td></tr>`).join(''), { max: false })}</div></div>
       <div class="section-title" style="margin-top:12px">التفاصيل</div>` + (rs.length ? table('<th>م-</th><th>التاريخ</th><th>البند</th><th>العربية</th><th>السواق/الموظف</th><th class="n">المبلغ</th><th>الدفع</th><th>ملاحظات</th><th></th>',
-      rs.map(r => `<tr class="${r.status === 'cancelled' ? 'dim' : ''}"><td class="num">${r.id}</td><td class="num">${r.exp_date}</td><td>${esc(iname(r.item_id))}</td><td>${esc(vname(r.vehicle_id) || '—')}</td><td>${esc(pname(r.person_id) || '—')}</td><td class="n">${money(r.amount)}</td><td>${r.supplier_id ? 'آجل على ' + esc(byId(S.suppliers || [], r.supplier_id)?.name || '') : esc(accName(r.account_id) || METHOD[r.method] || '')}</td><td><small>${esc(r.notes || r.cancel_reason || '')}</small></td>
+      rs.map(r => `<tr class="${r.status === 'cancelled' ? 'dim' : ''}"><td class="num">${r.id}</td><td class="num">${r.exp_date}</td><td>${esc(iname(r.item_id))}</td><td>${esc(vname(r.vehicle_id) || '—')}</td><td>${esc(pname(r.person_id) || '—')}</td><td class="n">${money(r.amount)}</td><td>${r.party_xfer_id ? esc((r.notes || '').split(' إلى ')[0].replace('تحويل ', '')) : r.supplier_id ? 'آجل على ' + esc(byId(S.suppliers || [], r.supplier_id)?.name || '') : esc(accName(r.account_id) || METHOD[r.method] || '')}</td><td><small>${esc(r.notes || r.cancel_reason || '')}</small></td>
         <td style="white-space:nowrap">${attBtn('expense', r.id, AC.get('expense:' + r.id))}${r.status === 'posted' ? `<button class="btn btn-ghost btn-sm" data-cx="${r.id}">إلغاء</button>` : badge('cancelled', 'ملغي')}</td></tr>`).join(''), { max: false, foot: `<div class="tbl-foot"><span>${ok.length} مصروف</span><span>الإجمالي: <b class="num">${money(total)}</b></span></div>` }) : empty('مفيش مصروفات في الفترة دي'));
     $('#xr').innerHTML = html;
   };
@@ -3207,6 +3221,9 @@ SCREENS.expenses = async (el) => {
     if (!$('#xi').value || !(a > 0)) return toast('اختار البند واكتب المبلغ', 'err');
     if (needV() && !$('#xv').value) { $('#xv').focus(); return toast('المصروف ده لازم يتسجل على عربية', 'err'); }
     await busy(e.currentTarget, async () => {
+      const pq = !$('#xsu').value && partyOf($('#xm').value);
+      if (pq) { const x = await q(sb.rpc('post_party_transfer', { p: { cr: pq, dr: { t: 'expense' }, amount: a, date: $('#xd').value, notes: $('#xn').value, expense: { item_id: +$('#xi').value, vehicle_id: $('#xv').value || null, person_id: $('#xp').value || null } } }));
+        await uploadAttachments('expense', x.dr_row, getAtt()); toast('اتسجل المصروف'); $('#xa').value = ''; $('#xn').value = ''; return load(); }
       const r = await submitOrQueue({ type: 'insert', table: 'expenses', row: { exp_date: $('#xd').value, item_id: +$('#xi').value, amount: a, vehicle_id: $('#xv').value ? +$('#xv').value : null, person_id: $('#xp').value ? +$('#xp').value : null, account_id: $('#xsu').value ? null : +$('#xm').value || null, ...($('#xsu').value ? { supplier_id: +$('#xsu').value, supplier_invoice_no: $('#xsn').value || null } : {}), notes: $('#xn').value || null } }, `مصروف ${money(a)} ج: ${$('#xi').selectedOptions[0]?.textContent || ''}`);
       if (r.queued) { getAtt(); $('#xa').value = ''; $('#xn').value = ''; return toast('الصورة مبتترفعش من غير نت: ضيفها بعدين من 📎', 'warn'); }
       await uploadAttachments('expense', r.data?.[0]?.id, getAtt()); toast('اتسجل المصروف'); $('#xa').value = ''; $('#xn').value = ''; load();
