@@ -21,6 +21,63 @@ const accountOptions = (sel = defAccount()) => Object.entries(ACC_KIND).map(([k,
   return xs.length ? `<optgroup label="${v}">${xs.map(a => `<option value="${a.id}" ${a.id === sel ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</optgroup>` : ''; }).join('');
 const custodyOf = personId => (S.accounts || []).find(a => a.kind === 'custody' && a.holder_id === personId && a.active)?.id;
 const accName = id => (S.accounts || []).find(a => a.id === id)?.name || '';
+
+// ---------- صور الإيصالات مع حركات الفلوس (039) ----------
+// الصورة بتتصغر على الجهاز (أقصى 1600 بكسل، JPEG) قبل الرفع، فبتبقى حوالي 100–250 ك.ب.
+function shrinkImage(file, max = 1600, qual = 0.72) {
+  return new Promise((res, rej) => { const img = new Image(), u = URL.createObjectURL(file);
+    img.onload = () => { const k = Math.min(1, max / Math.max(img.width, img.height)), c = document.createElement('canvas');
+      c.width = Math.round(img.width * k); c.height = Math.round(img.height * k); const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(u); c.toBlob(b => b ? res(b) : rej(new Error('الصورة مش مقروءة')), 'image/jpeg', qual); };
+    img.onerror = () => { URL.revokeObjectURL(u); rej(new Error('الملف ده مش صورة')); }; img.src = u; });
+}
+const attachZone = (id = 'att') => `<div class="form-group att-zone" id="${id}"><label>📎 صورة الإيصال / الفاتورة (اختياري)</label>
+  <div class="att-drop" tabindex="0">اسحب الصورة هنا من الواتساب، أو اضغط هنا والصقها (Ctrl+V)، أو <label class="att-pick">اختار صورة / كاميرا<input type="file" accept="image/*" multiple hidden></label></div><div class="att-prev"></div></div>`;
+// بتربط الخانة وبترجع دالة بتجيب الصور المختارة
+function bindAttach(root, id = 'att') {
+  const z = $('#' + id, root); if (!z) return () => [];
+  const files = [], prev = $('.att-prev', z), drop = $('.att-drop', z);
+  const add = list => { [...list].filter(f => /^image\//.test(f.type)).slice(0, 6 - files.length).forEach(f => files.push(f)); draw(); };
+  const draw = () => { prev.innerHTML = files.map((f, i) => `<span class="att-th"><img src="${URL.createObjectURL(f)}"><button type="button" data-rm="${i}" title="شيل">✕</button></span>`).join(''); };
+  prev.onclick = e => { const i = e.target.closest('[data-rm]')?.dataset.rm; if (i != null) { files.splice(+i, 1); draw(); } };
+  $('input[type=file]', z).onchange = e => { add(e.target.files); e.target.value = ''; };
+  drop.ondragover = e => { e.preventDefault(); drop.classList.add('on'); }; drop.ondragleave = () => drop.classList.remove('on');
+  drop.ondrop = e => { e.preventDefault(); drop.classList.remove('on'); add(e.dataTransfer.files); };
+  const host = z.closest('.page-section') || root;
+  host.addEventListener('paste', e => { if (!z.isConnected || ($$('.att-zone', host).length > 1 && !z.contains(document.activeElement))) return; const fs = [...(e.clipboardData?.items || [])].filter(x => x.kind === 'file').map(x => x.getAsFile()).filter(Boolean); if (fs.length) { e.preventDefault(); add(fs); } });
+  return () => files.splice(0);
+}
+async function uploadAttachments(ref, refId, files) {
+  if (!files?.length || !refId) return 0; let ok = 0;
+  for (const f of files) {
+    try { const b = await shrinkImage(f), path = `${ref}/${refId}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.jpg`;
+      const { error } = await sb.storage.from('receipts').upload(path, b, { contentType: 'image/jpeg', upsert: false }); if (error) throw error;
+      await q(sb.from('attachments').insert({ ref_table: ref, ref_id: refId, path, bytes: b.size })); ok++;
+    } catch (e) { toast('الحركة اتسجلت، بس صورة مترفعتش (' + (e.message || '') + '). ضيفها بعدين من 📎 في الكشف.', 'warn'); }
+  }
+  if (ok) toast(ok === 1 ? 'اتحفظت الصورة' : `اتحفظت ${ok} صور`);
+  return ok;
+}
+// عرض صور حركة + إضافة صور جديدة
+async function showAttachments(ref, refId, title = '') {
+  const rows = await q(sb.from('attachments').select('*').eq('ref_table', ref).eq('ref_id', refId).eq('hidden', false).order('id'));
+  const urls = rows.length ? (await sb.storage.from('receipts').createSignedUrls(rows.map(r => r.path), 3600)).data || [] : [];
+  const can = canMoney();
+  modal({ wide: true, title: '📎 صور الحركة' + (title ? ': ' + esc(title) : ''), body: `<div class="att-grid">${rows.map((r, i) => `<div class="att-card"><a href="${esc(urls[i]?.signedUrl || '#')}" target="_blank" rel="noopener"><img src="${esc(urls[i]?.signedUrl || '')}"></a>
+      <small class="muted">${esc(uname(r.created_by) || '')} · ${dt(r.created_at)}</small>${can ? ` <button class="btn btn-ghost btn-sm" data-hide="${r.id}">إخفاء</button>` : ''}</div>`).join('') || '<div class="muted">مفيش صور لسه.</div>'}</div>
+    ${can ? attachZone('attx') : ''}`, foot: can ? `<button class="btn btn-primary" id="attsv">رفع الصور</button>` : '' },
+  (m, close) => { if (!can) return; const get = bindAttach(m, 'attx');
+    $('#attsv', m).onclick = e => { const fs = get(); if (!fs.length) return toast('اختار صورة الأول', 'err'); busy(e.currentTarget, async () => { await uploadAttachments(ref, refId, fs); close(); showAttachments(ref, refId, title); }); };
+    $('.att-grid', m).onclick = async e => { const h = e.target.closest('[data-hide]')?.dataset.hide; if (!h) return;
+      const r = await ask('إخفاء الصورة', 'الصورة مش هتتمسح، هتتخفى بس. اكتب السبب:', { ok: 'إخفاء', danger: true, input: 'السبب' }); if (!r) return;
+      await q(sb.from('attachments').update({ hidden: true, hide_reason: r }).eq('id', +h)); close(); showAttachments(ref, refId, title); }; });
+}
+// عدد الصور لكل حركة (للزرار 📎 في الكشوف)
+async function attCounts(ref, ids) { const m = new Map(); if (!ids.length) return m;
+  for (let k = 0; k < ids.length; k += 300) (await qSoft(sb.from('attachments').select('ref_table,ref_id').eq('hidden', false).in('ref_table', Array.isArray(ref) ? ref : [ref]).in('ref_id', ids.slice(k, k + 300)))).forEach(r => { const key = r.ref_table + ':' + r.ref_id; m.set(key, (m.get(key) || 0) + 1); });
+  return m; }
+const attBtn = (ref, id, cnt) => `<button class="icon-btn att-btn${cnt ? ' has' : ''}" data-att="${ref}:${id}" title="${cnt ? cnt + ' صورة' : 'ضيف صورة'}">📎${cnt ? `<small>${cnt}</small>` : ''}</button>`;
+document.addEventListener('click', e => { const b = e.target.closest('[data-att]'); if (!b) return; e.stopPropagation(); e.preventDefault(); const [r, id] = b.dataset.att.split(':'); showAttachments(r, +id); }, true);
 const methodOptions = () => Object.entries(METHOD).map(([k, v]) => `<option value="${k}">${v}</option>`).join('');
 const ROLE = { manager: 'المدير', accountant: 'محاسب', warehouse: 'أمين مخزن', bookings: 'مسؤول حجوزات', crm: 'خدمة عملاء', reviewer: 'مراجع', gm: 'المدير العام' };
 const badge = (cls, t) => `<span class="status-badge st-${cls}">${esc(t)}</span>`;
@@ -1763,17 +1820,18 @@ SCREENS.custody = async (el) => {
         <div class="form-group"><label class="req">المبلغ</label><input id="ga" type="number" min="0"></div></div>
       <div class="row"><div class="form-group"><label class="req">الفلوس طالعة من حساب</label><select id="gf">${accountOptions()}</select>${isMgr() ? `<a href="javascript:void 0" id="gnew" style="font-size:12px">+ حساب جديد (مثلًا انستاباي عبدالفتاح)</a>` : ''}</div><div class="form-group"><label>التاريخ</label><input type="date" id="gd" value="${today()}"></div></div>
       <div id="gnewf" hidden class="row" style="align-items:flex-end;background:var(--bg-muted,#f4f7f8);padding:8px;border-radius:8px"><div class="form-group"><label>اسم الحساب</label><input id="gnn" placeholder="انستاباي عبدالفتاح"></div><div class="form-group" style="flex:0 0 130px"><label>النوع</label><select id="gnk"><option value="wallet">محفظة</option><option value="bank">بنك</option><option value="cash">خزنة</option></select></div><button class="btn btn-secondary btn-sm" id="gns" style="flex:0 0 auto">إضافة</button></div>
-      <div class="form-group"><label>البيان</label><input id="gn" placeholder="مثلًا: عهدة مشتريات"></div>`, foot: `<button class="btn btn-primary" id="gsv">صرف</button>` },
+      <div class="form-group"><label>البيان</label><input id="gn" placeholder="مثلًا: عهدة مشتريات"></div>${attachZone()}`, foot: `<button class="btn btn-primary" id="gsv">صرف</button>` },
       (m, close) => {
         let pid = null;
         const gp = $('#gp', m), note = () => { $('#gpn', m).textContent = pid ? '' : gp.value.trim() ? 'اسم جديد: هيتسجل تلقائي (أخرى)' : ''; };
+        m._getAtt = bindAttach(m);
         picker(gp, { items: () => people, text: p => p.name, label: p => p.name, sub: p => KIND_AR[p.kind] || '', onPick: p => { pid = p.id; gp.value = p.name; note(); $('#ga', m).focus(); } });
         gp.addEventListener('input', () => { const p = people.find(x => x.name.trim() === gp.value.trim()); pid = p ? p.id : null; note(); });
         $('#gnew', m) && ($('#gnew', m).onclick = () => { $('#gnewf', m).hidden = false; $('#gnn', m).focus(); });
         $('#gns', m).onclick = e2 => { const n = $('#gnn', m).value.trim(); if (!n) return toast('اكتب اسم الحساب', 'err');
           busy(e2.currentTarget, async () => { const [r] = await q(sb.from('accounts').insert({ name: n, kind: $('#gnk', m).value }).select()); await loadRefs(); $('#gf', m).innerHTML = accountOptions(r.id); $('#gnewf', m).hidden = true; toast('اتضاف الحساب'); }); };
         $('#gsv', m).onclick = e2 => { const nm = gp.value.trim(), a = Number($('#ga', m).value); if (!pid && !nm) return toast('اكتب اسم الشخص', 'err'); if (!(a > 0)) return toast('اكتب المبلغ', 'err');
-          busy(e2.currentTarget, async () => { await q(sb.rpc('give_custody_any', { p: { person_id: pid, name: pid ? null : nm, amount: a, from_account: +$('#gf', m).value, date: $('#gd', m).value, notes: $('#gn', m).value.trim() } })); toast('اتصرفت العهدة'); close(); route(); }); };
+          const getAtt = m._getAtt || (m._getAtt = bindAttach(m)); busy(e2.currentTarget, async () => { const gr = await q(sb.rpc('give_custody_any', { p: { person_id: pid, name: pid ? null : nm, amount: a, from_account: +$('#gf', m).value, date: $('#gd', m).value, notes: $('#gn', m).value.trim() } })); await uploadAttachments('transfer', gr?.transfer_id, getAtt()); toast('اتصرفت العهدة'); close(); route(); }); };
       });
     const set = e.target.closest('[data-set]');
     if (set) { const pid = +set.dataset.set, b = bal.find(x => x.holder_id === pid);
@@ -2539,13 +2597,13 @@ SCREENS.payments = async (el) => {
         <div class="form-group"><label class="req">المبلغ</label><input id="pa" type="number" min="0"></div></div>
       <div class="row"><div class="form-group"><label>اتحصل مع</label><select id="pco"><option value="">—</option>${collectors.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join('')}</select></div>
         <div class="form-group"><label>التاريخ</label><input type="date" id="pd" value="${today()}"></div></div>
-      <div class="row"><div class="form-group"><label>استلمت في</label><select id="pm">${accountOptions()}</select></div><div class="form-group" style="flex:2"><label>ملاحظات</label><input id="pn"></div></div>
+      <div class="row"><div class="form-group"><label>استلمت في</label><select id="pm">${accountOptions()}</select></div><div class="form-group" style="flex:2"><label>ملاحظات</label><input id="pn"></div></div>${attachZone('attp')}
       <div class="summary" id="pbal" hidden></div>
       <button class="btn btn-primary btn-block" id="psv">حفظ</button></div>
     <div class="page-section"><div class="section-title">${ico('truck')} سداد لمورد</div>
       <div class="form-group"><label class="req">المورد</label><select id="ss2"><option value="">—</option>${S.suppliers.map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join('')}</select></div>
       <div class="row"><div class="form-group"><label class="req">المبلغ</label><input id="sa" type="number" min="0"></div><div class="form-group"><label>التاريخ</label><input type="date" id="sdd" value="${today()}"></div></div>
-      <div class="row"><div class="form-group"><label>اتدفع من</label><select id="sm2">${accountOptions()}</select></div><div class="form-group" style="flex:2"><label>ملاحظات</label><input id="sn2"></div></div><button class="btn btn-primary btn-block" id="ssv">حفظ</button></div></div>
+      <div class="row"><div class="form-group"><label>اتدفع من</label><select id="sm2">${accountOptions()}</select></div><div class="form-group" style="flex:2"><label>ملاحظات</label><input id="sn2"></div></div>${attachZone('atts')}<button class="btn btn-primary btn-block" id="ssv">حفظ</button></div></div>
     <div class="cols-2"><div class="page-section"><div class="section-title">آخر التحصيلات والخصومات</div>
       ${cp.length ? table('<th>العميل</th><th class="n">المبلغ</th><th>النوع</th><th>استلمت في</th><th>مع</th><th>التاريخ</th><th></th>', cp.map(x => `<tr class="${x.status === 'cancelled' ? 'dim' : ''}"><td>${esc(icname(x))}</td><td class="n">${money(x.amount)}</td>
         <td>${x.status === 'cancelled' ? badge('cancelled', 'ملغي') : x.kind === 'discount' ? badge('info', 'خصم') : badge('approved', 'تحصيل')}</td><td>${x.kind === 'discount' ? '—' : esc(accName(x.account_id) || METHOD[x.method] || '')}</td><td>${esc(pname(x.collector_id))}</td><td class="num">${x.pay_date}</td>
@@ -2561,6 +2619,7 @@ SCREENS.payments = async (el) => {
   };
   $('#pc').onchange = async e => { const c = findCustomer(e.target.value); cur = c ? await balanceOf(c.id) : null; showBal(); };
   $('#pa').oninput = showBal;
+  const getAttP = bindAttach(el, 'attp'), getAttS = bindAttach(el, 'atts');
   $('#pco').onchange = e => { $('#pm').value = custodyOf(+e.target.value) || defAccount() || ''; };
   $('#psv').onclick = async e => {
     const c = findCustomer($('#pc').value); const a = Number($('#pa').value);
@@ -2568,12 +2627,12 @@ SCREENS.payments = async (el) => {
     await busy(e.currentTarget, async () => {
       const r = await submitOrQueue({ type: 'insert', table: 'customer_payments', row: { customer_id: c.id, amount: a, kind: $('#pk').value, collector_id: $('#pco').value || null, pay_date: $('#pd').value, notes: $('#pn').value, account_id: $('#pk').value === 'payment' ? +$('#pm').value || null : null } }, `${$('#pk').value === 'discount' ? 'خصم' : 'تحصيل'} ${money(a)} ج من ${c.name}`);
       if (r.queued) { localEffect({ customer: c.id, delta: -a }); return SCREENS.payments(el); }
-      toast('اتسجل'); SCREENS.payments(el);
+      await uploadAttachments('customer', r.data?.[0]?.id, getAttP()); toast('اتسجل'); SCREENS.payments(el);
     });
   };
   $('#ssv').onclick = async e => {
     const a = Number($('#sa').value); if (!$('#ss2').value || !(a > 0)) return toast('اختار المورد واكتب المبلغ', 'err');
-    await busy(e.currentTarget, async () => { await q(sb.from('supplier_payments').insert({ supplier_id: +$('#ss2').value, amount: a, pay_date: $('#sdd').value, notes: $('#sn2').value, account_id: +$('#sm2').value || null })); toast('اتسجل'); SCREENS.payments(el); });
+    await busy(e.currentTarget, async () => { const [sp] = await q(sb.from('supplier_payments').insert({ supplier_id: +$('#ss2').value, amount: a, pay_date: $('#sdd').value, notes: $('#sn2').value, account_id: +$('#sm2').value || null }).select()); await uploadAttachments('supplier', sp?.id, getAttS()); toast('اتسجل'); SCREENS.payments(el); });
   };
   el.addEventListener('click', async e => {
     const pv = e.target.closest('[data-pv]')?.dataset.pv;
@@ -2785,16 +2844,16 @@ function personMove(id, kind, after) {
     body: `<div class="row"><div class="form-group"><label class="req">نوع الحركة</label><select id="pmk">${ks.map(k => `<option value="${k}" ${k === kind ? 'selected' : ''}>${PM[k][0]}</option>`).join('')}</select></div>
       <div class="form-group"><label class="req">المبلغ</label><input id="pma" type="number" min="0"></div><div class="form-group"><label>التاريخ</label><input type="date" id="pmd" value="${today()}"></div></div>
       <div class="row"><div class="form-group acc-sel" id="pmaw"><label id="pmal">من حساب</label><select id="pmac">${accountOptions()}</select></div><div class="form-group" style="flex:2"><label>البيان</label><input id="pms" placeholder="مثلًا: سلفة على المرتب / عجز يوم 12"></div></div>
-      <div class="form-group"><label>ملاحظات</label><input id="pmn"></div><div class="alert alert-info" id="pmh" style="margin:0"></div>`,
+      <div class="form-group"><label>ملاحظات</label><input id="pmn"></div>${attachZone()}<div class="alert alert-info" id="pmh" style="margin:0"></div>`,
     foot: `<button class="btn btn-primary" id="pmsv">حفظ</button>` },
   (m, close) => {
     const upd = () => { const k = $('#pmk', m).value, [lb, sd, cash] = PM[k];
       $('#pmaw', m).style.visibility = cash ? '' : 'hidden'; $('#pmal', m).textContent = cash === 'in' ? 'استلمت في' : 'اتدفع من';
       $('#pmh', m).innerHTML = `«${lb}» ${sd > 0 ? '<b>بتزوّد اللي عليه</b>' : '<b>بتقلل اللي عليه</b> (أو بتزوّد اللي ليه)'}${cash === 'out' ? '، والفلوس بتخرج من الحساب اللي اخترته' : cash === 'in' ? '، والفلوس بتدخل الحساب اللي اخترته' : '، ومن غير ما تأثر على الخزنة'}.`; };
-    $('#pmk', m).onchange = upd; upd(); setTimeout(() => $('#pma', m).focus(), 50);
+    const getAtt = bindAttach(m); $('#pmk', m).onchange = upd; upd(); setTimeout(() => $('#pma', m).focus(), 50);
     $('#pmsv', m).onclick = e => { const a = Number($('#pma', m).value); if (!(a > 0)) return toast('اكتب المبلغ', 'err');
-      busy(e.currentTarget, async () => { await q(sb.rpc('add_person_move', { p: { person_id: id, kind: $('#pmk', m).value, amount: a, m_date: $('#pmd', m).value, account_id: +$('#pmac', m).value || null, statement: $('#pms', m).value, notes: $('#pmn', m).value } }));
-        toast('اتسجلت الحركة'); close(); after?.(); }); };
+      busy(e.currentTarget, async () => { const nid = await q(sb.rpc('add_person_move', { p: { person_id: id, kind: $('#pmk', m).value, amount: a, m_date: $('#pmd', m).value, account_id: +$('#pmac', m).value || null, statement: $('#pms', m).value, notes: $('#pmn', m).value } }));
+        await uploadAttachments('person', nid, getAtt()); toast('اتسجلت الحركة'); close(); after?.(); }); };
   });
 }
 // كشف حساب شخص بنفس شكل الإكسل + أزرار الحركات
@@ -2803,6 +2862,7 @@ async function personStatement(id, after) {
   const m = await personMoves(id);
   m.rows.sort((a, b) => (a.d || '').localeCompare(b.d || '') || String(a.at || '').localeCompare(String(b.at || '')));
   const first = m.rows[0]?.d || today();
+  const PAC = await attCounts('person', m.rows.filter(r => r.pm).map(r => r.pm));
   const bl = v => `${money(Math.abs(v))} <small class="faint">${Math.abs(v) < 0.005 ? '' : v > 0 ? 'عليه' : 'له'}</small>`;
   modal({ wide: true, title: `حساب: ${esc(pe.name)} <small style="opacity:.8">(${KIND_AR[pe.kind] || ''})</small>`,
     body: `<div class="chips" style="margin-bottom:8px">${pmKinds(pe.kind).map(k => `<button class="chip" data-pmk="${k}">+ ${PM[k][0]}</button>`).join('')}</div>
@@ -2819,7 +2879,7 @@ async function personStatement(id, after) {
       html = table('<th style="width:92px">التاريخ</th><th>البيان</th><th>رقم المستند</th><th class="n">مدين (عليه)</th><th class="n">دائن (له)</th><th class="n">الرصيد</th><th>المحاسب</th><th>ملاحظات</th><th class="no-print"></th>',
         `<tr class="tot"><td class="num">${a}</td><td><b>رصيد سابق</b></td><td></td><td></td><td></td><td class="n"><b>${bl(bal)}</b></td><td></td><td></td><td class="no-print"></td></tr>` + rs.map(r => { bal += r.dr - r.cr; tdr += r.dr; tcr += r.cr;
           xl.push([r.d, String(r.k).replace(/<[^>]+>/g, ''), r.no, r.dr || '', r.cr || '', bal, r.u || '', r.n || '']);
-          return `<tr><td class="num">${r.d}</td><td>${r.k}</td><td class="num">${esc(r.no)}</td><td class="n">${r.dr ? money(r.dr) : ''}</td><td class="n">${r.cr ? money(r.cr) : ''}</td><td class="n"><b>${bl(bal)}</b></td><td><small>${esc(r.u || '')}</small></td><td><small>${esc(r.n || '')}</small></td><td class="no-print">${r.pm ? `<button class="btn btn-ghost btn-sm" data-pmx="${r.pm}" title="إلغاء الحركة">✕</button>` : ''}</td></tr>`; }).join('')
+          return `<tr><td class="num">${r.d}</td><td>${r.k}</td><td class="num">${esc(r.no)}</td><td class="n">${r.dr ? money(r.dr) : ''}</td><td class="n">${r.cr ? money(r.cr) : ''}</td><td class="n"><b>${bl(bal)}</b></td><td><small>${esc(r.u || '')}</small></td><td><small>${esc(r.n || '')}</small></td><td class="no-print" style="white-space:nowrap">${r.pm ? attBtn('person', r.pm, PAC.get('person:' + r.pm)) : ''}${r.pm ? `<button class="btn btn-ghost btn-sm" data-pmx="${r.pm}" title="إلغاء الحركة">✕</button>` : ''}</td></tr>`; }).join('')
         + `<tr class="tot"><td></td><td><b>الإجمالي (${rs.length} حركة)</b></td><td></td><td class="n"><b>${money(tdr)}</b></td><td class="n"><b>${money(tcr)}</b></td><td class="n"><b>${bl(bal)}</b></td><td></td><td></td><td class="no-print"></td></tr>`, { max: false, cls: 'xl' });
       xl.push(['', 'الإجمالي', '', tdr, tcr, bal, '', '']);
       $('#st', md).innerHTML = html;
@@ -2871,10 +2931,10 @@ SCREENS.persons = async (el) => {
 // سداد سريع لمورد
 function supplierPay(id, after) {
   const s = byId(S.suppliers || [], id); if (!s) return;
-  modal({ title: `سداد للمورد: ${esc(s.name)}`, body: `<div class="row"><div class="form-group"><label class="req">المبلغ</label><input id="spa" type="number" min="0"></div><div class="form-group"><label>التاريخ</label><input type="date" id="spd" value="${today()}"></div><div class="form-group acc-sel"><label>اتدفع من</label><select id="spm">${accountOptions()}</select></div></div><div class="form-group"><label>ملاحظات</label><input id="spn"></div>`,
+  modal({ title: `سداد للمورد: ${esc(s.name)}`, body: `<div class="row"><div class="form-group"><label class="req">المبلغ</label><input id="spa" type="number" min="0"></div><div class="form-group"><label>التاريخ</label><input type="date" id="spd" value="${today()}"></div><div class="form-group acc-sel"><label>اتدفع من</label><select id="spm">${accountOptions()}</select></div></div><div class="form-group"><label>ملاحظات</label><input id="spn"></div>${attachZone()}`,
     foot: `<button class="btn btn-primary" id="spsv">حفظ</button>` },
-  (m, close) => { setTimeout(() => $('#spa', m).focus(), 50); $('#spsv', m).onclick = e => { const a = Number($('#spa', m).value); if (!(a > 0)) return toast('اكتب المبلغ', 'err');
-    busy(e.currentTarget, async () => { await q(sb.from('supplier_payments').insert({ supplier_id: id, amount: a, pay_date: $('#spd', m).value, notes: $('#spn', m).value || null, account_id: +$('#spm', m).value || null })); toast('اتسجل السداد'); close(); after?.(); }); }; });
+  (m, close) => { const getAtt = bindAttach(m); setTimeout(() => $('#spa', m).focus(), 50); $('#spsv', m).onclick = e => { const a = Number($('#spa', m).value); if (!(a > 0)) return toast('اكتب المبلغ', 'err');
+    busy(e.currentTarget, async () => { const [sp] = await q(sb.from('supplier_payments').insert({ supplier_id: id, amount: a, pay_date: $('#spd', m).value, notes: $('#spn', m).value || null, account_id: +$('#spm', m).value || null }).select()); await uploadAttachments('supplier', sp?.id, getAtt()); toast('اتسجل السداد'); close(); after?.(); }); }; });
 }
 
 // بحث الحسابات (F10 أو زرار «الحسابات» فوق): أي جزء من الاسم أو التليفون ← حساب الشخص وحركاته
@@ -3064,7 +3124,7 @@ SCREENS.expenses = async (el) => {
       <div class="form-group" id="xmw"><label>اتدفع من</label><select id="xm">${accountOptions()}</select></div>
       <div class="form-group" id="xsnw" hidden><label>رقم فاتورة المورد</label><input id="xsn"></div>
       <div class="form-group" style="flex:2"><label>ملاحظات</label><input id="xn"></div>
-      <div class="form-group" style="flex:0"><button class="btn btn-primary" id="xs">حفظ</button></div></div>
+      <div class="form-group" style="flex:0"><button class="btn btn-primary" id="xs">حفظ</button></div></div>${attachZone()}
     ${act.length ? '' : `<div class="alert alert-warn">مفيش بنود مصروفات. المدير يضيفها من البيانات الأساسية ← بنود المصروفات.</div>`}</div>
     <div class="page-section"><div class="row" style="align-items:flex-end"><div class="form-group"><label>من</label><input type="date" id="x1" value="${today().slice(0, 8)}01"></div><div class="form-group"><label>إلى</label><input type="date" id="x2" value="${today()}"></div>
       <div class="form-group"><label>البند</label><select id="xfi"><option value="">الكل</option>${items.map(i => `<option value="${i.id}">${esc(i.name)}</option>`).join('')}</select></div>
@@ -3072,12 +3132,13 @@ SCREENS.expenses = async (el) => {
       <div class="form-group" style="flex:0"><button class="btn btn-info" id="xpr">${ico('print')} طباعة</button></div></div><div id="xr"></div></div>`;
   const needV = () => items.find(i => i.id === +$('#xi').value)?.needs_vehicle;
   $('#xi').onchange = () => $('#xvl').className = needV() ? 'req' : '';
+  const getAtt = bindAttach(el);
   $('#xsu').onchange = () => { const on = !!$('#xsu').value; $('#xmw').hidden = on; $('#xsnw').hidden = !on; };
   let html = '';
   const load = async () => {
     let qq = sb.from('expenses').select('*').gte('exp_date', $('#x1').value).lte('exp_date', $('#x2').value).order('exp_date', { ascending: false }).order('id', { ascending: false });
     if ($('#xfi').value) qq = qq.eq('item_id', +$('#xfi').value); if ($('#xfv').value) qq = qq.eq('vehicle_id', +$('#xfv').value);
-    const rs = await qSoft(qq), ok = rs.filter(r => r.status === 'posted');
+    const rs = await qSoft(qq), ok = rs.filter(r => r.status === 'posted'); const AC = await attCounts('expense', rs.map(r => r.id));
     const grp = key => { const m = new Map(); ok.forEach(r => m.set(key(r), (m.get(key(r)) || 0) + Number(r.amount))); return [...m].sort((a, b) => b[1] - a[1]); };
     const iname = id => items.find(i => i.id === id)?.name || '', vname = id => vehicles.find(v => v.id === id)?.name || '';
     const total = ok.reduce((a, r) => a + Number(r.amount), 0);
@@ -3085,7 +3146,7 @@ SCREENS.expenses = async (el) => {
       <div><div class="section-title">حسب العربية</div>${table('<th>العربية</th><th class="n">المبلغ</th>', grp(r => vname(r.vehicle_id) || 'من غير عربية').map(([k, v]) => `<tr><td>${esc(k)}</td><td class="n">${money(v)}</td></tr>`).join(''), { max: false })}</div></div>
       <div class="section-title" style="margin-top:12px">التفاصيل</div>` + (rs.length ? table('<th>م-</th><th>التاريخ</th><th>البند</th><th>العربية</th><th>السواق/الموظف</th><th class="n">المبلغ</th><th>الدفع</th><th>ملاحظات</th><th></th>',
       rs.map(r => `<tr class="${r.status === 'cancelled' ? 'dim' : ''}"><td class="num">${r.id}</td><td class="num">${r.exp_date}</td><td>${esc(iname(r.item_id))}</td><td>${esc(vname(r.vehicle_id) || '—')}</td><td>${esc(pname(r.person_id) || '—')}</td><td class="n">${money(r.amount)}</td><td>${r.supplier_id ? 'آجل على ' + esc(byId(S.suppliers || [], r.supplier_id)?.name || '') : esc(accName(r.account_id) || METHOD[r.method] || '')}</td><td><small>${esc(r.notes || r.cancel_reason || '')}</small></td>
-        <td>${r.status === 'posted' ? `<button class="btn btn-ghost btn-sm" data-cx="${r.id}">إلغاء</button>` : badge('cancelled', 'ملغي')}</td></tr>`).join(''), { max: false, foot: `<div class="tbl-foot"><span>${ok.length} مصروف</span><span>الإجمالي: <b class="num">${money(total)}</b></span></div>` }) : empty('مفيش مصروفات في الفترة دي'));
+        <td style="white-space:nowrap">${attBtn('expense', r.id, AC.get('expense:' + r.id))}${r.status === 'posted' ? `<button class="btn btn-ghost btn-sm" data-cx="${r.id}">إلغاء</button>` : badge('cancelled', 'ملغي')}</td></tr>`).join(''), { max: false, foot: `<div class="tbl-foot"><span>${ok.length} مصروف</span><span>الإجمالي: <b class="num">${money(total)}</b></span></div>` }) : empty('مفيش مصروفات في الفترة دي'));
     $('#xr').innerHTML = html;
   };
   ['#x1', '#x2', '#xfi', '#xfv'].forEach(k => $(k).onchange = load);
@@ -3096,8 +3157,8 @@ SCREENS.expenses = async (el) => {
     if (needV() && !$('#xv').value) { $('#xv').focus(); return toast('المصروف ده لازم يتسجل على عربية', 'err'); }
     await busy(e.currentTarget, async () => {
       const r = await submitOrQueue({ type: 'insert', table: 'expenses', row: { exp_date: $('#xd').value, item_id: +$('#xi').value, amount: a, vehicle_id: $('#xv').value ? +$('#xv').value : null, person_id: $('#xp').value ? +$('#xp').value : null, account_id: $('#xsu').value ? null : +$('#xm').value || null, ...($('#xsu').value ? { supplier_id: +$('#xsu').value, supplier_invoice_no: $('#xsn').value || null } : {}), notes: $('#xn').value || null } }, `مصروف ${money(a)} ج: ${$('#xi').selectedOptions[0]?.textContent || ''}`);
-      if (r.queued) { $('#xa').value = ''; $('#xn').value = ''; return; }
-      toast('اتسجل المصروف'); $('#xa').value = ''; $('#xn').value = ''; load();
+      if (r.queued) { getAtt(); $('#xa').value = ''; $('#xn').value = ''; return toast('الصورة مبتترفعش من غير نت: ضيفها بعدين من 📎', 'warn'); }
+      await uploadAttachments('expense', r.data?.[0]?.id, getAtt()); toast('اتسجل المصروف'); $('#xa').value = ''; $('#xn').value = ''; load();
     });
   };
   $('#xr').onclick = async e => {
@@ -3144,24 +3205,24 @@ SCREENS.treasury = async (el) => {
     await busy(e.currentTarget, async () => { await q(a ? sb.from('accounts').update(o).eq('id', a.id) : sb.from('accounts').insert(o)); toast('اتحفظ'); close(); reload(); }); }; });
   // تحويل بين حسابين (ومنه استلام العهدة)
   const transfer = (from, amt) => modal({ title: from && accById(from)?.kind === 'custody' ? 'استلام العهدة' : 'تحويل بين حسابين', body: `<div class="row"><div class="form-group"><label class="req">من</label><select id="tf">${accountOptions(from)}</select></div><div class="form-group"><label class="req">إلى</label><select id="tt">${accountOptions(from ? defAccount() : null)}</select></div></div>
-      <div class="row"><div class="form-group"><label class="req">المبلغ</label><input id="ta" type="number" min="0" value="${amt || ''}"></div><div class="form-group"><label>التاريخ</label><input type="date" id="td" value="${today()}"></div></div><div class="form-group"><label>ملاحظات</label><input id="tn"></div>`,
+      <div class="row"><div class="form-group"><label class="req">المبلغ</label><input id="ta" type="number" min="0" value="${amt || ''}"></div><div class="form-group"><label>التاريخ</label><input type="date" id="td" value="${today()}"></div></div><div class="form-group"><label>ملاحظات</label><input id="tn"></div>${attachZone()}`,
     foot: `<button class="btn btn-success" id="tsv">حفظ</button>` },
-  (m, close) => { $('#tsv', m).onclick = async e => {
+  (m, close) => { const getAtt = bindAttach(m); $('#tsv', m).onclick = async e => {
     const f = +$('#tf', m).value, t = +$('#tt', m).value, a = Number($('#ta', m).value);
     if (!f || !t || f === t) return toast('اختار حسابين مختلفين', 'err'); if (!(a > 0)) return toast('اكتب المبلغ', 'err');
-    await busy(e.currentTarget, async () => { await q(sb.from('account_transfers').insert({ from_id: f, to_id: t, amount: a, t_date: $('#td', m).value, notes: $('#tn', m).value || null })); toast('اتسجل التحويل'); close(); reload(); }); }; });
+    await busy(e.currentTarget, async () => { const [tr] = await q(sb.from('account_transfers').insert({ from_id: f, to_id: t, amount: a, t_date: $('#td', m).value, notes: $('#tn', m).value || null }).select()); toast('اتسجل التحويل'); await uploadAttachments('transfer', tr?.id, getAtt()); close(); reload(); }); }; });
   const accById = id => (S.accounts || []).find(a => a.id === id);
   const voucher = kind => modal({ title: kind === 'in' ? 'إشعار استلام نقدية' : 'إشعار صرف نقدية',
     body: `<div class="form-group"><label class="req">${kind === 'in' ? 'استلمنا من' : 'صرفنا إلى'}</label><input id="vp"></div>
       <div class="form-group"><label>يتسجل على حساب (موظف / سواق / شريك)</label><select id="vpp"><option value="">— محدش (بيان بس) —</option>${S.people.filter(x => x.active && (x.kind !== 'partner' || isMgr())).map(x => `<option value="${x.id}">${esc(x.name)} (${KIND_AR[x.kind] || ''})</option>`).join('')}</select></div><div class="form-group"><label>البيان (وذلك عن)</label><input id="vs" placeholder="${kind === 'in' ? 'رأس مال / إيداع' : 'سحب / مسحوبات'}"></div>
-      <div class="row"><div class="form-group"><label class="req">المبلغ</label><input type="number" min="0" id="va"></div><div class="form-group"><label>${kind === 'in' ? 'استلمت في' : 'اتدفع من'}</label><select id="vac">${accountOptions()}</select></div><div class="form-group"><label>التاريخ</label><input type="date" id="vd" value="${today()}"></div></div><div class="form-group"><label>ملاحظات</label><input id="vn"></div>`,
+      <div class="row"><div class="form-group"><label class="req">المبلغ</label><input type="number" min="0" id="va"></div><div class="form-group"><label>${kind === 'in' ? 'استلمت في' : 'اتدفع من'}</label><select id="vac">${accountOptions()}</select></div><div class="form-group"><label>التاريخ</label><input type="date" id="vd" value="${today()}"></div></div><div class="form-group"><label>ملاحظات</label><input id="vn"></div>${attachZone()}`,
     foot: `<button class="btn ${kind === 'in' ? 'btn-success' : 'btn-danger'}" id="vsv">${ico('print')} حفظ وطباعة</button>` },
-  (m, close) => { $('#vpp', m).onchange = e => { if (e.target.value && !$('#vp', m).value) $('#vp', m).value = byId(S.people, +e.target.value)?.name || ''; };
+  (m, close) => { const getAtt = bindAttach(m); $('#vpp', m).onchange = e => { if (e.target.value && !$('#vp', m).value) $('#vp', m).value = byId(S.people, +e.target.value)?.name || ''; };
     $('#vsv', m).onclick = async e => {
     const a = Number($('#va', m).value), party = $('#vp', m).value.trim(); if (!party || !(a > 0)) return toast('اكتب الاسم والمبلغ', 'err');
     await busy(e.currentTarget, async () => {
       const [r] = await q(sb.from('cash_vouchers').insert({ kind, party, statement: $('#vs', m).value || null, amount: a, v_date: $('#vd', m).value, notes: $('#vn', m).value || null, account_id: +$('#vac', m).value || null, ...(+$('#vpp', m).value ? { person_id: +$('#vpp', m).value } : {}) }).select());
-      close(); toast('اتسجل'); reload();
+      await uploadAttachments('voucher', r.id, getAtt()); close(); toast('اتسجل'); reload();
       printVoucher({ kind, no: (kind === 'in' ? 'إ.س-' : 'إ.ص-') + r.id, date: r.v_date, party, amount: a, statement: (r.statement || (kind === 'in' ? 'استلام نقدية' : 'صرف نقدية')) + ' · ' + accName(r.account_id), notes: r.notes });
     }); }; });
   $('#tin').onclick = () => voucher('in'); $('#tout').onclick = () => voucher('out'); $('#atr').onclick = () => transfer();
@@ -3176,6 +3237,7 @@ SCREENS.treasury = async (el) => {
 async function accStatement(id, after) {
   const a = (S.accounts || []).find(x => x.id === id);
   const rows = await q(sb.from('v_account_moves').select('*').eq('account_id', id).order('v_date').order('created_at'));
+  const AC = await attCounts(['customer', 'supplier', 'expense', 'voucher', 'transfer', 'person'], [...new Set(rows.map(r => r.id))]);
   modal({ wide: true, title: `كشف حساب: ${esc(a.name)}`, body: `<div class="row" style="align-items:flex-end"><div class="form-group"><label>من</label><input type="date" id="k1" value="${addDays(today(), -30)}"></div><div class="form-group"><label>إلى</label><input type="date" id="k2" value="${today()}"></div>
       <div class="form-group" style="flex:2"><label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="kdef" ${id === +localStorage.defAcct ? 'checked' : ''}> ده الحساب الافتراضي عندي في السداد</label></div></div><div id="kt"></div>`,
     foot: `<button class="btn btn-info" id="kp">${ico('print')} طباعة</button>` },
@@ -3188,7 +3250,7 @@ async function accStatement(id, after) {
       html = table('<th>رقم الإشعار</th><th>التاريخ</th><th>الطرف</th><th>البيان</th><th class="n">داخل</th><th class="n">خارج</th><th class="n">الرصيد</th><th>المحاسب</th><th></th>',
         `<tr><td></td><td class="num">${d1}</td><td colspan="4"><b>رصيد أول المدة</b></td><td class="n"><b>${money(bal)}</b></td><td></td><td></td></tr>` + rs.map(r => { bal += Number(r.amt_in) - Number(r.amt_out); ti += Number(r.amt_in); to += Number(r.amt_out);
           return `<tr><td class="num">${esc(r.voucher)}</td><td class="num">${r.v_date}</td><td>${esc(r.party)}</td><td>${esc(r.statement)}${r.notes ? `<br><small class="muted">${esc(r.notes)}</small>` : ''}</td><td class="n text-success">${Number(r.amt_in) ? money(r.amt_in) : ''}</td><td class="n text-danger">${Number(r.amt_out) ? money(r.amt_out) : ''}</td><td class="n"><b>${money(bal)}</b></td><td><small>${esc(uname(r.created_by) || '')}</small></td>
-          <td style="white-space:nowrap"><button class="icon-btn" data-pv="${rs.indexOf(r)}" title="طباعة إشعار">${ico('print')}</button>${['voucher', 'transfer'].includes(r.src) ? `<button class="btn btn-ghost btn-sm" data-cx="${r.src}:${r.id}">إلغاء</button>` : ''}</td></tr>`; }).join(''),
+          <td style="white-space:nowrap">${attBtn(r.src, r.id, AC.get(r.src + ':' + r.id))}<button class="icon-btn" data-pv="${rs.indexOf(r)}" title="طباعة إشعار">${ico('print')}</button>${['voucher', 'transfer'].includes(r.src) ? `<button class="btn btn-ghost btn-sm" data-cx="${r.src}:${r.id}">إلغاء</button>` : ''}</td></tr>`; }).join(''),
         { max: false, foot: `<div class="tbl-foot"><span>${rs.length} حركة</span><span>وارد <b class="num text-success">${money(ti)}</b> · منصرف <b class="num text-danger">${money(to)}</b> · الرصيد <b class="num">${money(bal)}</b></span></div>` });
       $('#kt', m).innerHTML = html;
       $('#kt', m).onclick = async e => {
