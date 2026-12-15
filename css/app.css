@@ -420,7 +420,6 @@ input[type=checkbox]{width:18px;height:18px;accent-color:var(--primary)}
 .ptabs button{background:none;border:0;padding:10px 16px;cursor:pointer;color:var(--text-secondary);font-weight:600;border-bottom:2px solid transparent;white-space:nowrap;font:inherit}
 .ptabs button.on{color:var(--primary);border-bottom-color:var(--primary)}
 .cash-sheet td{white-space:nowrap}.cash-sheet td:nth-child(odd){border-inline-start:2px solid #90a4ae}
-.no-cash .acc-sel{display:none!important}
 
 /* =====================================================================
    نظام الألوان الوظيفي (14/12): كل لون ليه معنى ثابت في كل الصفحات
