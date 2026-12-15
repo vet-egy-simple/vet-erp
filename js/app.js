@@ -1521,10 +1521,12 @@ async function driverLeftText(drv, d = today()) {
   if (!rows.length) return 'مفيش تحميل عليه النهارده';
   return 'معاه دلوقتي: ' + rows.map(r => `${prod(r.product_id)?.name || ''} ${fmt(r.remaining)}`).join('، ') + (rows[0].closed ? ' (اليوم مقفول)' : '');
 }
+// أصناف ورقة التوزيع: الطيور + أي صنف متعلّم «في ورقة التوزيع» (on_sheet، زي بديل النشارة) بعدهم — 040
+const sheetList = () => [...birdList(), ...S.products.filter(p => p.kind !== 'طيور' && p.on_sheet && p.active !== false).sort((a, b) => a.name.localeCompare(b.name, 'ar'))];
 const birdList = () => S.products.filter(p => p.kind === 'طيور' && p.active !== false).sort((a, b) => (a.sort_order ?? 999) - (b.sort_order ?? 999) || a.name.localeCompare(b.name, 'ar'));
 SCREENS.drivers = async (el) => {
   const d = sessionStorage.drvDate || today(), view = sessionStorage.drvView || 'sheet';
-  const birds = birdList(), drivers = S.people.filter(p => p.kind === 'driver' && p.active && p.birds_sheet !== false);
+  const birds = sheetList(), drivers = S.people.filter(p => p.kind === 'driver' && p.active && p.birds_sheet !== false);
   const [rows, moves, closes, invs] = await Promise.all([q(sb.rpc('driver_day', { d })),
     q(sb.from('driver_moves').select('*').eq('biz_date', d).order('id')),
     q(sb.from('driver_closes').select('*').eq('biz_date', d).eq('status', 'closed')),
@@ -3021,7 +3023,7 @@ function purchaseReturn(pu, ls, after) {
 
 // ---------- البيانات الأساسية ----------
 const MASTER = {
-  products: { t: 'الأصناف', cols: [['name', 'الاسم'], ['company', 'الشركة'], ['kind', 'النوع', ['دواء', 'مستلزمات', 'طيور', 'أخرى']], ['unit', 'الوحدة'], ['sale_price', 'سعر البيع', 'n', 'mgr'], ['retail_price', 'سعر القطاعي', 'n'], ['wholesale_price', 'سعر الجملة', 'n', 'mgr'], ['min_qty', 'حد الطلب', 'n'], ['pub_show', 'في ليستة البيع', 'bool', 'mgr'], ['pub_main', 'قسم الليستة', null, 'mgr'], ['pub_sub', 'القسم الفرعي', null, 'mgr'], ['pub_desc', 'وصف في الليستة', null, 'mgr']] },
+  products: { t: 'الأصناف', cols: [['name', 'الاسم'], ['company', 'الشركة'], ['kind', 'النوع', ['دواء', 'مستلزمات', 'طيور', 'أخرى']], ['unit', 'الوحدة'], ['sale_price', 'سعر البيع', 'n', 'mgr'], ['retail_price', 'سعر القطاعي', 'n'], ['wholesale_price', 'سعر الجملة', 'n', 'mgr'], ['min_qty', 'حد الطلب', 'n'], ['on_sheet', 'في ورقة التوزيع', 'bool'], ['pub_show', 'في ليستة البيع', 'bool', 'mgr'], ['pub_main', 'قسم الليستة', null, 'mgr'], ['pub_sub', 'القسم الفرعي', null, 'mgr'], ['pub_desc', 'وصف في الليستة', null, 'mgr']] },
   customers: { t: 'العملاء', cols: [['name', 'الاسم'], ['phone', 'التليفون'], ['address', 'العنوان'], ['line', 'الخط', ['', 'بحري', 'قبلي']], ['rep_id', 'المندوب', 'rep'], ['supplier_id', 'نفس الشخص كمورد', 'supp'], ['opening_balance', 'رصيد افتتاحي', 'n', 'mgr']] },
   suppliers: { t: 'الموردين', cols: [['name', 'الاسم'], ['phone', 'التليفون'], ['is_expense', 'مورد مصروفات (زيت/جاز/بنزين)', 'bool'], ['opening_balance', 'رصيد افتتاحي', 'n', 'mgr']] },
   people: { t: 'السواقين والمناديب والموظفين والشركاء', mgr: true, cols: [['kind', 'النوع', ['driver', 'rep', 'accountant', 'employee', 'partner', 'other']], ['name', 'الاسم'], ['phone', 'التليفون'], ['opening_balance', 'رصيد افتتاحي (موجب = عليه)', 'n', 'mgr']] },
