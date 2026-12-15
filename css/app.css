@@ -746,3 +746,5 @@ html,body{overflow-x:hidden}
 .ss-it small{color:#718096;font-size:11px}
 .ss-it.on{background:#EAF3F6}.ss-it.sel{font-weight:700;color:#164A5B}
 .ss-none{padding:8px 12px;color:#718096;font-size:13px}
+.att-v{background:#F8FAFB;border:1px solid #DCE4E9;border-radius:10px;padding:10px 14px;line-height:1.9}
+.att-vh{display:flex;justify-content:space-between;gap:8px;border-bottom:1px dashed #DCE4E9;margin-bottom:6px;padding-bottom:4px}

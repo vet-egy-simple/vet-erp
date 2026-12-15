@@ -101,23 +101,28 @@ async function uploadAttachments(ref, refId, files) {
   return ok;
 }
 // عرض صور حركة + إضافة صور جديدة
-async function showAttachments(ref, refId, title = '') {
+async function showAttachments(ref, refId, title = '', v = null) {
   const rows = await q(sb.from('attachments').select('*').eq('ref_table', ref).eq('ref_id', refId).eq('hidden', false).order('id'));
   const urls = rows.length ? (await sb.storage.from('receipts').createSignedUrls(rows.map(r => r.path), 3600)).data || [] : [];
   const can = canMoney();
-  modal({ wide: true, title: '📎 صور الحركة' + (title ? ': ' + esc(title) : ''), body: `<div class="att-grid">${rows.map((r, i) => `<div class="att-card"><a href="${esc(urls[i]?.signedUrl || '#')}" target="_blank" rel="noopener"><img src="${esc(urls[i]?.signedUrl || '')}"></a>
+  const vHead = v ? `<div class="att-v"><div class="att-vh"><b>${v.kind === 'in' ? 'إشعار استلام نقدية' : 'إشعار صرف نقدية'}</b><span class="num">${esc(v.no)} · ${esc(v.date)}</span></div>
+      <div>${v.kind === 'in' ? 'استلمنا من' : 'صرفنا إلى'}: <b>${esc(v.party)}</b></div><div>مبلغ: <b class="num">${money(v.amount)}</b> ج</div>${v.statement ? `<div>وذلك عن: ${esc(v.statement)}</div>` : ''}${v.notes ? `<div class="muted">${esc(v.notes)}</div>` : ''}</div>
+      <div class="section-title" style="margin-top:10px">📎 الورق المرفق</div>` : '';
+  modal({ wide: true, title: (v ? 'إشعار ' + esc(v.no) : '📎 صور الحركة') + (title ? ': ' + esc(title) : ''), body: `${vHead}<div class="att-grid">${rows.map((r, i) => `<div class="att-card"><a href="${esc(urls[i]?.signedUrl || '#')}" target="_blank" rel="noopener"><img src="${esc(urls[i]?.signedUrl || '')}"></a>
       <small class="muted">${esc(uname(r.created_by) || '')} · ${dt(r.created_at)}</small>${can ? ` <button class="btn btn-ghost btn-sm" data-hide="${r.id}">إخفاء</button>` : ''}</div>`).join('') || '<div class="muted">مفيش صور لسه.</div>'}</div>
-    ${can ? attachZone('attx') : ''}`, foot: can ? `<button class="btn btn-primary" id="attsv">رفع الصور</button>` : '' },
-  (m, close) => { if (!can) return; const get = bindAttach(m, 'attx');
-    $('#attsv', m).onclick = e => { const fs = get(); if (!fs.length) return toast('اختار صورة الأول', 'err'); busy(e.currentTarget, async () => { await uploadAttachments(ref, refId, fs); close(); showAttachments(ref, refId, title); }); };
+    ${can ? attachZone('attx') : ''}`, foot: (v ? `<button class="btn btn-info" id="attpv">${ico('print')} طباعة الإشعار</button>` : '') + (can ? `<button class="btn btn-primary" id="attsv">رفع الصور</button>` : '') },
+  (m, close) => { if (v) $('#attpv', m).onclick = () => printVoucher(v); if (!can) return; const get = bindAttach(m, 'attx');
+    $('#attsv', m).onclick = e => { const fs = get(); if (!fs.length) return toast('اختار صورة الأول', 'err'); busy(e.currentTarget, async () => { await uploadAttachments(ref, refId, fs); close(); showAttachments(ref, refId, title, v); }); };
     $('.att-grid', m).onclick = async e => { const h = e.target.closest('[data-hide]')?.dataset.hide; if (!h) return;
       const r = await ask('إخفاء الصورة', 'الصورة مش هتتمسح، هتتخفى بس. اكتب السبب:', { ok: 'إخفاء', danger: true, input: 'السبب' }); if (!r) return;
-      await q(sb.from('attachments').update({ hidden: true, hide_reason: r }).eq('id', +h)); close(); showAttachments(ref, refId, title); }; });
+      await q(sb.from('attachments').update({ hidden: true, hide_reason: r }).eq('id', +h)); close(); showAttachments(ref, refId, title, v); }; });
 }
 // عدد الصور لكل حركة (للزرار 📎 في الكشوف)
 async function attCounts(ref, ids) { const m = new Map(); if (!ids.length) return m;
   for (let k = 0; k < ids.length; k += 300) (await qSoft(sb.from('attachments').select('ref_table,ref_id').eq('hidden', false).in('ref_table', Array.isArray(ref) ? ref : [ref]).in('ref_id', ids.slice(k, k + 300)))).forEach(r => { const key = r.ref_table + ':' + r.ref_id; m.set(key, (m.get(key) || 0) + 1); });
   return m; }
+const PAYV = new Map();   // حركات الدفع في كشوف الحساب ← إشعار + الورق المرفق
+document.addEventListener('click', e => { const t = e.target.closest('[data-payv]'); if (!t || e.target.closest('[data-att]')) return; const v = PAYV.get(t.dataset.payv); if (v) { e.stopPropagation(); showAttachments(v.ref, v.id, v.party, v); } }, true);
 const attBtn = (ref, id, cnt) => `<button class="icon-btn att-btn${cnt ? ' has' : ''}" data-att="${ref}:${id}" title="${cnt ? cnt + ' صورة' : 'ضيف صورة'}">📎${cnt ? `<small>${cnt}</small>` : ''}</button>`;
 document.addEventListener('click', e => { const b = e.target.closest('[data-att]'); if (!b) return; e.stopPropagation(); e.preventDefault(); const [r, id] = b.dataset.att.split(':'); showAttachments(r, +id); }, true);
 const methodOptions = () => Object.entries(METHOD).map(([k, v]) => `<option value="${k}">${v}</option>`).join('');
@@ -2758,7 +2763,8 @@ async function custMoves(id) {
   const il = []; for (let k = 0; k < invs.length; k += 300) il.push(...await q(sb.from('invoice_lines').select('invoice_id,product_id,qty,price').in('invoice_id', invs.slice(k, k + 300).map(i => i.id)).eq('active', true).order('id')));
   const itemsOf = i => [...il.filter(l => l.invoice_id === i.id).map(l => ({ name: prod(l.product_id)?.name || '#' + l.product_id, qty: +l.qty, price: +l.price })), ...(Number(i.discount) ? [{ name: 'خصم على الفاتورة', qty: null, price: null, v: -Number(i.discount) }] : [])];
   return { open: Number(c.opening_balance), rows: [...invs.map(i => ({ d: i.biz_date, k: 'فاتورة بيع' + (i.sale_type === 'قطاعي' ? ' (قطاعي)' : ''), no: i.invoice_no, dr: Number(byId(tot, i.id)?.total || 0), cr: 0, n: i.notes, inv: i.id, items: itemsOf(i), u: i.approver_name || uname(i.created_by), at: i.approved_at || i.created_at })),
-    ...pays.map(p => ({ d: p.pay_date, k: p.kind === 'discount' ? 'خصم مسموح به' : (p.invoice_id ? 'دفع مع فاتورة' : 'تحصيل') + ' (' + (accName(p.account_id) || METHOD[p.method] || '') + ')', no: p.kind === 'payment' ? 'ق-' + p.id : '', dr: 0, cr: Number(p.amount), n: p.notes , u: uname(p.created_by), at: p.created_at}))] };
+    ...pays.map(p => ({ d: p.pay_date, k: p.kind === 'discount' ? 'خصم مسموح به' : (p.invoice_id ? 'دفع مع فاتورة' : 'تحصيل') + ' (' + (accName(p.account_id) || METHOD[p.method] || '') + ')', no: p.kind === 'payment' ? 'ق-' + p.id : '', dr: 0, cr: Number(p.amount), n: p.notes , u: uname(p.created_by), at: p.created_at,
+      pay: p.kind === 'payment' ? { ref: 'customer', id: p.id, kind: 'in', no: 'ق-' + p.id, date: p.pay_date, party: c.name, amount: +p.amount, statement: (p.invoice_id ? 'دفع مع فاتورة' : 'سداد من الحساب') + (accName(p.account_id) ? ' · في ' + accName(p.account_id) : ''), method: p.method, notes: p.notes } : null }))] };
 }
 async function suppMoves(id) {
   const s = byId(S.suppliers, id);
@@ -2767,7 +2773,8 @@ async function suppMoves(id) {
   const pays = await q(sb.from('supplier_payments').select('*').eq('supplier_id', id).eq('status', 'posted'));
   const exps = await q(sb.from('expenses').select('*,expense_items(name),vehicles(name)').eq('supplier_id', id).eq('status', 'posted'));
   const R = { open: Number(s.opening_balance), rows: [...exps.map(e => ({ d: e.exp_date, k: 'مصروف آجل: ' + (e.expense_items?.name || 'بند') + (e.vehicles?.name ? ' · ' + e.vehicles.name : ''), no: e.supplier_invoice_no || 'م-' + e.id, dr: Number(e.amount), cr: 0, n: e.notes, u: uname(e.created_by), at: e.created_at })), ...ps.map(p => ({ d: p.purchase_date, k: p.is_return ? 'مرتجع للمورد' : 'فاتورة شراء', no: p.supplier_invoice_no || '#' + p.id, pur: p.id, u: uname(p.created_by), at: p.created_at, dr: ls.filter(l => l.purchase_id === p.id).reduce((a, l) => a + l.qty * l.cost, 0) - Number(p.discount || 0), cr: 0, n: p.notes })),
-    ...pays.map(p => ({ d: p.pay_date, k: (p.purchase_id ? 'دفع مع فاتورة شراء' : 'سداد') + ' (' + (accName(p.account_id) || METHOD[p.method] || '') + ')', no: 'ص-' + p.id, dr: 0, cr: Number(p.amount), n: p.notes, u: uname(p.created_by), at: p.created_at }))] };
+    ...pays.map(p => ({ d: p.pay_date, k: (p.purchase_id ? 'دفع مع فاتورة شراء' : 'سداد') + ' (' + (accName(p.account_id) || METHOD[p.method] || '') + ')', no: 'ص-' + p.id, dr: 0, cr: Number(p.amount), n: p.notes, u: uname(p.created_by), at: p.created_at,
+      pay: { ref: 'supplier', id: p.id, kind: 'out', no: 'ص-' + p.id, date: p.pay_date, party: s.name, amount: +p.amount, statement: (p.purchase_id ? 'دفع مع فاتورة شراء' : 'سداد لمورد') + (accName(p.account_id) ? ' · من ' + accName(p.account_id) : ''), method: p.method, notes: p.notes } }))] };
   R.rows.forEach(x => { const pu = x.pur && ps.find(p => p.id === x.pur); if (!pu) return;
     x.items = [...ls.filter(l => l.purchase_id === pu.id).map(l => ({ name: prod(l.product_id)?.name || '#' + l.product_id, qty: +l.qty, price: +l.cost })), ...(Number(pu.discount) ? [{ name: 'خصم المورد', qty: null, price: null, v: -Number(pu.discount) }] : [])];
     if (pu.is_return) { x.cr = x.dr; x.dr = 0; } });
@@ -2833,7 +2840,7 @@ function stmtModal(name, m, side, { linked = '', xlName = 'statement', head = ''
       const H = det ? ['التاريخ', 'البيان', 'رقم المستند', 'الصنف', 'الكمية', 'السعر', 'القيمة', 'مدين', 'دائن', 'الرصيد'] : ['التاريخ', 'البيان', 'رقم المستند', 'مدين', 'دائن', 'الرصيد', 'المحاسب', 'ملاحظات'];
       xl = [H, [a, 'رصيد سابق', ...Array(det ? 5 : 3).fill(''), ...(det ? ['', ''] : []), bal, ...(det ? [] : ['', ''])].slice(0, H.length)];
       xl[1] = H.map((h, k) => k === 0 ? a : k === 1 ? 'رصيد سابق' : h === 'الرصيد' ? bal : '');
-      const click = r => r.inv ? `class="click" data-inv="${r.inv}" title="دوس تفتح الفاتورة"` : r.pur ? `class="click" data-pur="${r.pur}" title="دوس تفتح فاتورة الشراء"` : '';
+      const click = r => r.inv ? `class="click" data-inv="${r.inv}" title="دوس تفتح الفاتورة"` : r.pur ? `class="click" data-pur="${r.pur}" title="دوس تفتح فاتورة الشراء"` : r.pay ? (PAYV.set(r.pay.ref + ':' + r.pay.id, r.pay), `class="click" data-payv="${r.pay.ref}:${r.pay.id}" title="دوس تفتح الإشعار والورق المرفق"`) : '';
       let body = `<tr class="tot"><td class="num">${a}</td><td><b>رصيد سابق</b></td>${blank(1 + IC)}<td></td><td></td><td class="n"><b>${bl(bal)}</b></td>${det ? '' : '<td></td><td></td>'}</tr>`;
       for (const r of rs) {
         bal += r.dr - r.cr; tdr += r.dr; tcr += r.cr;
