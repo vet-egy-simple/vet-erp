@@ -384,7 +384,7 @@ const NAV = {
   accountant: [G.inv, G.money, G.cash, G.rep, ['المخزن', [['stock', 'المخزون', 'box'], ['opening', 'الجرد الافتتاحي', 'list']]], G.master],
   manager: [['الإدارة', [['dash', 'لوحة التحكم', 'home'], ['gm', 'لوحة المتابعة', 'chart'], ['pricereq', 'اعتماد أسعار الجملة', 'tag']]], G.inv, G.money, G.cash, G.rep, ['المخزن', [['stock', 'المخزون', 'box'], ['opening', 'الجرد الافتتاحي', 'list']]], G.master,
     ['التصفية', [['close', 'التصفية الشهرية', 'chart'], ['library', 'مكتبة الشهور', 'list']]],
-    ['النظام', [['users', 'المستخدمين', 'key'], ['backup', 'النسخ الاحتياطي', 'db'], ['audit', 'سجل التعديلات', 'clock']]]],
+    ['النظام', [['io', 'استيراد وتصدير Excel', 'file'], ['users', 'المستخدمين', 'key'], ['backup', 'النسخ الاحتياطي', 'db'], ['audit', 'سجل التعديلات', 'clock']]]],
   crm: [['خدمة العملاء', [['crm', 'متابعة العملاء', 'phone']]]],
   reviewer: [['المراجعة', [['review', 'مراجعة فواتير المخزن', 'check'], ['history', 'سجل الفواتير', 'list']]]],
   gm: [['المتابعة', [['gm', 'لوحة المتابعة', 'chart'], ['history', 'سجل الفواتير', 'list'], ['stock', 'المخزون', 'box'], ['reports', 'تقارير الفترة', 'chart'], ['vehicles', 'مصاريف العربيات', 'truck']]]],
@@ -3129,7 +3129,7 @@ SCREENS.master = async (el, arg) => {
   };
   el.innerHTML = `<div class="page-header"><h2>${M.t}</h2><span class="muted">(${rows.filter(r => r.active).length} شغال)</span><span class="sp"></span>
       <div class="search-box" style="width:260px">${ico('search')}<input id="mf" placeholder="بحث" style="padding-inline-start:40px"></div>
-      <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="moff"> المتوقف كمان</label></div>
+      <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="moff"> المتوقف كمان</label>${isMgr() && IO[tab] ? `<a class="btn btn-secondary btn-sm" href="#io/${tab}">${ico('file')} استيراد/تصدير Excel</a>` : ''}</div>
     ${isP ? `<div class="page-section"><div class="row" style="align-items:flex-end"><div class="form-group"><label>فلتر: قسم الليستة</label><select id="fmain"></select></div>
       <div class="form-group"><label>فلتر: القسم الفرعي</label><select id="fsub"></select></div><span style="flex:1"></span>
       ${isMgr() ? `<button class="btn btn-secondary" id="catmerge" style="flex:0 0 auto;white-space:nowrap">توحيد التصنيفات المتكررة</button>` : ''}</div></div>` : ''}
@@ -3219,6 +3219,173 @@ function mergeCats(rows, after) {
       busy(e.currentTarget, async () => { await q(sb.from('products').update({ [plan.k]: plan.to }).in('id', plan.ids)); toast(`اتوحّد في ${plan.ids.length} صنف`); close(); after(); }); };
   });
 }
+
+// ---------- استيراد وتصدير Excel للبيانات الأساسية (المدير بس) ----------
+// نموذج فاضي بأعمدة عربية ← المستخدم يملاه ← يرفعه ← معاينة وأخطاء لكل صف ← حفظ. وتصدير البيانات الحالية بنفس الأعمدة (ينفع يترفع تاني للتحديث).
+const XLSX_SRC = 'js/xlsx-0.20.3.mini.min.js?v=1';
+const loadXLSX = () => window.XLSX ? Promise.resolve(window.XLSX) : (loadXLSX.p ||= new Promise((res, rej) => {
+  const s = document.createElement('script'); s.src = XLSX_SRC; s.onload = () => res(window.XLSX); s.onerror = () => { loadXLSX.p = null; rej(new Error('مقدرتش أحمّل مكتبة الإكسل، اتأكد من النت')); }; document.head.append(s); }));
+const YES = ['نعم', 'ايوه', 'أيوه', 'اه', 'آه', 'صح', 'yes', 'y', 'true', '1', 'x', '✓', '✔'], NO = ['لا', 'لأ', 'no', 'n', 'false', '0', ''];
+const PKIND = { 'سواق': 'driver', 'سائق': 'driver', 'مندوب': 'rep', 'محاسب': 'accountant', 'موظف': 'employee', 'شريك': 'partner', 'أخرى': 'other', 'اخرى': 'other', 'اخري': 'other' };
+// [المفتاح، العنوان في الإكسل، النوع، شرح/قيم]
+const IO = {
+  customers: { t: 'العملاء', table: 'customers', uniq: 'cust', cols: [
+    ['name', 'الاسم', 'req', 'اسم الدكتور / العميل'], ['phone', 'الموبايل', 'phone', 'مثال 01012345678'], ['address', 'العنوان', 'text'],
+    ['line', 'الخط', ['بحري', 'قبلي'], 'بحري أو قبلي أو فاضي'], ['rep_id', 'المندوب', 'rep', 'اسم المندوب زي ما هو مكتوب في «السواقين والمناديب»'],
+    ['opening_balance', 'رصيد افتتاحي', 'num', 'موجب = عليه لينا، سالب = ليه عندنا. فاضي = صفر'], ['notes', 'ملاحظات', 'text'], ['_bal', 'الرصيد الحالي', 'ro']],
+    ex: [['د. أحمد محمود', '01012345678', 'المنصورة - طلخا', 'بحري', '', 1500, ''], ['مزرعة الأمل', '01198765432', 'ميت غمر', 'قبلي', '', 0, 'عميل جديد']] },
+  suppliers: { t: 'الموردين', table: 'suppliers', uniq: 'name', cols: [
+    ['name', 'الاسم', 'req', 'اسم المورد أو الشركة'], ['phone', 'الموبايل', 'phone'], ['is_expense', 'مورد مصروفات', 'bool', 'نعم لو مورد زيت/جاز/بنزين، غير كده سيبها فاضية'],
+    ['opening_balance', 'رصيد افتتاحي', 'num', 'موجب = علينا ليه، سالب = لينا عنده. فاضي = صفر'], ['notes', 'ملاحظات', 'text'], ['_bal', 'الرصيد الحالي', 'ro']],
+    ex: [['شركة الإسكندرية للأدوية', '0341234567', '', 25000, ''], ['بنزينة الصفا', '01055555555', 'نعم', 0, 'جاز العربيات']] },
+  products: { t: 'الأصناف', table: 'products', uniq: 'name', cols: [
+    ['name', 'اسم الصنف', 'req', 'لازم يكون مش متكرر'], ['company', 'الشركة', 'text'], ['kind', 'النوع', ['دواء', 'مستلزمات', 'طيور', 'أخرى'], 'دواء أو مستلزمات أو طيور أو أخرى (فاضي = دواء)'],
+    ['unit', 'الوحدة', 'text', 'عبوة، كرتونة، لتر... (فاضي = عبوة)'], ['sale_price', 'سعر البيع', 'num'], ['retail_price', 'سعر القطاعي', 'num'], ['wholesale_price', 'سعر الجملة', 'num'],
+    ['min_qty', 'حد الطلب', 'num', 'لما المخزون يوصله يظهر في النواقص'], ['pub_show', 'في ليستة البيع', 'bool', 'نعم أو لا'], ['pub_main', 'قسم الليستة', 'text'], ['pub_sub', 'القسم الفرعي', 'text'],
+    ['pub_desc', 'وصف في الليستة', 'text'], ['_open', 'كمية الجرد الافتتاحي', 'num', 'اختياري: الكمية اللي في المخزن دلوقتي (بتتسجل جرد افتتاحي)']],
+    ex: [['أموكسيسيلين 20% 100 جم', 'فاركو', 'دواء', 'عبوة', 120, 130, 95, 10, 'نعم', 'أدوية بيطرية', 'مضادات حيوية', '', 50], ['سرنجة 5 مل', '', 'مستلزمات', 'كرتونة', 300, '', 250, 2, 'لا', '', '', '', '']] },
+  people: { t: 'السواقين والمناديب والموظفين', table: 'people', uniq: 'person', cols: [
+    ['kind', 'النوع', Object.keys(KIND_AR).map(k => KIND_AR[k]), 'سواق أو مندوب أو محاسب أو موظف أو شريك أو أخرى'], ['name', 'الاسم', 'req'], ['phone', 'الموبايل', 'phone'],
+    ['opening_balance', 'رصيد افتتاحي', 'num', 'موجب = عليه، سالب = ليه. فاضي = صفر']],
+    ex: [['سواق', 'محمد علي', '01011111111', 0], ['مندوب', 'محمود حسن', '01022222222', 0]] },
+  vehicles: { t: 'العربيات', table: 'vehicles', uniq: 'name', cols: [['name', 'اسم العربية', 'req'], ['plate', 'رقم اللوحة', 'text']], ex: [['دبابة 1', 'ن ط ص 1234']] },
+  expense_items: { t: 'بنود المصروفات', table: 'expense_items', uniq: 'name', cols: [['name', 'البند', 'req'], ['needs_vehicle', 'لازم عربية', 'bool', 'نعم لو المصروف لازم يتسجل على عربية']], ex: [['جاز', 'نعم'], ['أدوات مكتبية', 'لا']] },
+};
+const ioHead = c => c[1] + (c[2] === 'req' ? ' *' : '');
+const ioKey = t => normAr(String(t || '').replace(/[*()]/g, ''));
+const ioNum = v => { if (v === '' || v == null) return null; if (typeof v === 'number') return v;
+  const s = String(v).replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[٫]/g, '.').replace(/[,،\s]/g, ''); const n = Number(s); return isFinite(n) && s !== '' ? n : NaN; };
+const ioPhone = v => String(v ?? '').replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[^\d+]/g, '').replace(/^(1[0125]\d{8})$/, '0$1');
+const ioFile = (wb, name) => window.XLSX.writeFile(wb, name, { compression: true });
+function ioSheet(aoa, widths) { const ws = window.XLSX.utils.aoa_to_sheet(aoa); ws['!cols'] = widths.map(w => ({ wch: w })); return ws; }
+function ioBook() { const wb = window.XLSX.utils.book_new(); wb.Workbook = { Views: [{ RTL: true }] }; return wb; }
+const ioWidths = M => M.cols.map(c => Math.max(12, c[1].length + 6, ['name', 'address', 'pub_desc', 'notes'].includes(c[0]) ? 28 : 0));
+async function ioTemplate(k) {
+  await loadXLSX(); const M = IO[k], cols = M.cols.filter(c => c[2] !== 'ro'), wb = ioBook();
+  window.XLSX.utils.book_append_sheet(wb, ioSheet([cols.map(ioHead)], ioWidths({ cols })), 'البيانات');
+  const vals = c => Array.isArray(c[2]) ? c[2].join(' / ') : c[2] === 'bool' ? 'نعم / لا' : c[2] === 'num' ? 'رقم' : c[2] === 'rep' ? 'اسم مندوب موجود' : '';
+  window.XLSX.utils.book_append_sheet(wb, ioSheet([['العمود', 'إجباري؟', 'القيم المسموحة', 'شرح'], ...cols.map(c => [c[1], c[2] === 'req' ? 'أيوه' : 'لا', vals(c), c[3] || '']),
+    [], ['اكتب البيانات في شيت «البيانات» من الصف التاني. متغيرش أسماء الأعمدة. الأعمدة اللي عليها * لازم تتملى.'],
+    ['مفيش مسح: الصف المكرر (موجود قبل كده) بيتخطى أو بيتحدث حسب اختيارك وقت الرفع.']], [22, 10, 34, 60]), 'تعليمات');
+  window.XLSX.utils.book_append_sheet(wb, ioSheet([cols.map(c => c[1]), ...M.ex], ioWidths({ cols })), 'مثال');
+  ioFile(wb, `نموذج ${M.t}.xlsx`);
+}
+async function ioExport(k) {
+  await loadXLSX(); const M = IO[k];
+  const [rows, bal, op] = await Promise.all([q(sb.from(M.table).select('*').order('id')),
+    k === 'customers' ? qSoft(sb.from('v_customer_balance').select('customer_id,balance')) : k === 'suppliers' ? qSoft(sb.from('v_supplier_balance').select('supplier_id,balance')) : null,
+    k === 'products' ? qSoft(sb.from('v_opening_stock').select('*')) : null]);
+  const bm = new Map((bal || []).map(b => [b.customer_id ?? b.supplier_id, Number(b.balance)])), om = new Map((op || []).map(o => [o.product_id, Number(o.qty)]));
+  const cell = (c, r) => { const v = r[c[0]];
+    if (c[0] === '_bal') return bm.get(r.id) ?? ''; if (c[0] === '_open') return om.get(r.id) ?? '';
+    if (c[2] === 'bool') return v ? 'نعم' : 'لا'; if (c[2] === 'rep') return v ? pname(v) : ''; if (c[0] === 'kind' && k === 'people') return KIND_AR[v] || v;
+    if (c[2] === 'num') return v == null ? '' : Number(v); return v ?? ''; };
+  const cols = [...M.cols, ['active', 'شغال', 'bool']], wb = ioBook();
+  window.XLSX.utils.book_append_sheet(wb, ioSheet([cols.map(c => c[1]), ...rows.map(r => cols.map(c => cell(c, r)))], ioWidths({ cols })), 'البيانات');
+  ioFile(wb, `${M.t} ${today()}.xlsx`); toast(`اتصدّر ${rows.length} سطر`);
+}
+// قراءة الملف وتجهيز كل صف: جديد / موجود / خطأ
+async function ioParse(k, file) {
+  const X = await loadXLSX(), M = IO[k];
+  const wb = X.read(await file.arrayBuffer(), { type: 'array' });
+  const sn = wb.SheetNames.find(n => ioKey(n) === ioKey('البيانات')) || wb.SheetNames[0];
+  const aoa = X.utils.sheet_to_json(wb.Sheets[sn], { header: 1, defval: '', raw: true, blankrows: false });
+  const hi = aoa.findIndex(r => r.some(v => ioKey(v) === ioKey(M.cols.find(c => c[2] === 'req')[1])));
+  if (hi < 0) throw new Error(`مش لاقي عمود «${M.cols.find(c => c[2] === 'req')[1]}» في الملف. نزّل النموذج من السيستم واملاه.`);
+  const hdr = aoa[hi].map(ioKey), at = {}; M.cols.forEach(c => { const i = hdr.indexOf(ioKey(c[1])); if (i >= 0) at[c[0]] = i; });
+  const [rows, ops] = await Promise.all([q(sb.from(M.table).select('*').order('id')), k === 'products' ? qSoft(sb.from('v_opening_stock').select('*')) : null]);
+  const reps = S.people.filter(p => p.kind === 'rep'), seenF = new Map();
+  const key = (o) => M.uniq === 'person' ? o.kind + '|' + normAr(o.name) : normAr(o.name);
+  const byKey = new Map(rows.map(r => [key(r), r])), byPhone = new Map(rows.filter(r => r.phone).map(r => [ioPhone(r.phone), r]));
+  const out = [];
+  aoa.slice(hi + 1).forEach((r, i) => {
+    const raw = M.cols.filter(c => c[2] !== 'ro').map(c => at[c[0]] != null ? r[at[c[0]]] : '');
+    if (raw.every(v => String(v).trim() === '')) return;
+    const o = {}, err = [], warn = [];
+    M.cols.forEach(c => { if (c[2] === 'ro' || at[c[0]] == null) return; let v = r[at[c[0]]]; const s = String(v ?? '').replace(/\s+/g, ' ').trim(), t = c[2];
+      if (t === 'req' || t === 'text') { if (s) o[c[0]] = s; if (t === 'req' && !s) err.push(`«${c[1]}» فاضي`); }
+      else if (t === 'phone') { if (s) { const p = ioPhone(s); if (p.replace('+', '').length < 7) err.push(`الموبايل «${s}» مش مظبوط`); else o.phone = p; } }
+      else if (t === 'num') { const n = ioNum(v); if (Number.isNaN(n)) err.push(`«${c[1]}» لازم يكون رقم`); else if (n != null) { if (n < 0 && !['opening_balance'].includes(c[0])) err.push(`«${c[1]}» مينفعش يبقى سالب`); else o[c[0]] = n; } }
+      else if (t === 'bool') { const b = normAr(s); if (YES.map(normAr).includes(b)) o[c[0]] = true; else if (NO.map(normAr).includes(b)) { if (s) o[c[0]] = false; } else err.push(`«${c[1]}»: اكتب نعم أو لا`); }
+      else if (t === 'rep') { if (s) { const p = reps.find(x => normAr(x.name) === normAr(s)); if (p) o.rep_id = p.id; else err.push(`المندوب «${s}» مش موجود في السيستم`); } }
+      else if (Array.isArray(t)) { if (!s) return; const hit = t.find(x => normAr(x) === normAr(s));
+        if (k === 'people') { const kv = PKIND[Object.keys(PKIND).find(x => normAr(x) === normAr(s))] || (KIND_AR[s.toLowerCase()] ? s.toLowerCase() : null); if (kv) o.kind = kv; else err.push(`النوع «${s}» مش معروف`); }
+        else if (hit) o[c[0]] = hit; else err.push(`«${c[1]}»: «${s}» مش من القيم المسموحة (${t.join(' / ')})`); } });
+    if (k === 'people' && !o.kind && !err.length) err.push('«النوع» فاضي');
+    let ex = null;
+    if (o.name && (k !== 'people' || o.kind)) {
+      const kk = key(o);
+      if (M.uniq === 'cust') { ex = (o.phone && byPhone.get(o.phone)) || null; const sameName = byKey.get(kk);
+        if (!ex && sameName) { if (!o.phone || !sameName.phone) ex = sameName; else warn.push(`فيه عميل بنفس الاسم بموبايل تاني (${sameName.phone})`); }
+        // جوه الملف: نفس الموبايل = مكرر، ومن غير موبايل: نفس الاسم = مكرر
+        const dup = o.phone ? (seenF.get('p:' + o.phone) || seenF.get('n0:' + kk)) : seenF.get('n:' + kk);
+        if (dup) err.push(`متكرر في الملف (صف ${dup})`);
+        else { const n = i + hi + 2; if (o.phone) seenF.set('p:' + o.phone, n); else seenF.set('n0:' + kk, n); if (!seenF.has('n:' + kk)) seenF.set('n:' + kk, n); } }
+      else { ex = byKey.get(kk) || null; if (seenF.has(kk)) err.push(`متكرر في الملف (صف ${seenF.get(kk)})`); else seenF.set(kk, i + hi + 2); }
+    }
+    if (ex && k === 'products' && o._open != null) { const cur = (ops || []).find(x => x.product_id === ex.id); if (cur && Number(cur.qty) !== o._open) warn.push(`الجرد الافتتاحي هيتغير من ${fmt(cur.qty)} لـ ${fmt(o._open)}`); }
+    out.push({ n: i + hi + 2, raw, o, err, warn, ex });
+  });
+  return out;
+}
+const ioRowObj = (k, o, isNew) => { const x = { ...o }; delete x._open;
+  if (isNew) { if (k === 'products') { x.kind ||= 'دواء'; x.unit ||= 'عبوة'; } } return x; };
+async function ioSave(k, list, mode) {
+  const M = IO[k], ins = list.filter(r => !r.err.length && !r.ex), upd = mode === 'update' ? list.filter(r => !r.err.length && r.ex) : [];
+  let added = [], updated = 0; const fails = [];
+  for (let i = 0; i < ins.length; i += 200) { const part = ins.slice(i, i + 200);
+    const { data, error } = await sb.from(M.table).insert(part.map(r => ioRowObj(k, r.o, true))).select('id,name');
+    if (error) { // لو الدفعة وقعت نجرب صف صف عشان نعرف أنهي صف بالظبط
+      for (const r of part) { const x = await sb.from(M.table).insert(ioRowObj(k, r.o, true)).select('id,name');
+        if (x.error) fails.push(`صف ${r.n}: ${arMsg(x.error.message)}`); else { r.id = x.data[0].id; added.push(r); } } }
+    else { part.forEach((r, j) => { r.id = data[j].id; }); added = added.concat(part); } }
+  for (let i = 0; i < upd.length; i += 10) await Promise.all(upd.slice(i, i + 10).map(async r => { r.id = r.ex.id; const o = ioRowObj(k, r.o, false); delete o.name; if (k === 'people') delete o.kind;
+    if (!Object.keys(o).length) return; const { error } = await sb.from(M.table).update(o).eq('id', r.ex.id); if (error) fails.push(`صف ${r.n}: ${arMsg(error.message)}`); else updated++; }));
+  if (k === 'products') { const items = [...added, ...upd].filter(r => r.id && r.o._open != null).map(r => ({ product_id: r.id, qty: r.o._open }));
+    if (items.length) try { await q(sb.rpc('set_opening_stock', { p_items: items })); } catch { fails.push('الأصناف اتحفظت بس الجرد الافتتاحي ما اتسجلش، سجّله من «الجرد الافتتاحي»'); } }
+  return { added: added.length, updated, fails };
+}
+SCREENS.io = async (el, arg) => {
+  if (!isMgr()) { el.innerHTML = empty('الصفحة دي للمدير بس'); return; }
+  let k = IO[arg] ? arg : 'customers', list = null, mode = 'skip', fname = '';
+  el.innerHTML = `<div class="page-header"><h2>استيراد وتصدير Excel</h2></div>
+    <div class="page-section"><div class="row" style="align-items:flex-end;flex-wrap:wrap;gap:10px">
+      <div class="form-group" style="flex:0 0 240px"><label>نوع البيانات</label><select id="iok">${Object.entries(IO).map(([x, M]) => `<option value="${x}" ${x === k ? 'selected' : ''}>${M.t}</option>`).join('')}</select></div>
+      <button class="btn btn-secondary" id="iot" style="flex:0 0 auto">${ico('download')} تحميل نموذج Excel فاضي</button>
+      <button class="btn btn-secondary" id="ioe" style="flex:0 0 auto">${ico('file')} تصدير البيانات الحالية</button></div>
+      <ol class="muted" style="line-height:1.9;margin:12px 0 0;font-size:13.5px"><li>نزّل النموذج، واملا شيت «البيانات» (فيه شيت «تعليمات» وشيت «مثال»).</li>
+        <li>ارفع الملف هنا، وراجع المعاينة: الصفوف اللي فيها أخطاء مش هتتحفظ لحد ما تصلحها.</li><li>دوس «حفظ». ملف التصدير نفسه ينفع تعدل فيه وترفعه تاني عشان تحدّث البيانات.</li></ol></div>
+    <div class="page-section"><div class="section-title">${ico('plus')} رفع ملف</div>
+      <div class="row" style="align-items:flex-end;flex-wrap:wrap;gap:10px"><div class="form-group" style="flex:1 1 280px"><label>ملف Excel (.xlsx) أو CSV</label><input type="file" id="iof" accept=".xlsx,.xls,.csv"></div>
+      <div class="form-group" style="flex:0 0 280px"><label>لو الصف موجود قبل كده</label><select id="iom"><option value="skip">سيبه زي ما هو (تخطي)</option><option value="update">حدّث بياناته من الملف</option></select></div></div>
+      <div id="iop"></div></div>`;
+  const draw = () => { const P = $('#iop'); if (!list) { P.innerHTML = ''; return; }
+    const bad = list.filter(r => r.err.length), nw = list.filter(r => !r.err.length && !r.ex), ex = list.filter(r => !r.err.length && r.ex);
+    const st = r => r.err.length ? `<span class="text-danger">❌ ${r.err.map(esc).join('، ')}</span>` : r.ex ? (mode === 'update' ? '🔄 موجود: هيتحدث' : '⏭ موجود: هيتخطى') + ` <small class="muted">(${esc(r.ex.name)})</small>` : '✅ جديد';
+    const cols = IO[k].cols.filter(c => c[2] !== 'ro'), go = nw.length + (mode === 'update' ? ex.length : 0);
+    P.innerHTML = `<div class="alert ${bad.length ? 'alert-warn' : 'alert-info'}" style="margin-top:12px">ملف «${esc(fname)}»: ${list.length} صف · <b>${nw.length}</b> جديد · <b>${ex.length}</b> موجود قبل كده · <b>${bad.length}</b> فيهم أخطاء${bad.length ? ' (مش هيتحفظوا)' : ''}.</div>
+      ${table(`<th>صف</th><th>الحالة</th>${cols.map(c => `<th>${esc(c[1])}</th>`).join('')}`, list.map(r => `<tr class="${r.err.length ? 'dim' : ''}"><td class="idx">${r.n}</td><td style="min-width:200px">${st(r)}${r.warn.length ? `<div style="color:#8A4B06;font-size:12.5px">⚠ ${r.warn.map(esc).join('، ')}</div>` : ''}</td>${r.raw.map(v => `<td>${esc(String(v ?? ''))}</td>`).join('')}</tr>`).join(''))}
+      <div class="row" style="gap:8px;margin-top:12px;flex-wrap:wrap"><button class="btn btn-primary" id="ios" style="flex:0 0 auto" ${go ? '' : 'disabled'}>حفظ ${go} صف</button>
+        ${bad.length ? `<button class="btn btn-secondary" id="ioer" style="flex:0 0 auto">${ico('download')} تنزيل الصفوف اللي فيها أخطاء</button>` : ''}</div>`; };
+  const pick = async f => { if (!f) return; fname = f.name; $('#iop').innerHTML = '<div class="loading">جاري قراية الملف...</div>';
+    try { list = await ioParse(k, f); if (!list.length) { list = null; $('#iop').innerHTML = `<div class="alert alert-warn" style="margin-top:12px">الملف مفيهوش صفوف بيانات تحت العناوين.</div>`; return; } draw(); }
+    catch (e) { list = null; $('#iop').innerHTML = `<div class="alert alert-warn" style="margin-top:12px">${esc(e.message || 'الملف ده مش مقروء')}</div>`; } };
+  $('#iok').onchange = e => { k = e.target.value; list = null; $('#iof').value = ''; draw(); history.replaceState(null, '', '#io/' + k); };
+  $('#iom').onchange = e => { mode = e.target.value; draw(); };
+  $('#iof').onchange = e => pick(e.target.files[0]);
+  $('#iot').onclick = e => busy(e.currentTarget, () => ioTemplate(k).catch(x => toast(x.message, 'err')));
+  $('#ioe').onclick = e => busy(e.currentTarget, () => ioExport(k).catch(x => toast(x.message || 'حصل خطأ', 'err')));
+  el.addEventListener('click', e => {
+    if (e.target.closest('#ioer')) { const cols = IO[k].cols.filter(c => c[2] !== 'ro'), wb = ioBook(), bad = list.filter(r => r.err.length);
+      window.XLSX.utils.book_append_sheet(wb, ioSheet([[...cols.map(ioHead), 'الخطأ'], ...bad.map(r => [...r.raw, r.err.join('، ')])], [...ioWidths({ cols }), 50]), 'البيانات');
+      ioFile(wb, `أخطاء ${IO[k].t}.xlsx`); }
+    const b = e.target.closest('#ios'); if (!b) return;
+    busy(b, async () => { const r = await ioSave(k, list, mode);
+      toast(`اتضاف ${r.added}${r.updated ? ` · اتحدث ${r.updated}` : ''}`, r.fails.length ? 'warn' : 'ok');
+      if (r.fails.length) modal({ title: 'صفوف ما اتحفظتش', body: `<ul>${r.fails.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` });
+      await loadRefs(); list = null; $('#iof').value = ''; draw(); });
+  });
+};
 
 // ---------- المصروفات (على العربيات) ----------
 SCREENS.expenses = async (el) => {
