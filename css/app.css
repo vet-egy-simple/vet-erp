@@ -748,3 +748,8 @@ html,body{overflow-x:hidden}
 .ss-none{padding:8px 12px;color:#718096;font-size:13px}
 .att-v{background:#F8FAFB;border:1px solid #DCE4E9;border-radius:10px;padding:10px 14px;line-height:1.9}
 .att-vh{display:flex;justify-content:space-between;gap:8px;border-bottom:1px dashed #DCE4E9;margin-bottom:6px;padding-bottom:4px}
+
+.ebal-box{border-top:1px dashed #A9BEC8;margin-top:6px;padding-top:6px}
+.ebal-box .r:last-child{font-weight:700}
+.ebal:empty{display:none}
+#ecbal{display:block;margin-top:3px;font-size:13px}
