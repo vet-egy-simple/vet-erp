@@ -2168,7 +2168,7 @@ SCREENS.approve = async (el) => {
     <div class="page-section"><div class="drop" id="drop">${ico('inbox')} اسحب فاتورة من المخزن هنا عشان يتضاف للفاتورة المفتوحة، أو دوس عليه من القائمة</div>
       <div class="ws-head"><h3 id="wt">فاتورة جديدة</h3><span id="wst"></span><div class="meta" id="wm"></div><span style="flex:1"></span><button class="btn btn-secondary btn-sm" id="erv" title="اتنقل بين فواتير النهارده واحدة واحدة (→ ←) واكتب المدفوع">→ ← الفواتير</button><button class="btn btn-success btn-sm" id="eqp">${ico('cash')} سداد سريع</button><button class="btn btn-ghost btn-sm" id="eclr">${ico('plus')} فاتورة جديدة</button></div>
       <div id="walert"></div>
-      <div class="row"><div class="form-group" style="flex:2"><label class="req">العميل</label><input id="ec" autocomplete="off" placeholder="اكتب جزء من اسم العميل أو التليفون (F3)"></div>
+      <div class="row"><div class="form-group" style="flex:2"><label class="req">العميل</label><input id="ec" autocomplete="off" placeholder="اكتب جزء من اسم العميل أو التليفون (F3)"><small id="ecbal"></small></div>
         <div class="form-group"><label>المندوب</label><select id="ed">${peopleOptions('driver')}</select><small class="muted" id="edl"></small></div>
         <div class="form-group" style="flex:0 0 110px" hidden><label>نوع البيع</label><select id="est"><option>جملة</option><option>قطاعي</option></select></div>
         <div class="form-group"><label class="req">المحاسب</label><input id="ea" value="${esc(S.me.full_name)}" readonly title="الفاتورة بتتسجل باسم اليوزر اللي داخل تلقائي"></div></div>
@@ -2180,7 +2180,7 @@ SCREENS.approve = async (el) => {
         <div class="summary" style="margin:0"><div class="r"><span class="muted">الإجمالي</span><b class="num" id="esub">0</b></div><div class="r"><span class="muted">الخصم (F6)</span><input id="edi" type="number" min="0" value="0"></div>
           <div class="r net"><span>الصافي</span><b id="et">0</b></div>
           <div class="r"><span class="muted">المدفوع (دفع)</span><span style="display:flex;gap:6px"><select id="epm" class="acc-sel" style="width:170px" title="استلمت في">${accountOptions()}</select><input id="epd" type="number" min="0" value="0" style="width:120px"></span></div>
-          <div class="r"><span class="muted">المتبقي من الفاتورة</span><b class="num" id="erem">0</b></div><div class="r" id="ebal"></div></div></div>
+          <div class="r"><span class="muted">المتبقي من الفاتورة</span><b class="num" id="erem">0</b></div><div id="ebal" class="ebal"></div></div></div>
       <div class="btn-row" style="margin-top:12px"><button class="btn btn-success btn-lg" id="eok">${ico('check')} اعتماد وطباعة <span class="kbd">F9</span></button>
         <button class="btn btn-primary btn-lg" id="eok2" style="flex:0 0 auto">اعتماد بس <span class="kbd">F8</span></button>
         <button class="btn btn-secondary btn-lg" id="esv" style="flex:0 0 auto">${ico('save')} حفظ التعديلات <span class="kbd">F7</span></button>
@@ -2309,9 +2309,15 @@ SCREENS.approve = async (el) => {
     const sub = linesTotal(E.lines);
     $('#esub').textContent = money(sub); $('#et').textContent = money(sub - E.discount) + ' ج';
     $('#erem').textContent = money(sub - E.discount - E.paid);
-    $('#ebal').innerHTML = bal != null ? `<span class="muted">رصيد العميل بعد الفاتورة</span><span class="num">${money(bal + sub - E.discount - E.paid)}</span>` : '';
+    // السابق والمديونية: الرصيد السابق = المعتمد قبل الفاتورة دي (المستنية مش محسوبة فيه)
+    const net = sub - E.discount, sg = v => `<b class="num ${v > 0.009 ? 'text-danger' : v < -0.009 ? 'text-success' : ''}">${money(v)}</b>${v < -0.009 ? ' <small class="muted">(له)</small>' : ''}`;
+    $('#ebal').innerHTML = !E.customer_id ? '' : bal == null ? (canMoney() ? '<div class="r"><span class="muted">الرصيد السابق</span><span class="faint">بيحمّل...</span></div>' : '')
+      : `<div class="ebal-box"><div class="r"><span class="muted">الرصيد السابق</span>${sg(bal)}</div>
+        <div class="r"><span class="muted">المديونية مع الفاتورة دي</span>${sg(bal + net)}</div>
+        <div class="r"><span>المتبقي على العميل بعد المدفوع</span>${sg(bal + net - E.paid)}</div></div>`;
+    const cb = $('#ecbal'); if (cb) cb.innerHTML = E.customer_id && bal != null ? `السابق: ${sg(bal)}` : '';
   };
-  const loadBal = async () => { bal = E.customer_id ? await balanceOf(E.customer_id) : null; totals(); };
+  const loadBal = async () => { const cid = E.customer_id; bal = null; totals(); const b = cid ? await balanceOf(cid).catch(() => null) : null; if (E.customer_id === cid) { bal = b; totals(); } };
   const reset = () => { Object.assign(E, { id: null, customer_id: null, driver_id: null, lines: [], merge_ids: [], booking_ids: [], discount: 0, notes: '', sale_type: 'جملة', paid: 0, pay_account: defAccount() }); orig.clear(); bPrice.clear(); bal = null; LP = new Map(); localStorage.removeItem(DK); };
   const take = async (t, id) => {
     if (t === 'inv') {
