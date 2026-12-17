@@ -753,3 +753,7 @@ html,body{overflow-x:hidden}
 .ebal-box .r:last-child{font-weight:700}
 .ebal:empty{display:none}
 #ecbal{display:block;margin-top:3px;font-size:13px}
+.held-now{background:#FFF7E6;border-bottom:2px solid #F0B429}
+.held-card{cursor:default}
+.held-card small{display:block}
+.held-card.done{opacity:.6}

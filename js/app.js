@@ -2153,7 +2153,7 @@ SCREENS.approve = async (el) => {
     bks.length ? qCached('approve_blines', sb.from('booking_lines').select('*').in('booking_id', bks.map(b => b.id))) : [],
   ]);
   if (!navigator.onLine) toast('مفيش نت: الفواتير المستنية من آخر نسخة على الجهاز، والاعتماد هيتحفظ ويترفع لما النت يرجع', 'warn');
-  const E = { id: null, customer_id: null, driver_id: null, lines: [], merge_ids: [], booking_ids: [], discount: 0, notes: '', sale_type: 'جملة', paid: 0, pay_account: defAccount() };
+  const E = { id: null, customer_id: null, driver_id: null, lines: [], merge_ids: [], booking_ids: [], discount: 0, notes: '', sale_type: 'جملة', paid: 0, pay_account: defAccount(), held: [] };
   const priceFor = p => Number(E.sale_type === 'قطاعي' && Number(p?.retail_price) > 0 ? p.retail_price : p?.sale_price || 0);
   let tab = 'inv', bal = null;
   const used = () => new Set([E.id, ...E.merge_ids].filter(Boolean));
@@ -2164,7 +2164,7 @@ SCREENS.approve = async (el) => {
   const defAcct = accts.some(a => a.name === localStorage.approver) ? localStorage.approver : (S.me.role === 'accountant' ? S.me.full_name : (accts.length === 1 ? accts[0].name : ''));
   const hourAgo = Date.now() - 3600e3;
 
-  el.innerHTML = `<div class="split-3"><div class="page-section queue" id="qwrap"><div class="tabs"><button data-t="inv">فواتير (<span id="qi"></span>)</button><button data-t="pay" title="اكتب المدفوع على الفواتير المعتمدة من دفتر النقدية">المدفوع</button><span id="qb" hidden></span></div><div id="qu"></div></div>
+  el.innerHTML = `<div class="split-3"><div class="page-section queue" id="qwrap"><div class="tabs"><button data-t="inv">فواتير (<span id="qi"></span>)</button><button data-t="pay" title="اكتب المدفوع على الفواتير المعتمدة من دفتر النقدية">المدفوع</button><button data-t="held" title="الأصناف اللي اتفككت من الفواتير ولسه مع المناديب">مع المناديب (<span id="qh">·</span>)</button><span id="qb" hidden></span></div><div id="qu"></div></div>
     <div class="page-section"><div class="drop" id="drop">${ico('inbox')} اسحب فاتورة من المخزن هنا عشان يتضاف للفاتورة المفتوحة، أو دوس عليه من القائمة</div>
       <div class="ws-head"><h3 id="wt">فاتورة جديدة</h3><span id="wst"></span><div class="meta" id="wm"></div><span style="flex:1"></span><button class="btn btn-secondary btn-sm" id="erv" title="اتنقل بين فواتير النهارده واحدة واحدة (→ ←) واكتب المدفوع">→ ← الفواتير</button><button class="btn btn-success btn-sm" id="eqp">${ico('cash')} سداد سريع</button><button class="btn btn-ghost btn-sm" id="eclr">${ico('plus')} فاتورة جديدة</button></div>
       <div id="walert"></div>
@@ -2214,7 +2214,7 @@ SCREENS.approve = async (el) => {
       const c = e.target.closest('.pay-card'); if (c && !e.target.closest('input')) reviewInvoices({ date: PD, driver: PV, startId: +c.dataset.pi, onDone: drawPay }); };
   };
   const drawQ = () => {
-    if (tab === 'pay') { $$('#qwrap .tabs button').forEach(b => b.classList.toggle('on', b.dataset.t === tab)); return drawPay(); }
+    if (tab === 'pay' || tab === 'held') { $$('#qwrap .tabs button').forEach(b => b.classList.toggle('on', b.dataset.t === tab)); return tab === 'pay' ? drawPay() : $('#hl') ? null : drawHeld(); }
     const u = used();
     const qi = invs.filter(i => !u.has(i.id)), qb = bks.filter(b => !E.booking_ids.includes(b.id));
     $('#qi').textContent = qi.length; $('#qb').textContent = qb.length;
@@ -2225,7 +2225,66 @@ SCREENS.approve = async (el) => {
       : qb.map(b => `<div class="qcard" draggable="true" data-t="bk" data-id="${b.id}"><div class="t"><b>${esc(icname(b))}</b><span class="faint num">${b.booking_date}</span></div>
         <small>${bl.filter(l => l.booking_id === b.id).map(l => `${esc(prod(l.product_id)?.name)} ${fmt(l.qty)}`).join('، ')}</small><small>${esc(pname(b.driver_id) || 'من غير سواق')}</small></div>`).join(''))
       || empty(tab === 'inv' ? 'مفيش فواتير مستنية' : 'مفيش حجوزات مستنية', '', 'check');
+    // الأصناف اللي اتفككت من الفاتورة المفتوحة: بتبان فوق القايمة إنها لسه مع المندوب
+    if (tab === 'inv' && E.held.length) $('#qu').insertAdjacentHTML('afterbegin', `<div class="held-now"><div class="muted" style="font-size:12px;padding:6px 8px 2px">✂ اتفكت من الفاتورة المفتوحة (هتتسجل مع الاعتماد)</div>${E.held.map((h, k) => `<div class="qcard held-card"><div class="t"><b>${esc(prod(h.product_id)?.name)}</b><span class="num">${fmt(h.qty)}</span></div>
+      <small>لسه مع المندوب <b>${esc(pname(E.driver_id) || '— اختار المندوب')}</b> · ${esc(h.reason)}</small><button class="btn btn-ghost btn-sm" data-unh="${k}" title="يرجع للفاتورة ويتحسب على العميل">↩ رجّعه للفاتورة</button></div>`).join('')}</div>`);
   };
+  // تفكيك صنف من فاتورة المخزن (كله أو جزء): مش مبيع، يتشال من الفاتورة ويفضل مع المندوب لحد ما المحاسب يسجل رجوعه
+  const UNP_R = ['العميل رفضه / مستلمهوش', 'مش مطلوب للعميل ده', 'اتبعت بالغلط', 'هيتباع لعميل تاني'];
+  const unpack = i => {
+    const l = E.lines[i]; if (!l) return;
+    modal({ title: `تفكيك: ${esc(prod(l.product_id)?.name)}`, body: `<p style="margin-top:0" class="muted">الكمية دي مش هتتحسب على العميل ومش هتنقص من المخزون، وهتفضل مسجلة إنها مع المندوب <b>${esc(pname(E.driver_id) || '(اختار المندوب قبل الاعتماد)')}</b> لحد ما ترجع.</p>
+      <div class="row"><div class="form-group"><label class="req">الكمية المتفككة</label><input id="uq" type="number" min="0" max="${l.qty}" value="${l.qty}"><small class="muted">في الفاتورة ${fmt(l.qty)}</small></div>
+      <div class="form-group" style="flex:2"><label class="req">السبب</label><input id="ur" list="urs" placeholder="ليه اتفك؟"><datalist id="urs">${UNP_R.map(r => `<option value="${esc(r)}">`).join('')}</datalist></div></div>`,
+      foot: `<button class="btn btn-warning" id="uok">✂ فكّك</button><button class="btn btn-secondary" data-x>رجوع</button>` }, (m, close) => {
+      const qi = $('#uq', m), ri = $('#ur', m); qi.select(); qi.focus();
+      const go = () => { const q = Number(qi.value), r = ri.value.trim();
+        if (!(q > 0) || q > l.qty) { qi.focus(); return toast(`الكمية لازم تبقى بين 0 و ${fmt(l.qty)}`, 'err'); }
+        if (!r) { ri.focus(); return toast('اكتب السبب', 'err'); }
+        const ex = E.held.find(h => h.product_id === l.product_id && h.src === l._src && h.price === l.price && h.reason === r);
+        if (ex) ex.qty += q; else E.held.push({ product_id: l.product_id, qty: q, price: l.price, src: l._src, reason: r });
+        l.qty = +(l.qty - q).toFixed(3); if (!(l.qty > 0)) E.lines.splice(i, 1);
+        close(); drawE(); toast(`اتفك ${fmt(q)} ${prod(l.product_id)?.name || ''}: لسه مع المندوب`); };
+      $('#uok', m).onclick = go; m.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); go(); } });
+    });
+  };
+  // رجوع صنف متفكك للفاتورة المفتوحة (قبل الاعتماد)
+  const unhold = k => { const h = E.held[k]; if (!h) return; E.held.splice(k, 1);
+    const l = E.lines.find(x => x.product_id === h.product_id && x._src === h.src && x.price === h.price);
+    if (l) l.qty = +(l.qty + h.qty).toFixed(3); else { const x = { product_id: h.product_id, qty: h.qty, price: h.price, _src: h.src }; orig.set(x, { qty: h.qty, price: h.price }); E.lines.push(x); }
+    drawE(); };
+  // تاب «مع المناديب»: كل الأصناف المتفككة اللي لسه مرجعتش، والمحاسب يسجل رجوعها للمخزن (كله أو جزء) أو يقفلها بسبب
+  let HV = sessionStorage.heldDrv || '', HS = false;
+  const drawHeld = async () => {
+    $('#qu').innerHTML = `<div style="padding:8px;display:flex;gap:6px;flex-wrap:wrap"><select id="hv" style="flex:1"><option value="">كل المناديب</option>${S.people.filter(p => p.kind === 'driver').map(p => `<option value="${p.id}" ${String(p.id) === HV ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>
+      <label style="display:flex;gap:4px;align-items:center;font-size:13px"><input type="checkbox" id="hs" ${HS ? 'checked' : ''}> اللي اتقفلت كمان</label>
+      <small class="muted" style="width:100%">الأصناف دي اتفككت من فواتير ومش متباعة: لسه مع المندوب. لما ترجع المخزن سجّلها هنا.</small></div><div id="hl">${empty('بيحمّل...')}</div>`;
+    $('#hv').onchange = e => { HV = sessionStorage.heldDrv = e.target.value; drawHeld(); };
+    $('#hs').onchange = e => { HS = e.target.checked; drawHeld(); };
+    let qq = sb.from('held_items').select('*').order('id', { ascending: false }).limit(300); if (!HS) qq = qq.eq('status', 'open'); if (HV) qq = qq.eq('driver_id', +HV);
+    let xs; try { xs = await q(qq); } catch (e) { const b = $('#hl'); if (b) b.innerHTML = empty('مش قادر أجيب الأصناف المتفككة', /held_items/.test(e.message || '') ? 'قاعدة البيانات لسه متحدثتش (044)' : esc(e.message || ''), 'x'); return; }
+    const ev = xs.length ? await q(sb.from('held_item_events').select('*').in('held_id', xs.map(x => x.id)).order('id')).catch(() => []) : [];
+    const box = $('#hl'); if (!box) return;
+    heldCount();
+    const by = new Map(); xs.forEach(x => { const k = x.driver_id || 0; if (!by.has(k)) by.set(k, []); by.get(k).push(x); });
+    box.innerHTML = xs.length ? [...by].map(([d, rows]) => `<div class="section-title" style="padding:6px 8px;font-size:14px">${esc(pname(d) || 'من غير مندوب')} <small class="muted">${rows.filter(r => r.status === 'open').length} صنف مفتوح</small></div>` + rows.map(x => {
+      const rem = +(x.qty - x.returned_qty - x.closed_qty).toFixed(3), hist = ev.filter(e => e.held_id === x.id);
+      return `<div class="qcard held-card ${x.status === 'done' ? 'done' : ''}" data-h="${x.id}" data-rem="${rem}"><div class="t"><b>${esc(prod(x.product_id)?.name || '#' + x.product_id)}</b><span class="num">${fmt(rem)}${rem !== +x.qty ? ` <small class="faint">من ${fmt(x.qty)}</small>` : ''}</span></div>
+        <small>${esc(cname(x.customer_id) || '')} · ${x.biz_date} · ${esc(x.reason)}</small>
+        ${hist.map(e => `<small class="muted">${e.kind === 'return' ? '↩ رجع المخزن' : '✓ اتقفل'} ${fmt(e.qty)} · ${dt(e.created_at)}${e.created_by_name ? ' · ' + esc(e.created_by_name) : ''}${e.notes ? ' · ' + esc(e.notes) : ''}</small>`).join('')}
+        ${x.status === 'open' ? `<div style="display:flex;gap:6px;margin-top:4px"><button class="btn btn-success btn-sm" data-hr="return">↩ رجع المخزن</button><button class="btn btn-ghost btn-sm" data-hr="close" title="مثلا اتباع في فاتورة تانية">قفل بسبب</button></div>` : badge('approved', 'اتقفل')}</div>`; }).join('')).join('')
+      : empty(HS ? 'مفيش أصناف اتفككت' : 'مفيش أصناف مع المناديب', '', 'check');
+    box.onclick = e => { const b = e.target.closest('[data-hr]'); if (!b) return; const c = b.closest('[data-h]'), kind = b.dataset.hr, rem = +c.dataset.rem, nm = $('.t b', c).textContent;
+      modal({ title: kind === 'return' ? `رجوع للمخزن: ${esc(nm)}` : `قفل: ${esc(nm)}`, body: `<div class="row"><div class="form-group"><label class="req">الكمية</label><input id="hq" type="number" min="0" max="${rem}" value="${rem}"><small class="muted">لسه مع المندوب ${fmt(rem)}</small></div>
+        <div class="form-group" style="flex:2"><label class="${kind === 'close' ? 'req' : ''}">${kind === 'close' ? 'السبب' : 'ملاحظة'}</label><input id="hn" placeholder="${kind === 'close' ? 'مثلا: اتباع في فاتورة رقم ...' : 'اختياري'}"></div></div>`,
+        foot: `<button class="btn ${kind === 'return' ? 'btn-success' : 'btn-warning'}" id="hok">${kind === 'return' ? 'سجّل الرجوع' : 'اقفل'}</button><button class="btn btn-secondary" data-x>رجوع</button>` }, (m, close) => {
+        $('#hq', m).select(); $('#hq', m).focus();
+        $('#hok', m).onclick = ev2 => { const qn = Number($('#hq', m).value), n = $('#hn', m).value.trim();
+          if (!(qn > 0) || qn > rem) return toast(`الكمية لازم تبقى بين 0 و ${fmt(rem)}`, 'err'); if (kind === 'close' && !n) return toast('اكتب السبب', 'err');
+          busy(ev2.currentTarget, async () => { await q(sb.rpc('settle_held_item', { p_id: +c.dataset.h, p_qty: qn, p_kind: kind, p_notes: n || null })); close(); toast(kind === 'return' ? `اتسجل رجوع ${fmt(qn)} ${nm} للمخزن` : 'اتقفل'); drawHeld(); }); };
+      }); };
+  };
+  const heldCount = () => sb.from('held_items').select('id', { count: 'exact', head: true }).eq('status', 'open').then(r => { const x = $('#qh'); if (x && !r.error) x.textContent = r.count; }, () => {});
   const orig = new Map(); // الكمية والسعر الأصليين لكل سطر جاي من المخزن
   const drawE = () => {
     const c = byId(S.customers, E.customer_id);
@@ -2255,7 +2314,7 @@ SCREENS.approve = async (el) => {
       return `<tr><td class="idx">${n + 1}</td><td>${esc(prod(l.product_id)?.name)}${low ? `<br><small class="text-danger">أقل من سعر البيع العادي (${money(sp)})</small>` : ''}${lp ? `<br><small class="muted">آخر سعر للعميل ده: ${lp.price !== l.price ? `<a href="javascript:void 0" data-lp="${i}" title="دوس عشان تاخده">${money(lp.price)}</a>` : `<b>${money(lp.price)}</b>`}${lp.d ? ` (${lp.d})` : ""}</small>` : ''}${av != null && l.qty > av ? `<br><small class="text-danger">المتاح في المخزن ${fmt(av)} بس</small>` : ''}</td>
         <td class="n faint">${o ? fmt(o.qty) : '—'}</td><td class="${qc ? 'changed' : ''}" style="width:110px"><input type="number" data-f="qty" data-i="${i}" value="${l.qty}"></td>
         <td class="${pc ? 'changed' : ''}" style="width:120px"><input type="number" data-f="price" data-i="${i}" value="${l.price}"></td>
-        <td class="n">${money(l.qty * l.price)}</td><td style="width:40px"><button class="icon-btn" data-del="${i}">${ico('x')}</button></td></tr>`; }).join(''), { max: false })
+        <td class="n">${money(l.qty * l.price)}</td><td style="width:${l._src ? 96 : 40}px;white-space:nowrap">${l._src ? `<button class="btn btn-ghost btn-sm" data-unp="${i}" title="الصنف ده (كله أو جزء منه) مش هيتباع: يتشال من الفاتورة ويفضل مع المندوب لحد ما يرجعه">✂ تفكيك</button>` : ''}<button class="icon-btn" data-del="${i}">${ico('x')}</button></td></tr>`; }).join(''), { max: false })
       : (E.lines.length ? '' : empty('الأدوية والمستلزمات', 'الكتاكيت اكتبها في الجدول اللي فوق، والباقي ضيفه بالبحث أو اسحب فاتورة من المخزن', 'file'));
     totals(); drawQ();
     S.dirty = E.lines.length > 0;
@@ -2318,7 +2377,7 @@ SCREENS.approve = async (el) => {
     const cb = $('#ecbal'); if (cb) cb.innerHTML = E.customer_id && bal != null ? `السابق: ${sg(bal)}` : '';
   };
   const loadBal = async () => { const cid = E.customer_id; bal = null; totals(); const b = cid ? await balanceOf(cid).catch(() => null) : null; if (E.customer_id === cid) { bal = b; totals(); } };
-  const reset = () => { Object.assign(E, { id: null, customer_id: null, driver_id: null, lines: [], merge_ids: [], booking_ids: [], discount: 0, notes: '', sale_type: 'جملة', paid: 0, pay_account: defAccount() }); orig.clear(); bPrice.clear(); bal = null; LP = new Map(); localStorage.removeItem(DK); };
+  const reset = () => { Object.assign(E, { id: null, customer_id: null, driver_id: null, lines: [], merge_ids: [], booking_ids: [], discount: 0, notes: '', sale_type: 'جملة', paid: 0, pay_account: defAccount(), held: [] }); orig.clear(); bPrice.clear(); bal = null; LP = new Map(); localStorage.removeItem(DK); };
   const take = async (t, id) => {
     if (t === 'inv') {
       const inv = invs.find(i => i.id === id); const ls = il.filter(l => l.invoice_id === id);
@@ -2337,9 +2396,9 @@ SCREENS.approve = async (el) => {
   // رجوع فاتورة مخزن اتسحبت بالغلط لقايمة اليمين (مفيش حاجة اتحفظت، فهي بترجع زي ما كانت)
   const giveBack = async id => {
     const mine = E.lines.filter(l => l._src === id), inv = invs.find(i => i.id === id);
-    const changed = mine.some(l => { const o = orig.get(l); return o && (o.qty !== l.qty || o.price !== l.price); }) || mine.length !== il.filter(l => l.invoice_id === id).length;
+    const changed = E.held.some(h => h.src === id) || mine.some(l => { const o = orig.get(l); return o && (o.qty !== l.qty || o.price !== l.price); }) || mine.length !== il.filter(l => l.invoice_id === id).length;
     if (changed && !(await ask('ترجّع الفاتورة؟', `فيه تعديلات على أصناف فاتورة #${id} هتضيع، والفاتورة هترجع للقايمة زي ما أمين المخزن عملها.`, { ok: 'رجّعها', danger: true }))) return;
-    E.lines = E.lines.filter(l => l._src !== id);
+    E.lines = E.lines.filter(l => l._src !== id); E.held = E.held.filter(h => h.src !== id);
     if (E.id === id) E.id = E.merge_ids.shift() || null; else E.merge_ids = E.merge_ids.filter(x => x !== id);
     E.discount = Math.max(0, E.discount - Number(inv?.discount || 0));
     if (!E.id && !E.merge_ids.length && !E.lines.some(l => !l._src)) { reset(); }
@@ -2361,7 +2420,8 @@ SCREENS.approve = async (el) => {
   $('#qwrap .tabs').onclick = e => { const t = e.target.closest('[data-t]')?.dataset.t; if (t) { tab = t; drawQ(); } };
   $('#qu').addEventListener('dragstart', e => { const c = e.target.closest('.qcard'); e.dataTransfer.setData('text', c.dataset.t + ':' + c.dataset.id); });
   $('#qu').onclick = async e => {
-    const c = e.target.closest('.qcard'); if (!c || c.classList.contains('pay-card')) return;
+    const uh = e.target.closest('[data-unh]'); if (uh) return unhold(+uh.dataset.unh);
+    const c = e.target.closest('.qcard'); if (!c || c.classList.contains('pay-card') || c.classList.contains('held-card')) return;
     if (E.lines.length) {
       const keep = await ask('فيه فاتورة مفتوحة', 'تضيف دي على الفاتورة المفتوحة؟ ولا تقفل المفتوحة من غير حفظ وتفتح دي لوحدها؟', { ok: 'ضيفها على المفتوحة' });
       if (!keep) { if (!(await ask('تقفل المفتوحة؟', 'التعديلات اللي في الفاتورة المفتوحة هتضيع.', { ok: 'اقفلها وافتح الجديدة', danger: true }))) return; reset(); }
@@ -2376,7 +2436,7 @@ SCREENS.approve = async (el) => {
   picker($('#ec'), { items: () => S.customers.filter(c => c.active), text: c => c.name + ' ' + (c.phone || '') + ' ' + (c.address || ''), label: c => c.name, sub: c => esc([c.phone, c.address].filter(Boolean).join(' · ')),
     onPick: c => { $('#ec').value = custLabel(c); E.customer_id = c.id; loadBal(); loadLast(); $('#ep').focus(); } });
   async function drvLeft() { const t = $('#edl'); if (t) t.textContent = E.driver_id ? await driverLeftText(E.driver_id) : ''; }
-  $('#ed').onchange = e => { E.driver_id = e.target.value ? +e.target.value : null; drvLeft(); totals(); };
+  $('#ed').onchange = e => { E.driver_id = e.target.value ? +e.target.value : null; drvLeft(); totals(); if (E.held.length) drawQ(); };
   const needDrv = () => { if (!E.driver_id && E.lines.some(l => prod(l.product_id)?.kind === 'طيور')) { $('#ed').focus(); toast('الفاتورة فيها كتاكيت/طيور: اختار المندوب عشان تتخصم من اللي معاه', 'err'); return true; } };
   $('#ea').onchange = e => localStorage.approver = e.target.value;
   $('#edi').oninput = e => { E.discount = Number(e.target.value) || 0; totals(); };
@@ -2402,7 +2462,7 @@ SCREENS.approve = async (el) => {
   $('#etop').onclick = e => { const b = e.target.closest('[data-tp]'); if (b) addProd(prod(+b.dataset.tp)); };
   $('#el').oninput = e => { const { f, i } = e.target.dataset; if (f) { E.lines[i][f] = Number(e.target.value) || 0; totals(); } };
   $('#el').onchange = () => setTimeout(() => { if (!wantFocus && !$('#el').contains(document.activeElement)) drawE(); else if (!wantFocus) totals(); });
-  $('#el').onclick = e => { const d = e.target.closest('[data-del]'); if (d) { E.lines.splice(+d.dataset.del, 1); drawE(); } const lp = e.target.closest('[data-lp]'); if (lp) { const l = E.lines[+lp.dataset.lp]; l.price = LP.get(l.product_id).price; drawE(); } };
+  $('#el').onclick = e => { const u = e.target.closest('[data-unp]'); if (u) return unpack(+u.dataset.unp); const d = e.target.closest('[data-del]'); if (d) { E.lines.splice(+d.dataset.del, 1); drawE(); } const lp = e.target.closest('[data-lp]'); if (lp) { const l = E.lines[+lp.dataset.lp]; l.price = LP.get(l.product_id).price; drawE(); } };
   $('#eclr').onclick = async () => { if (E.lines.length && !(await ask('فاتورة جديدة', 'الفاتورة المفتوحة هتتقفل من غير حفظ. متأكد؟', { ok: 'أيوه', danger: true }))) return; reset(); drawE(); };
   $('#ecx').onclick = async () => {
     const r = await ask('رجوع لأمين المخزن', `فاتورة #${E.id} مش هتتعتمد، وهترجع لأمين المخزن في «راجعلك» (من غير أي حركة مخزون). اكتب السبب:`, { ok: 'رجّعها', danger: true, input: 'السبب (مثلًا: متباعتش)' });
@@ -2428,13 +2488,15 @@ SCREENS.approve = async (el) => {
   const approve = async (printIt, btn) => {
     if (!E.customer_id) { $('#ec').focus(); return toast('اختار العميل', 'err'); }
     if (!$('#ea').value) { $('#ea').focus(); return toast(accts.length ? 'اختار اسم المحاسب الشغال من القايمة' : 'مفيش محاسبين متسجلين: المدير يضيفهم من البيانات الأساسية ← السواقين والمناديب والمحاسبين (النوع: محاسب)', 'err'); }
+    if (!E.lines.length && E.held.length) return toast('كل الأصناف اتفككت والفاتورة فاضية: رجّع صنف للفاتورة أو رجّعها لأمين المخزن', 'err');
     if (!E.lines.length || E.lines.some(l => !(l.qty > 0))) return toast('راجع الكميات', 'err');
     if (needDrv()) return;
+    if (E.held.length && !E.driver_id) { $('#ed').focus(); return toast('فيه أصناف متفككة: اختار المندوب اللي هتفضل معاه', 'err'); }
     if (E.paid < 0) return toast('المدفوع مينفعش يبقى بالسالب', 'err');
     const low = E.lines.filter(l => l.price < Number(prod(l.product_id)?.sale_price || 0));
     const net = linesTotal(E.lines) - E.discount;
     const W = await smartWarnings(net);
-    if (!(await ask(W.length ? 'راجع قبل الاعتماد' : 'اعتماد الفاتورة', `العميل: <b>${esc(icname(E))}</b><br>${E.lines.length} صنف · الصافي <b class="num">${money(net)}</b> جنيه${E.paid ? `<br>المدفوع <b class="num">${money(E.paid)}</b> (في ${esc(accName(E.pay_account))}) · المتبقي <b class="num">${money(net - E.paid)}</b>` : ''}${low.length ? `<br><span class="text-danger">في ${low.length} صنف سعره أقل من سعر البيع العادي.</span>` : ''}${W.length ? `<div class="alert alert-warn" style="margin:10px 0 0"><b>⚠ خد بالك:</b><ul style="margin:4px 0 0;padding-inline-start:18px">${W.map(w => `<li>${w}</li>`).join('')}</ul></div>` : ''}<br>بعد الاعتماد المخزون والمديونية هيتحدثوا.`, { ok: W.length ? (printIt ? 'راجعت، اعتمد واطبع' : 'راجعت، اعتمد') : (printIt ? 'اعتماد وطباعة' : 'اعتماد') }))) return;
+    if (!(await ask(W.length ? 'راجع قبل الاعتماد' : 'اعتماد الفاتورة', `العميل: <b>${esc(icname(E))}</b><br>${E.lines.length} صنف · الصافي <b class="num">${money(net)}</b> جنيه${E.paid ? `<br>المدفوع <b class="num">${money(E.paid)}</b> (في ${esc(accName(E.pay_account))}) · المتبقي <b class="num">${money(net - E.paid)}</b>` : ''}${low.length ? `<br><span class="text-danger">في ${low.length} صنف سعره أقل من سعر البيع العادي.</span>` : ''}${E.held.length ? `<br>✂ ${E.held.length} صنف متفكك هيتسجل إنه مع المندوب <b>${esc(pname(E.driver_id))}</b> (مش هيتحسب على العميل ولا ينقص من المخزون)` : ''}${W.length ? `<div class="alert alert-warn" style="margin:10px 0 0"><b>⚠ خد بالك:</b><ul style="margin:4px 0 0;padding-inline-start:18px">${W.map(w => `<li>${w}</li>`).join('')}</ul></div>` : ''}<br>بعد الاعتماد المخزون والمديونية هيتحدثوا.`, { ok: W.length ? (printIt ? 'راجعت، اعتمد واطبع' : 'راجعت، اعتمد') : (printIt ? 'اعتماد وطباعة' : 'اعتماد') }))) return;
     await busy(btn, async () => {
       const prev = await balanceOf(E.customer_id);
       const P = { ...E, lines: E.lines.map(l => ({ ...l })), approver_name: $('#ea').value, offline_day: today(), offline_at: new Date().toISOString() };
@@ -2455,6 +2517,7 @@ SCREENS.approve = async (el) => {
   };
   $('#esv').onclick = async e => {
     if (!E.customer_id) { $('#ec').focus(); return toast('اختار العميل', 'err'); }
+    if (E.held.length) return toast('التفكيك بيتسجل مع الاعتماد بس: اعتمد الفاتورة، أو رجّع الأصناف المتفككة للفاتورة الأول', 'err');
     if (!E.lines.length || E.lines.some(l => !(l.qty > 0))) return toast('راجع الكميات', 'err');
     if (needDrv()) return;
     await busy(e.currentTarget, async () => {
@@ -2473,7 +2536,7 @@ SCREENS.approve = async (el) => {
     $('#edr1').onclick = () => { delete dr.at; Object.assign(E, dr); $('#edraft').remove(); const cc = byId(S.customers, E.customer_id); $('#ec').value = cc ? custLabel(cc) : ''; $('#ed').value = E.driver_id || ''; $('#en').value = E.notes || ''; $('#edi').value = E.discount || 0; S.dirty = true; drawE(); loadBal(); loadLast(); };
     $('#edr2').onclick = () => { localStorage.removeItem(DK); $('#edraft').remove(); };
   }
-  drawE();
+  drawE(); heldCount();
 };
 
 // ---------- فاتورة شراء ----------
