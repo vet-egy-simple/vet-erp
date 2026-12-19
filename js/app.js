@@ -1180,7 +1180,7 @@ async function editSaleInvoice(id, after) {
       <div class="row" style="margin-top:10px;align-items:flex-end"><div class="form-group" style="flex:0 0 140px"><label>الخصم</label><input id="xed" type="number" min="0" value="${+x.inv.discount || 0}"></div>
         <div class="form-group" style="flex:2"><label class="req">سبب التعديل</label><input id="xer" placeholder="مثلًا: السعر اتكتب غلط"></div></div>
       <div class="summary" id="xes"></div>
-      ${log.length ? `<details style="margin-top:10px"><summary>سجل تعديلات الفاتورة دي (${log.length})</summary>${table('<th>إمتى</th><th>مين</th><th>السبب</th><th class="n">قبل</th><th class="n">بعد</th>', log.map(r => `<tr><td class="num">${dt(r.created_at)}</td><td>${esc(uname(r.created_by))}</td><td>${esc(r.reason)}</td><td class="n">${money(r.old_total)}</td><td class="n">${money(r.new_total)}</td></tr>`).join(''), { max: false })}</details>` : ''}`,
+      ${log.length ? `<details style="margin-top:10px"><summary>سجل تعديلات الفاتورة دي (${log.length})</summary>${table('<th>إمتى</th><th>مين</th><th>السبب</th><th class="n">قبل</th><th class="n">بعد</th>', log.map(r => `<tr><td class="num">${dt(r.created_at)}</td><td>${esc(uname(r.created_by))}</td><td>${esc(r.reason)}${r.old_data?.supplier_id && r.old_data.supplier_id !== r.new_data?.supplier_id ? `<div class="muted">المورد: ${esc(r.old_data.supplier || '')} ← ${esc(r.new_data.supplier || '')}</div>` : ''}</td><td class="n">${money(r.old_total)}</td><td class="n">${money(r.new_total)}</td></tr>`).join(''), { max: false })}</details>` : ''}`,
     foot: `<button class="btn btn-primary" id="xesv">حفظ التعديل</button>` },
   (m, close) => {
     const draw = () => { $('#xel', m).innerHTML = table('<th>الصنف</th><th>الكمية</th><th>السعر</th><th class="n">الإجمالي</th><th></th>', L.map((l, i) => `<tr><td>${esc(prod(l.product_id)?.name)}</td>
@@ -1213,10 +1213,10 @@ async function showPurchase(id, after) {
   modal({ wide: true, title: `${pu.is_return ? 'مرتجع للمورد' : 'فاتورة شراء'} ${esc(pu.supplier_invoice_no || '#' + id)} · ${esc(byId(S.suppliers, pu.supplier_id)?.name || '')}`,
     body: `<div class="muted" style="margin-bottom:8px">${pu.purchase_date} · سجّلها ${esc(uname(pu.created_by))}${pu.received_name ? ' · استلمها ' + esc(pu.received_name) : ''}${pu.status !== 'posted' ? ' · <b class="text-danger">ملغية</b>' : ''}</div>
       <div id="pel"></div>
-      ${canEd ? `<div class="row" style="margin-top:10px;align-items:flex-end"><div class="form-group" style="flex:0 0 140px"><label>خصم المورد</label><input id="ped" type="number" min="0" value="${+pu.discount || 0}"></div>
+      ${canEd ? `<div class="row" style="margin-top:10px;align-items:flex-end"><div class="form-group" style="flex:1 1 200px"><label>المورد</label><select id="pesup" data-search>${(S.suppliers || []).filter(s => s.id === pu.supplier_id || !s.is_expense).map(s => `<option value="${s.id}"${s.id === pu.supplier_id ? ' selected' : ''}>${esc(s.name)}</option>`).join('')}</select></div><div class="form-group" style="flex:0 0 140px"><label>خصم المورد</label><input id="ped" type="number" min="0" value="${+pu.discount || 0}"></div>
         <div class="form-group" style="flex:2"><label class="req">سبب التعديل</label><input id="per" placeholder="مثلًا: سعر الجملة اتكتب غلط"></div></div>` : ''}
       <div class="summary" id="pes"></div>
-      ${log.length ? `<details style="margin-top:10px"><summary>سجل تعديلات الفاتورة دي (${log.length})</summary>${table('<th>إمتى</th><th>مين</th><th>السبب</th><th class="n">قبل</th><th class="n">بعد</th>', log.map(r => `<tr><td class="num">${dt(r.created_at)}</td><td>${esc(uname(r.created_by))}</td><td>${esc(r.reason)}</td><td class="n">${money(r.old_total)}</td><td class="n">${money(r.new_total)}</td></tr>`).join(''), { max: false })}</details>` : ''}`,
+      ${log.length ? `<details style="margin-top:10px"><summary>سجل تعديلات الفاتورة دي (${log.length})</summary>${table('<th>إمتى</th><th>مين</th><th>السبب</th><th class="n">قبل</th><th class="n">بعد</th>', log.map(r => `<tr><td class="num">${dt(r.created_at)}</td><td>${esc(uname(r.created_by))}</td><td>${esc(r.reason)}${r.old_data?.supplier_id && r.old_data.supplier_id !== r.new_data?.supplier_id ? `<div class="muted">المورد: ${esc(r.old_data.supplier || '')} ← ${esc(r.new_data.supplier || '')}</div>` : ''}</td><td class="n">${money(r.old_total)}</td><td class="n">${money(r.new_total)}</td></tr>`).join(''), { max: false })}</details>` : ''}`,
     foot: canEd ? `<button class="btn btn-danger" id="pret">مرتجع للمورد</button><button class="btn btn-primary" id="pesv">حفظ التعديل</button>` : '' },
   (m, close) => {
     const sum = () => { const nt = L.reduce((a, l) => a + l.qty * l.cost, 0) - (Number($('#ped', m)?.value ?? pu.discount) || 0);
@@ -1229,8 +1229,10 @@ async function showPurchase(id, after) {
     if (canEd) $('#pesv', m).onclick = e => { const reason = $('#per', m).value.trim();
       if (!reason) { $('#per', m).focus(); return toast('اكتب سبب التعديل', 'err'); }
       if (L.some(l => !(l.qty > 0))) return toast('الكمية لازم تبقى أكبر من صفر', 'err');
-      busy(e.currentTarget, async () => { const r = await q(sb.rpc('edit_purchase', { p_id: id, p: { reason, discount: Number($('#ped', m).value) || 0, lines: L } }));
-        toast(`اتعدلت فاتورة الشراء: ${money(r.old_total)} ← ${money(r.new_total)}`); close(); await loadRefs(); after?.(); }); };
+      busy(e.currentTarget, async () => { const sid = Number($('#pesup', m)?.value) || pu.supplier_id;
+        if (sid !== pu.supplier_id && !confirm(`هتنقل الفاتورة من «${byId(S.suppliers, pu.supplier_id)?.name || ''}» لـ «${byId(S.suppliers, sid)?.name || ''}»، وقيمتها هتتشال من رصيد الأول وتتحط على التاني. تمام؟`)) return;
+        const r = await q(sb.rpc('edit_purchase', { p_id: id, p: { reason, discount: Number($('#ped', m).value) || 0, supplier_id: sid, lines: L } }));
+        toast(`اتعدلت فاتورة الشراء: ${money(r.old_total)} ← ${money(r.new_total)}${r.supplier_changed ? ' · المورد بقى ' + r.supplier : ''}`); close(); await loadRefs(); after?.(); }); };
   });
 }
 
@@ -4146,7 +4148,7 @@ SCREENS.gm = async (el) => {
     drv: () => ['المناديب النهارده', list('<th>المندوب</th><th class="n">حمّل</th><th class="n">باع</th><th class="n">باقي معاه</th>', dRem.map(x => `<tr><td>${esc(pname(x.id))}</td><td class="n">${fmt(x.l)}</td><td class="n">${fmt(x.s)}</td><td class="n"><b>${fmt(x.r)}</b></td></tr>`))],
     cust: () => ['العهد اللي بره', list('<th>مع مين</th><th class="n">معاه</th><th>آخر حركة</th>', cOut.map(b => `<tr><td>${esc(pname(b.holder_id) || b.name)}</td><td class="n">${money(b.balance)}</td><td class="num">${b.last_move || ''}</td></tr>`))],
     alerts: () => ['تنبيهات', (preq.length ? `<div class="section-title">أسعار جملة مستنية اعتماد (${preq.length})</div>` + list('<th>الصنف</th><th class="n">القديم</th><th class="n">الجديد</th>', preq.map(r => `<tr><td>${esc(prod(r.product_id)?.name)}</td><td class="n">${money(r.old_price)}</td><td class="n">${money(r.new_price)}</td></tr>`)) : '')
-      + (edits.length ? `<div class="section-title" style="margin-top:12px">فواتير اتعدلت النهارده (${edits.length})</div>` + list('<th>النوع</th><th>مين</th><th>السبب</th><th class="n">قبل</th><th class="n">بعد</th>', edits.map(r => `<tr><td>${r.kind === 'sale' ? 'بيع' : 'شراء'} #${r.doc_id}</td><td>${esc(uname(r.created_by))}</td><td>${esc(r.reason)}</td><td class="n">${money(r.old_total)}</td><td class="n">${money(r.new_total)}</td></tr>`)) : '')
+      + (edits.length ? `<div class="section-title" style="margin-top:12px">فواتير اتعدلت النهارده (${edits.length})</div>` + list('<th>النوع</th><th>مين</th><th>السبب</th><th class="n">قبل</th><th class="n">بعد</th>', edits.map(r => `<tr><td>${r.kind === 'sale' ? 'بيع' : 'شراء'} #${r.doc_id}</td><td>${esc(uname(r.created_by))}</td><td>${esc(r.reason)}${r.old_data?.supplier_id && r.old_data.supplier_id !== r.new_data?.supplier_id ? `<div class="muted">المورد: ${esc(r.old_data.supplier || '')} ← ${esc(r.new_data.supplier || '')}</div>` : ''}</td><td class="n">${money(r.old_total)}</td><td class="n">${money(r.new_total)}</td></tr>`)) : '')
       + (canc.length ? `<div class="section-title" style="margin-top:12px">فواتير اتلغت آخر 7 أيام (${canc.length})</div>` + list('<th>الفاتورة</th><th>العميل</th><th>السبب</th>', canc.map(i => `<tr><td class="num">${i.invoice_no || '#' + i.id}</td><td>${esc(icname(i))}</td><td>${esc(i.cancel_reason || '')}</td></tr>`)) : '')
       || empty('مفيش تنبيهات')],
   };
