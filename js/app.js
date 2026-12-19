@@ -3855,7 +3855,7 @@ SCREENS.reports = async (el) => {
       title += ': ' + p.name;
       const mv = await q(sb.from('stock_moves').select('*').eq('product_id', p.id).order('move_date').order('id'));
       const RT = { opening: 'رصيد أول', purchase: 'شراء', sale: 'بيع', return: 'مرتجع', adjust: 'تسوية', cancel: 'إلغاء فاتورة' };
-      const invNo = new Map((mv.some(m => ['sale', 'cancel'].includes(m.ref_type)) ? await q(sb.from('invoices').select('id,invoice_no,customer_id').in('id', [...new Set(mv.filter(m => ['sale', 'cancel'].includes(m.ref_type)).map(m => m.ref_id))])) : []).map(i => [i.id, i]));
+      const invNo = new Map((mv.some(m => ['sale', 'cancel'].includes(m.ref_type) && m.ref_id != null) ? await q(sb.from('invoices').select('id,invoice_no,customer_id').in('id', [...new Set(mv.filter(m => ['sale', 'cancel'].includes(m.ref_type) && m.ref_id != null).map(m => m.ref_id))])) : []).map(i => [i.id, i]));
       let bal = mv.filter(m => m.move_date < a).reduce((x, m) => x + Number(m.qty), 0); const rs = mv.filter(m => m.move_date >= a && m.move_date <= b);
       let tin = 0, tout = 0;
       // ملخص الصنف خلال الفترة: إجمالي الشراء والبيع وعددهم (15/12)
