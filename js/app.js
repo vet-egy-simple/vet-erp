@@ -317,6 +317,12 @@ const pname = id => byId(S.people, id)?.name || '';
 const cname = id => byId(S.customers, id)?.name || '';
 const icname = o => o?.customer_id ? cname(o.customer_id) : (o?.customer_text ? o.customer_text + ' ✍' : '');
 const uname = id => byId(S.profiles, id)?.full_name || '';
+// عميل اتضاف بعد ما الصفحة حمّلت (من جهاز أو تبويب تاني) مش بيبقى في S.customers فاسمه بيطلع فاضي؛ نجيب الناقصين بس
+async function ensureCustomers(ids) {
+  const miss = [...new Set(ids.filter(id => id && !byId(S.customers, id)))];
+  if (!miss.length) return;
+  try { const r = await q(sb.from('customers').select('*').in('id', miss)); S.customers.push(...r); } catch (e) { console.warn(e); }
+}
 const prod = id => byId(S.products, id);
 const isMgr = () => S.me.role === 'manager';
 const canMoney = () => ['manager', 'accountant'].includes(S.me.role);
@@ -828,6 +834,7 @@ async function fetchInvoices(ids) {
     q(sb.from('invoices').select('*').in('id', ids)),
     q(sb.from('invoice_lines').select('*').in('invoice_id', ids).eq('active', true).order('id')),
   ]);
+  await ensureCustomers(invs.map(i => i.customer_id));
   const pays = canMoney() ? ((await sb.from('customer_payments').select('invoice_id,amount').in('invoice_id', ids).eq('status', 'posted')).data || []) : [];
   return ids.map(id => invs.find(i => i.id === id)).filter(Boolean).map(inv => ({ inv, lines: lines.filter(l => l.invoice_id === inv.id),
     paid: pays.filter(p => p.invoice_id === inv.id).reduce((a, p) => a + Number(p.amount), 0) }));
@@ -1145,6 +1152,7 @@ SCREENS.history = async (el) => {
     if ($('#st').value) qq = qq.eq('status', $('#st').value);
     const c = findCustomer($('#cs').value); if (c) qq = qq.eq('customer_id', c.id);
     const invs = await q(qq);
+    await ensureCustomers(invs.map(i => i.customer_id));
     const lines = invs.length ? await q(sb.from('invoice_lines').select('invoice_id,qty,price').in('invoice_id', invs.map(i => i.id)).eq('active', true)) : [];
     const tot = id => linesTotal(lines.filter(l => l.invoice_id === id));
     $('#res').innerHTML = invs.length ? table('<th>#</th><th>رقم الفاتورة</th><th>العميل</th><th>أمين المخزن</th><th>السواق</th><th class="n">الصافي</th><th>الحالة</th><th>اتعملت</th><th>اعتمدها</th>',
@@ -1340,6 +1348,7 @@ const revState = i => i.status === 'approved' ? badge('approved', 'اعتمدت'
 SCREENS.review = async (el) => {
   const d = sessionStorage.rvDate || today();
   const invs = await q(sb.from('invoices').select('*').eq('source', 'warehouse').gte('created_at', d + 'T00:00:00+02:00').lt('created_at', addDays(d, 1) + 'T00:00:00+02:00').order('id'));
+  await ensureCustomers(invs.map(i => i.customer_id));
   const lines = invs.length ? await q(sb.from('invoice_lines').select('invoice_id,qty,price').in('invoice_id', invs.map(i => i.id)).eq('active', true)) : [];
   const tot = i => linesTotal(lines.filter(l => l.invoice_id === i.id)) - Number(i.discount || 0);
   const c = f => invs.filter(f).length;
@@ -1576,6 +1585,7 @@ SCREENS.dlpdf = async (el) => {
   let qq = sb.from('invoices').select('*').eq('biz_date', d).order('id');
   qq = all ? qq.neq('status', 'cancelled') : qq.eq('status', 'approved');
   const invs = await q(qq);
+  await ensureCustomers(invs.map(i => i.customer_id));
   const lines = invs.length ? await q(sb.from('invoice_lines').select('invoice_id,qty,price').in('invoice_id', invs.map(i => i.id)).eq('active', true)) : [];
   const tot = i => linesTotal(lines.filter(l => l.invoice_id === i.id)) - Number(i.discount || 0);
   const folder = 'فواتير ' + d;
@@ -1642,6 +1652,7 @@ SCREENS.drivers = async (el) => {
     q(sb.from('driver_moves').select('*').eq('biz_date', d).order('id')),
     q(sb.from('driver_closes').select('*').eq('biz_date', d).eq('status', 'closed')),
     q(sb.from('invoices').select('id,invoice_no,customer_id,driver_id,status').eq('biz_date', d).neq('status', 'cancelled').not('driver_id', 'is', null).order('id'))]);
+  await ensureCustomers(invs.map(i => i.customer_id));
   const ls = invs.length ? await q(sb.from('invoice_lines').select('invoice_id,product_id,qty').in('invoice_id', invs.map(i => i.id)).eq('active', true)) : [];
   const R = (drv, pr) => rows.find(r => r.driver_id === drv && r.product_id === pr) || { loaded: 0, sold: 0, dead: 0, ret: 0, remaining: 0 };
   const closed = drv => closes.some(c => c.driver_id === drv);
@@ -2095,6 +2106,7 @@ async function dayInvoices(el, mode) {
   const d = sessionStorage.bkDate || today();
   const invs = await q(sb.from('invoices').select('*').eq('source', 'warehouse').neq('status', 'cancelled')
     .gte('created_at', d + 'T00:00:00+02:00').lt('created_at', addDays(d, 1) + 'T00:00:00+02:00').order('id'));
+  await ensureCustomers(invs.map(i => i.customer_id));
   const lines = invs.length ? await q(sb.from('invoice_lines').select('invoice_id,qty,price').in('invoice_id', invs.map(i => i.id)).eq('active', true)) : [];
   const tot = id => linesTotal(lines.filter(l => l.invoice_id === id)) - Number(invs.find(i => i.id === id)?.discount || 0);
   const drv = i => !wh && i.status === 'pending' ? `<select class="sm" data-id="${i.id}" style="min-width:140px">${peopleOptions('driver', i.driver_id)}</select>` : `<b>${esc(pname(i.driver_id) || '—')}</b>`;
@@ -4264,6 +4276,7 @@ const debtBadge = d => d == null ? '<span class="faint">—</span>' : d ? badge(
 async function crmCustomer(id, calls, after) {
   const c = byId(S.customers, id);
   const invs = await q(sb.from('invoices').select('id,biz_date').eq('customer_id', id).eq('status', 'approved').order('biz_date', { ascending: false }).limit(300));
+  await ensureCustomers(invs.map(i => i.customer_id));
   const lines = invs.length ? await q(sb.from('invoice_lines').select('invoice_id,product_id,qty').in('invoice_id', invs.map(i => i.id)).eq('active', true)) : [];
   const byP = new Map(); lines.forEach(l => { const o = byP.get(l.product_id) || { qty: 0, n: 0 }; o.qty += Number(l.qty); o.n++; byP.set(l.product_id, o); });
   const mine = calls.filter(x => x.customer_id === id);
