@@ -591,7 +591,7 @@ async function indicators() {
   let low = 0, stale = 0;
   for (const s of S.stock.values()) { const [st] = stockState(s); if (st === 'low' || st === 'out' && s.min_qty > 0) low++; if (st === 'stale') stale++; }
   const [{ count: back }, pend, preq] = await Promise.all([
-    sb.from('invoices').select('id', { count: 'exact', head: true }).eq('status', 'cancelled').is('delivered_ack_at', null),
+    backQ(sb.from('invoices').select('id', { count: 'exact', head: true }).eq('status', 'cancelled').is('delivered_ack_at', null)),
     canMoney() ? sb.from('invoices').select('id', { count: 'exact', head: true }).eq('status', 'pending') : { count: 0 },
     isMgr() ? sb.from('price_requests').select('id', { count: 'exact', head: true }).eq('status', 'pending') : { count: 0 },
   ]);
@@ -1319,9 +1319,14 @@ SCREENS.stock = async (el, arg) => {
 SCREENS.today = (el) => dayInvoices(el, 'warehouse');
 
 // ---------- استلام المشتريات ----------
+const WH_KINDS = ['دواء', 'مستلزمات'];
+// «راجعلك»: أمين المخزن يشوف الفواتير اللي هو عملها بس؛ المدير يشوف كل فواتير المخزن
+const backQ = qq => S.me.role === 'warehouse' ? qq.eq('created_by', S.me.id) : qq.eq('source', 'warehouse');
 SCREENS.receive = async (el) => {
-  const ps = await q(sb.from('purchases').select('*').is('received_at', null).eq('status', 'posted').order('id'));
-  const lines = ps.length ? await q(sb.from('purchase_lines').select('*').in('purchase_id', ps.map(p => p.id))) : [];
+  const ps0 = await q(sb.from('purchases').select('*').is('received_at', null).eq('status', 'posted').order('id'));
+  const lines = ps0.length ? await q(sb.from('purchase_lines').select('*').in('purchase_id', ps0.map(p => p.id))) : [];
+  // لأمين المخزن: فواتير الشراء اللي فيها أصناف مخزن بس (دواء/مستلزمات)، مش الطيور ولا الجاز
+  const ps = ps0.filter(p => lines.some(l => l.purchase_id === p.id && WH_KINDS.includes(prod(l.product_id)?.kind)));
   el.innerHTML = ps.length ? ps.map(p => `<div class="page-section"><div class="section-title">فاتورة شراء #${p.id} <small>· ${esc(byId(S.suppliers, p.supplier_id)?.name || '')} · ${p.purchase_date} · دخّلها ${esc(uname(p.created_by))}</small></div>
     ${table('<th>م</th><th>الصنف</th><th class="n">الكمية</th><th>الصلاحية</th><th>التشغيلة</th>', lines.filter(l => l.purchase_id === p.id).map((l, i) => `<tr><td class="idx">${i + 1}</td><td>${esc(prod(l.product_id)?.name)}</td><td class="n">${fmt(l.qty)}</td><td class="num">${l.expiry ? l.expiry.slice(0, 7) : '—'}</td><td>${esc(l.batch || '')}</td></tr>`).join(''), { max: false })}
     <button class="btn btn-success btn-block" style="margin-top:12px" data-id="${p.id}">${ico('check')} أقر أنا ${esc(S.me.full_name)} إني استلمت الأصناف دي</button></div>`).join('')
@@ -1331,7 +1336,7 @@ SCREENS.receive = async (el) => {
 
 // ---------- راجعلك ----------
 SCREENS.back = async (el) => {
-  const invs = await q(sb.from('invoices').select('*').eq('status', 'cancelled').is('delivered_ack_at', null).order('id'));
+  const invs = await q(backQ(sb.from('invoices').select('*').eq('status', 'cancelled').is('delivered_ack_at', null)).order('id'));
   const bl = invs.length ? await q(sb.from('invoice_lines').select('invoice_id,product_id,qty').in('invoice_id', invs.map(i => i.id)).eq('active', true)) : [];
   const items = id => bl.filter(l => l.invoice_id === id).map(l => `${esc(prod(l.product_id)?.name || '')} <b class="num">${fmt(l.qty)}</b>`).join('، ');
   const logs = invs.length ? await q(sb.from('audit_log').select('row_id,at,user_name,new_data').eq('table_name', 'invoices').in('row_id', invs.map(i => String(i.id))).order('id', { ascending: false })).catch(() => []) : [];
@@ -2031,6 +2036,8 @@ SCREENS.vehicles = async (el) => {
   let qq = sb.from('expenses').select('id,exp_date,item_id,amount,vehicle_id,person_id,notes,created_by').eq('status', 'posted').not('vehicle_id', 'is', null).gte('exp_date', f).lte('exp_date', t).order('exp_date', { ascending: false }).limit(5000);
   if (vs) qq = qq.eq('vehicle_id', +vs); if (is) qq = qq.eq('item_id', +is);
   const xs = await q(qq);
+  let fq = sb.from('fuel_logs').select('vehicle_id,liters,amount,status').neq('status', 'cancelled').gte('log_date', f).lte('log_date', t).limit(10000); if (vs) fq = fq.eq('vehicle_id', +vs);
+  const fl = is && !isFuelName(items.find(i => String(i.id) === is)?.name) ? [] : ((await fq).data || []);   // جاز على حساب البنزينة (047)
   const iname = id => items.find(i => i.id === id)?.name || '—', vname = id => vehicles.find(v => v.id === id)?.name || '—';
   const sum = a => a.reduce((s, x) => s + +x.amount, 0), tot = sum(xs);
   const months = Math.max(1, (new Date(t) - new Date(f)) / (30.44 * 864e5));
@@ -2042,6 +2049,13 @@ SCREENS.vehicles = async (el) => {
     + `<tr class="tot"><td><b>الإجمالي</b></td>${iIds.map(i => `<td class="n"><b>${money(sum(xs.filter(x => x.item_id === i)))}</b></td>`).join('')}<td class="n"><b>${money(tot)}</b></td><td class="n"><b>${money(tot / months)}</b></td><td class="n">${xs.length}</td></tr>`, { max: false }) : '';
   const det = xs.length ? table('<th>التاريخ</th><th>العربية</th><th>البند</th><th>البيان</th><th class="n">المبلغ</th><th>مين</th>', xs.map(x => `<tr><td class="num">${x.exp_date}</td><td>${esc(vname(x.vehicle_id))}</td><td>${esc(iname(x.item_id))}</td><td>${esc(x.notes || '')}${x.person_id ? ` <small class="muted">(${esc(pname(x.person_id))})</small>` : ''}</td><td class="n">${money(x.amount)}</td><td><small>${esc(uname(x.created_by))}</small></td></tr>`).join('')
     + `<tr class="tot"><td colspan="4"><b>الإجمالي</b></td><td class="n"><b>${money(tot)}</b></td><td></td></tr>`, { max: false }) : '';
+  const fG = new Map(); fl.forEach(x => { const o = fG.get(x.vehicle_id) || { n: 0, l: 0, a: 0, oa: 0 }; o.n++; o.l += +x.liters; o.a += +x.amount; if (x.status === 'open') o.oa += +x.amount; fG.set(x.vehicle_id, o); });
+  const fT = [...fG.values()].reduce((s, o) => ({ n: s.n + o.n, l: s.l + o.l, a: s.a + o.a, oa: s.oa + o.oa }), { n: 0, l: 0, a: 0, oa: 0 });
+  const fuelHtml = fG.size ? `<div class="page-section"><div class="section-title">⛽ استهلاك الجاز من البنزينة <small>(${fmt(fT.l)} لتر · ${money(fT.a)})</small></div>
+    ${table('<th>العربية</th><th class="n">تفويلات</th><th class="n">لترات</th><th class="n">التكلفة</th><th class="n">متوسط سعر اللتر</th><th class="n">لتر في الشهر</th><th class="n">منها لسه على الحساب</th>',
+      [...fG].sort((a, b) => b[1].a - a[1].a).map(([v, o]) => `<tr class="click" data-vv="${v}"><td><b>${esc(vname(v))}</b></td><td class="n">${o.n}</td><td class="n">${fmt(o.l)}</td><td class="n"><b>${money(o.a)}</b></td><td class="n">${money(o.a / o.l)}</td><td class="n">${fmt(Math.round(o.l / months))}</td><td class="n">${o.oa ? money(o.oa) : ''}</td></tr>`).join('')
+      + `<tr class="tot"><td><b>الإجمالي</b></td><td class="n">${fT.n}</td><td class="n"><b>${fmt(fT.l)}</b></td><td class="n"><b>${money(fT.a)}</b></td><td class="n">${money(fT.a / fT.l)}</td><td class="n">${fmt(Math.round(fT.l / months))}</td><td class="n">${fT.oa ? money(fT.oa) : ''}</td></tr>`, { max: false })}
+    <p class="muted" style="font-size:12.5px;margin:6px 0 0">«لسه على الحساب» = متسجل على حساب البنزينة ولسه متحولش مصروف، فمش ظاهر في جدول المصاريف تحت لحد تحويل الشهر.</p></div>` : '';
   el.innerHTML = `<div class="page-header"><h2>${ico('truck')} مصاريف العربيات</h2><span class="sp"></span>${xs.length ? `<button class="btn btn-ghost btn-sm" id="vxl">Excel</button><button class="btn btn-info btn-sm" id="vpr">${ico('print')} طباعة</button>` : ''}</div>
     <div class="page-section"><div class="row" style="align-items:flex-end;flex-wrap:wrap">
       <div class="form-group"><label>العربية</label><select id="vv"><option value="">كل العربيات</option>${vehicles.map(v => `<option value="${v.id}" ${String(v.id) === vs ? 'selected' : ''}>${esc(v.name)}${v.plate ? ' · ' + esc(v.plate) : ''}</option>`).join('')}</select></div>
@@ -2050,7 +2064,7 @@ SCREENS.vehicles = async (el) => {
       <div class="chips">${[['الشهر ده', today().slice(0, 8) + '01', today()], ['آخر 3 شهور', addDays(today(), -90), today()], ['السنة دي', today().slice(0, 5) + '01-01', today()]].map(([n, a, b]) => `<button class="chip" data-rg="${a}|${b}">${n}</button>`).join('')}</div></div>
     <div class="stats"><div class="stat-card s-danger"><span class="lb">إجمالي المصاريف</span><span class="v">${money(tot)}</span></div><div class="stat-card s-info"><span class="lb">متوسط شهري</span><span class="v">${money(tot / months)}</span></div>
       <div class="stat-card s-warn"><span class="lb">أعلى مصروف</span><span class="v">${top ? money(top.amount) : '—'}</span>${top ? `<small class="muted">${esc(vname(top.vehicle_id))} · ${esc(iname(top.item_id))} · ${top.exp_date}</small>` : ''}</div><div class="stat-card"><span class="lb">عدد العربيات</span><span class="v">${vIds.length}</span></div></div>
-    <div id="vrep">${xs.length ? `<div class="page-section"><div class="section-title">مقارنة العربيات حسب البند</div>${cmp}</div><div class="page-section"><div class="section-title">كشف المصاريف (${xs.length})</div>${det}</div>`
+    <div id="vrep">${fuelHtml}${xs.length ? `<div class="page-section"><div class="section-title">مقارنة العربيات حسب البند</div>${cmp}</div><div class="page-section"><div class="section-title">كشف المصاريف (${xs.length})</div>${det}</div>`
       : `<div class="page-section">${empty('مفيش مصاريف على عربيات في الفترة دي', 'سجّل المصروف من «المصروفات» واختار العربية')}</div>`}</div>`;
   const set = () => { sessionStorage.vhV = $('#vv').value; sessionStorage.vhI = $('#vi').value; sessionStorage.vhFrom = $('#vf').value; sessionStorage.vhTo = $('#vt').value; route(); };
   ['#vv', '#vi', '#vf', '#vt'].forEach(s => $(s).onchange = set);
@@ -3005,7 +3019,8 @@ async function suppMoves(id) {
   const ls = ps.length ? await q(sb.from('purchase_lines').select('purchase_id,product_id,qty,cost').in('purchase_id', ps.map(p => p.id)).order('id')) : [];
   const pays = await q(sb.from('supplier_payments').select('*').eq('supplier_id', id).eq('status', 'posted'));
   const exps = await q(sb.from('expenses').select('*,expense_items(name),vehicles(name)').eq('supplier_id', id).eq('status', 'posted'));
-  const R = { open: Number(s.opening_balance), rows: [...exps.map(e => ({ d: e.exp_date, k: 'مصروف آجل: ' + (e.expense_items?.name || 'بند') + (e.vehicles?.name ? ' · ' + e.vehicles.name : ''), no: e.supplier_invoice_no || 'م-' + e.id, dr: Number(e.amount), cr: 0, n: e.notes, u: uname(e.created_by), at: e.created_at })), ...ps.map(p => ({ d: p.purchase_date, k: p.is_return ? 'مرتجع للمورد' : 'فاتورة شراء', no: p.supplier_invoice_no || '#' + p.id, pur: p.id, u: uname(p.created_by), at: p.created_at, dr: ls.filter(l => l.purchase_id === p.id).reduce((a, l) => a + l.qty * l.cost, 0) - Number(p.discount || 0), cr: 0, n: p.notes })),
+  const fuel = (await sb.from('fuel_logs').select('*,vehicles(name)').eq('supplier_id', id).eq('status', 'open')).data || [];   // جاز على الحساب (047)
+  const R = { open: Number(s.opening_balance), rows: [...fuel.map(f => ({ d: f.log_date, k: 'جاز على الحساب' + (f.vehicles?.name ? ' · ' + f.vehicles.name : '') + ` · ${fmt(f.liters)} لتر × ${money(f.price)}`, no: 'ج-' + f.id, dr: Number(f.amount), cr: 0, n: f.notes, u: uname(f.created_by), at: f.created_at })), ...exps.map(e => ({ d: e.exp_date, k: 'مصروف آجل: ' + (e.expense_items?.name || 'بند') + (e.vehicles?.name ? ' · ' + e.vehicles.name : ''), no: e.supplier_invoice_no || 'م-' + e.id, dr: Number(e.amount), cr: 0, n: e.notes, u: uname(e.created_by), at: e.created_at })), ...ps.map(p => ({ d: p.purchase_date, k: p.is_return ? 'مرتجع للمورد' : 'فاتورة شراء', no: p.supplier_invoice_no || '#' + p.id, pur: p.id, u: uname(p.created_by), at: p.created_at, dr: ls.filter(l => l.purchase_id === p.id).reduce((a, l) => a + l.qty * l.cost, 0) - Number(p.discount || 0), cr: 0, n: p.notes })),
     ...pays.map(p => ({ d: p.pay_date, k: p.party_xfer_id ? esc((p.notes || 'تحويل').split(' · ')[0]) : (p.purchase_id ? 'دفع مع فاتورة شراء' : 'سداد') + ' (' + (accName(p.account_id) || METHOD[p.method] || '') + ')', no: p.party_xfer_id ? 'ت.ط-' + p.party_xfer_id : 'ص-' + p.id, dr: Math.max(0, -Number(p.amount)), cr: Math.max(0, Number(p.amount)), n: p.party_xfer_id ? (p.notes || '').split(' · ').slice(1).join(' · ') : p.notes, u: uname(p.created_by), at: p.created_at,
       pay: { ref: 'supplier', id: p.id, kind: +p.amount < 0 ? 'in' : 'out', no: p.party_xfer_id ? 'ت.ط-' + p.party_xfer_id : 'ص-' + p.id, date: p.pay_date, party: s.name, amount: Math.abs(+p.amount), statement: p.party_xfer_id ? (p.notes || '') : (p.purchase_id ? 'دفع مع فاتورة شراء' : 'سداد لمورد') + (accName(p.account_id) ? ' · من ' + accName(p.account_id) : ''), method: p.method, notes: p.notes } }))] };
   R.rows.forEach(x => { const pu = x.pur && ps.find(p => p.id === x.pur); if (!pu) return;
@@ -3569,6 +3584,9 @@ SCREENS.io = async (el, arg) => {
 };
 
 // ---------- المصروفات (على العربيات) ----------
+// جاز/بنزين/سولار: بيتسجل على حساب البنزينة (fuel_logs، 046) لحد التحويل الشهري
+const isFuelName = n => /جاز|بنزين|سولار|سولر/.test(n || '');
+const fuelSup = () => +localStorage.fuelSup || (S.suppliers || []).find(x => /شرنقاش/.test(x.name))?.id || 0;
 SCREENS.expenses = async (el) => {
   const [items, vehicles] = await Promise.all([qCached('expense_items', sb.from('expense_items').select('*').order('name')), qCached('vehicles', sb.from('vehicles').select('*').order('name'))]);
   const act = items.filter(i => i.active), staff = S.people.filter(p => p.active && ['driver', 'employee', 'rep', 'accountant', 'other'].includes(p.kind));
@@ -3577,21 +3595,44 @@ SCREENS.expenses = async (el) => {
       <div class="form-group"><label class="req">البند</label><select id="xi"><option value="">—</option>${act.map(i => `<option value="${i.id}">${esc(i.name)}${i.needs_vehicle ? ' 🚚' : ''}</option>`).join('')}</select></div>
       <div class="form-group"><label id="xvl">العربية</label><select id="xv"><option value="">—</option>${vehicles.filter(v => v.active).map(v => `<option value="${v.id}">${esc(v.name)}${v.plate ? ' · ' + esc(v.plate) : ''}</option>`).join('')}</select></div>
       <div class="form-group"><label>السواق / الموظف</label><select data-search id="xp"><option value="">—</option>${staff.map(p => `<option value="${p.id}">${esc(p.name)} (${KIND_AR[p.kind]})</option>`).join('')}</select></div>
-      <div class="form-group"><label class="req">المبلغ</label><input id="xa" type="number" min="0"></div>
-      <div class="form-group"><label>على حساب مورد (آجل)</label><select data-search id="xsu"><option value="">— لا، اتدفع كاش —</option>${(S.suppliers || []).filter(x => x.is_expense).map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join('')}</select></div>
+      <div class="form-group" id="xaw"><label class="req">المبلغ</label><input id="xa" type="number" min="0"></div>
+      <div class="form-group" id="xsuw"><label>على حساب مورد (آجل)</label><select data-search id="xsu"><option value="">— لا، اتدفع كاش —</option>${(S.suppliers || []).filter(x => x.is_expense).map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join('')}</select></div>
       <div class="form-group" id="xmw"><label>اتدفع من</label><select id="xm">${partyAccOptions()}</select></div>
       <div class="form-group" id="xsnw" hidden><label>رقم فاتورة المورد</label><input id="xsn"></div>
       <div class="form-group" style="flex:2"><label>ملاحظات</label><input id="xn"></div>
-      <div class="form-group" style="flex:0"><button class="btn btn-primary" id="xs">حفظ</button></div></div>${attachZone()}
+      <div class="form-group" style="flex:0"><button class="btn btn-primary" id="xs">حفظ</button></div></div>
+    <div id="xfw" hidden><div class="row" style="align-items:flex-end">
+      <label style="display:flex;gap:6px;align-items:center;flex:0 0 auto;margin-bottom:10px"><input type="checkbox" id="xfon" checked> <b>على حساب البنزينة لحد آخر الشهر</b></label>
+      <div class="form-group xfo"><label class="req">البنزينة</label><select data-search id="xfs">${(S.suppliers || []).filter(x => x.active !== false).map(x => `<option value="${x.id}" ${x.id === fuelSup() ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></div>
+      <div class="form-group xfo"><label class="req">عدد اللترات</label><input id="xfl" type="number" min="0" step="0.01"></div>
+      <div class="form-group xfo"><label class="req">سعر اللتر</label><input id="xfp" type="number" min="0" step="0.01" value="${esc(localStorage.fuelPrice || '')}"></div>
+      <div class="form-group xfo"><label>الإجمالي</label><input id="xft" readonly tabindex="-1"></div></div>
+      <p class="muted xfo" style="font-size:12.5px;margin:0 0 8px">بيتسجل على حساب البنزينة (مستحق لها) وعلى العربية، ومش بيتحسب مصروف لحد ما تحوّل الشهر كله مرة واحدة من «جاز على حساب البنزينة» تحت.</p></div>
+    <div id="xatt">${attachZone()}</div>
     ${act.length ? '' : `<div class="alert alert-warn">مفيش بنود مصروفات. المدير يضيفها من البيانات الأساسية ← بنود المصروفات.</div>`}</div>
     <div class="page-section"><div class="row" style="align-items:flex-end"><div class="form-group"><label>من</label><input type="date" id="x1" value="${today().slice(0, 8)}01"></div><div class="form-group"><label>إلى</label><input type="date" id="x2" value="${today()}"></div>
       <div class="form-group"><label>البند</label><select id="xfi"><option value="">الكل</option>${items.map(i => `<option value="${i.id}">${esc(i.name)}</option>`).join('')}</select></div>
       <div class="form-group"><label>العربية</label><select id="xfv"><option value="">الكل</option>${vehicles.map(v => `<option value="${v.id}">${esc(v.name)}</option>`).join('')}</select></div>
       <div class="form-group" style="flex:0"><button class="btn btn-info" id="xpr">${ico('print')} طباعة</button></div></div><div id="xr"></div></div>`;
   const needV = () => items.find(i => i.id === +$('#xi').value)?.needs_vehicle;
-  $('#xi').onchange = () => $('#xvl').className = needV() ? 'req' : '';
+  const isFuelItem = () => isFuelName(items.find(i => i.id === +$('#xi').value)?.name);
+  const fuelOn = () => isFuelItem() && $('#xfon').checked;
+  const fuelUi = () => { const fi = isFuelItem(), on = fuelOn(); $('#xfw').hidden = !fi; el.querySelectorAll('.xfo').forEach(x => x.hidden = !on);
+    $('#xaw').hidden = on; $('#xsuw').hidden = on; $('#xatt').hidden = on; $('#xmw').hidden = on || !!$('#xsu').value; $('#xsnw').hidden = on || !$('#xsu').value;
+    $('#xvl').className = needV() || on ? 'req' : ''; };
+  const fuelTot = () => { const t = Number($('#xfl').value) * Number($('#xfp').value); $('#xft').value = t > 0 ? money(t) : ''; };
+  $('#xi').onchange = fuelUi; $('#xfon').onchange = fuelUi; $('#xfl').oninput = fuelTot; $('#xfp').oninput = fuelTot;
   const getAtt = bindAttach(el);
   $('#xsu').onchange = () => { const on = !!$('#xsu').value; $('#xmw').hidden = on; $('#xsnw').hidden = !on; };
+  const saveFuel = async btn => {
+    const l = Number($('#xfl').value), pr = Number($('#xfp').value), sup = +$('#xfs').value;
+    if (!sup) return toast('اختار البنزينة', 'err'); if (!$('#xv').value) { $('#xv').focus(); return toast('اختار العربية', 'err'); }
+    if (!(l > 0) || !(pr > 0)) return toast('اكتب عدد اللترات وسعر اللتر', 'err');
+    await busy(btn, async () => {
+      await q(sb.from('fuel_logs').insert({ log_date: $('#xd').value, supplier_id: sup, vehicle_id: +$('#xv').value, item_id: +$('#xi').value, person_id: $('#xp').value ? +$('#xp').value : null, liters: l, price: pr, notes: $('#xn').value || null }));
+      localStorage.fuelPrice = pr; localStorage.fuelSup = sup;
+      toast(`اتسجل ${fmt(l)} لتر = ${money(l * pr)} على حساب ${byId(S.suppliers || [], sup)?.name || 'البنزينة'}`); $('#xfl').value = ''; $('#xft').value = ''; $('#xn').value = ''; load(); });
+  };
   let html = '';
   const load = async () => {
     let qq = sb.from('expenses').select('*').gte('exp_date', $('#x1').value).lte('exp_date', $('#x2').value).order('exp_date', { ascending: false }).order('id', { ascending: false });
@@ -3611,11 +3652,40 @@ SCREENS.expenses = async (el) => {
       <div class="section-title" style="margin-top:12px">التفاصيل</div>` + (rs.length ? table('<th>م-</th><th>التاريخ</th><th>البند</th><th>العربية</th><th>السواق/الموظف</th><th class="n">المبلغ</th><th>الدفع</th><th>ملاحظات</th><th></th>',
       rs.map(r => `<tr class="${r.status === 'cancelled' ? 'dim' : ''}"><td class="num">${r.id}</td><td class="num">${r.exp_date}</td><td>${esc(iname(r.item_id))}</td><td>${esc(vname(r.vehicle_id) || '—')}</td><td>${esc(pname(r.person_id) || '—')}</td><td class="n">${money(r.amount)}</td><td>${r.party_xfer_id ? esc((r.notes || '').split(' إلى ')[0].replace('تحويل ', '')) : r.supplier_id ? 'آجل على ' + esc(byId(S.suppliers || [], r.supplier_id)?.name || '') : esc(accName(r.account_id) || METHOD[r.method] || '')}</td><td><small>${esc(r.notes || r.cancel_reason || '')}</small></td>
         <td style="white-space:nowrap">${attBtn('expense', r.id, AC.get('expense:' + r.id))}${r.status === 'posted' ? `<button class="btn btn-ghost btn-sm" data-cx="${r.id}">إلغاء</button>` : badge('cancelled', 'ملغي')}</td></tr>`).join(''), { max: false, foot: `<div class="tbl-foot"><span>${ok.length} مصروف</span><span>الإجمالي: <b class="num">${money(total)}</b></span></div>` }) : empty('مفيش مصروفات في الفترة دي')) + dHtml;
+    html += await fuelSection();
     $('#xr').innerHTML = html;
   };
+  const fuelSection = async () => {
+    if ($('#xfi').value && !isFuelName(iname0($('#xfi').value))) return '';
+    let fq = sb.from('fuel_logs').select('*').neq('status', 'cancelled').gte('log_date', $('#x1').value).lte('log_date', $('#x2').value).order('log_date', { ascending: false }).order('id', { ascending: false }).limit(3000);
+    if ($('#xfv').value) fq = fq.eq('vehicle_id', +$('#xfv').value);
+    const { data: fs, error } = await fq; if (error || !fs) return '';
+    const open = fs.filter(f => f.status === 'open'), sm = (a, k) => a.reduce((t, x) => t + Number(x[k]), 0);
+    const vname = id => vehicles.find(v => v.id === id)?.name || '—';
+    return `<div class="section-title" style="margin-top:16px">⛽ جاز على حساب البنزينة <small>(${open.length} مفتوحة · ${fmt(sm(open, 'liters'))} لتر · ${money(sm(open, 'amount'))})</small><span class="sp"></span>${open.length ? `<button class="btn btn-warning btn-sm" data-fpost>تحويل لمصروفات (قفل الشهر)</button>` : ''}</div>
+      <div class="alert alert-info">المفتوح محسوب على حساب البنزينة بس، ومش داخل في المصروفات ولا الأرباح. آخر الشهر بعد المطابقة دوس «تحويل لمصروفات»: بيتعمل مصروف واحد لكل عربية.</div>`
+      + (fs.length ? table('<th>التاريخ</th><th>العربية</th><th>البنزينة</th><th class="n">لتر</th><th class="n">سعر اللتر</th><th class="n">المبلغ</th><th>الحالة</th><th>ملاحظات</th><th></th>',
+        fs.map(f => `<tr><td class="num">${f.log_date}</td><td>${esc(vname(f.vehicle_id))}</td><td>${esc(byId(S.suppliers || [], f.supplier_id)?.name || '')}</td><td class="n">${fmt(f.liters)}</td><td class="n">${money(f.price)}</td><td class="n">${money(f.amount)}</td>
+          <td>${f.status === 'open' ? badge('pending', 'على الحساب') : badge('approved', 'اتحولت مصروف م-' + f.expense_id)}</td><td><small>${esc(f.notes || '')}${f.person_id ? ' · ' + esc(pname(f.person_id)) : ''}</small></td><td>${f.status === 'open' ? `<button class="btn btn-ghost btn-sm" data-fcx="${f.id}">إلغاء</button>` : ''}</td></tr>`).join(''),
+        { max: false, foot: `<div class="tbl-foot"><span>${fs.length} تفويلة · ${fmt(sm(fs, 'liters'))} لتر</span><span>الإجمالي: <b class="num">${money(sm(fs, 'amount'))}</b></span></div>` }) : `<div class="muted">مفيش تفويلات في الفترة دي</div>`);
+  };
+  const iname0 = id => items.find(i => i.id === +id)?.name || '';
+  const fuelPost = () => modal({ title: 'تحويل الجاز لمصروفات', body: `<p class="muted" style="margin-top:0">كل التفويلات المفتوحة للبنزينة في الفترة دي هتتحول مصروف آجل على البنزينة، واحد لكل عربية، في التاريخ اللي تختاره. حساب البنزينة مش هيتغير (مفيش ازدواج).</p>
+      <div class="form-group"><label class="req">البنزينة</label><select id="fps">${(S.suppliers || []).map(x => `<option value="${x.id}" ${x.id === fuelSup() ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></div>
+      <div class="row"><div class="form-group"><label>من</label><input type="date" id="fp1" value="${$('#x1').value}"></div><div class="form-group"><label>إلى</label><input type="date" id="fp2" value="${$('#x2').value}"></div><div class="form-group"><label>تاريخ المصروف</label><input type="date" id="fpd" value="${$('#x2').value}"></div></div><div id="fpv"></div>`,
+    foot: `<button class="btn btn-warning" id="fpgo">تحويل</button>` },
+  (m, close) => {
+    const prev = async () => { const { data } = await sb.from('fuel_logs').select('vehicle_id,liters,amount').eq('status', 'open').eq('supplier_id', +$('#fps', m).value).gte('log_date', $('#fp1', m).value).lte('log_date', $('#fp2', m).value);
+      const g = new Map(); (data || []).forEach(f => { const o = g.get(f.vehicle_id) || { l: 0, a: 0, n: 0 }; o.l += +f.liters; o.a += +f.amount; o.n++; g.set(f.vehicle_id, o); });
+      const tot = [...g.values()].reduce((t, o) => t + o.a, 0);
+      $('#fpv', m).innerHTML = g.size ? table('<th>العربية</th><th class="n">تفويلات</th><th class="n">لتر</th><th class="n">المبلغ</th>', [...g].map(([v, o]) => `<tr><td>${esc(vehicles.find(x => x.id === v)?.name || '')}</td><td class="n">${o.n}</td><td class="n">${fmt(o.l)}</td><td class="n">${money(o.a)}</td></tr>`).join('') + `<tr class="tot"><td colspan="3"><b>الإجمالي (طابقه مع حساب البنزينة)</b></td><td class="n"><b>${money(tot)}</b></td></tr>`, { max: false }) : empty('مفيش تفويلات مفتوحة في الفترة دي'); };
+    ['#fps', '#fp1', '#fp2'].forEach(k => $(k, m).onchange = prev); prev();
+    $('#fpgo', m).onclick = async e => { await busy(e.currentTarget, async () => { const n = await q(sb.rpc('post_fuel_month', { p_supplier: +$('#fps', m).value, p_from: $('#fp1', m).value, p_to: $('#fp2', m).value, p_date: $('#fpd', m).value })); toast(`اتعمل ${n} مصروف (واحد لكل عربية)`); close(); load(); }); };
+  });
   ['#x1', '#x2', '#xfi', '#xfv'].forEach(k => $(k).onchange = load);
   $('#xpr').onclick = () => printReport('المصروفات', `من ${$('#x1').value} إلى ${$('#x2').value}`, html);
   $('#xs').onclick = async e => {
+    if (fuelOn()) return saveFuel(e.currentTarget);
     const a = Number($('#xa').value);
     if (!$('#xi').value || !(a > 0)) return toast('اختار البند واكتب المبلغ', 'err');
     if (needV() && !$('#xv').value) { $('#xv').focus(); return toast('المصروف ده لازم يتسجل على عربية', 'err'); }
@@ -3629,6 +3699,9 @@ SCREENS.expenses = async (el) => {
     });
   };
   $('#xr').onclick = async e => {
+    if (e.target.closest('[data-fpost]')) return fuelPost();
+    const fid = e.target.closest('[data-fcx]')?.dataset.fcx;
+    if (fid) { const r = await ask('إلغاء التفويلة', 'اكتب السبب:', { ok: 'إلغاء', danger: true, input: 'السبب' }); if (!r) return; await q(sb.rpc('cancel_fuel_log', { p_id: +fid, p_reason: r })); toast('اتلغت'); return load(); }
     const id = e.target.closest('[data-cx]')?.dataset.cx; if (!id) return;
     const r = await ask('إلغاء المصروف', 'اكتب السبب:', { ok: 'إلغاء', danger: true, input: 'السبب' }); if (!r) return;
     await q(sb.rpc('cancel_payment', { p_table: 'expense', p_id: +id, p_reason: r })); toast('اتلغى'); load();
