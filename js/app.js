@@ -2550,7 +2550,7 @@ SCREENS.approve = async (el) => {
     if ((S.stock.get(p.id)?.available ?? 1) <= 0) toast(`${p.name}: مفيش كمية متاحة في المخزن`, 'warn');
     $('#ep').value = ''; drawE(); };
   picker($('#ep'), { items: () => S.products.filter(p => p.active), text: p => p.name + ' ' + (p.company || ''), label: p => p.name, sub: prodSub, onPick: addProd });
-  $('#ep').onkeydown = e => { if (e.key !== 'Enter') return; e.preventDefault(); const p = S.products.find(x => x.name === e.target.value.trim()); if (!p) return toast('اكتب جزء من اسم الصنف واختار من القايمة', 'err'); addProd(p); };
+  $('#ep').onkeydown = e => { if (e.key !== 'Enter') return; e.preventDefault(); const p = S.products.find(x => x.name.trim() === e.target.value.trim()); if (!p) return toast('اكتب جزء من اسم الصنف واختار من القايمة', 'err'); addProd(p); };
   gridNav($('#el'), { enter: false });
   // Enter: الكمية ← السعر ← خانة الصنف اللي بعده
   $('#el').addEventListener('keydown', e => { const t = e.target; if (e.key !== 'Enter' || !t.dataset.f) return; e.preventDefault();
@@ -2687,17 +2687,17 @@ SCREENS.purchase = async (el) => {
       dr.rs.forEach((r, i) => { const tr = $$('tr', body)[i]; ['.pp', '.pq', '.pc', '.pe', '.pb'].forEach((c, j) => $(c, tr).value = r[j] || ''); body.oninput({ target: $('.pp', tr) }); });
       $('#pdraft').innerHTML = ''; };
     $('#pdr2').onclick = () => { localStorage.removeItem(PK); $('#pdraft').innerHTML = ''; }; }
-  const rows = () => $$('tr', body).map(r => ({ r, p: S.products.find(x => x.name === $('.pp', r).value.trim()), qty: Number($('.pq', r).value), cost: Number($('.pc', r).value), expiry: $('.pe', r).value, batch: $('.pb', r).value }));
+  const rows = () => $$('tr', body).map(r => ({ r, p: S.products.find(x => x.name.trim() === $('.pp', r).value.trim()), qty: Number($('.pq', r).value), cost: Number($('.pc', r).value), expiry: $('.pe', r).value, batch: $('.pb', r).value }));
   body.oninput = e => {
     const tr = e.target.closest('tr');
-    if (e.target.classList.contains('pp')) { const p = S.products.find(x => x.name === e.target.value.trim()); if (p && !$('.pc', tr).value) $('.pc', tr).value = p.wholesale_price; $('.pe', tr).required = p?.kind === 'دواء';
+    if (e.target.classList.contains('pp')) { const p = S.products.find(x => x.name.trim() === e.target.value.trim()); if (p && !$('.pc', tr).value) $('.pc', tr).value = p.wholesale_price; $('.pe', tr).required = p?.kind === 'دواء';
       $('.pl', tr).textContent = p ? `آخر سعر جملة ${money(p.wholesale_price)}${p.kind === 'دواء' ? ' · الصلاحية إجباري' : ''}` : ''; }
     if (e.target.classList.contains('pe') || e.target.classList.contains('pp')) {
       const ex = $('.pe', tr).value, w = $('.pw', tr);
       w.className = 'pw ' + (ex && ex + '-28' < today() ? 'text-danger' : ex && ex + '-01' < soon ? 'text-warning' : '');
       w.textContent = ex && ex + '-28' < today() ? 'منتهي!' : ex && ex + '-01' < soon ? 'قرب ينتهي' : '';
     }
-    const pc = $('.pc', tr), p = S.products.find(x => x.name === $('.pp', tr).value.trim());
+    const pc = $('.pc', tr), p = S.products.find(x => x.name.trim() === $('.pp', tr).value.trim());
     pc.parentElement.classList.toggle('changed', !!p && pc.value !== '' && Number(pc.value) !== Number(p.wholesale_price));
     let t = 0; rows().forEach(x => { const v = (x.qty || 0) * (x.cost || 0); t += v; $('.pv', x.r).textContent = v ? money(v) : ''; });
     $('#psub').textContent = money(t); $('#pt').textContent = money(t - (Number($('#pdisc').value) || 0));
@@ -3842,7 +3842,7 @@ SCREENS.reports = async (el) => {
       html = table('<th>#</th><th>التاريخ</th><th>المورد</th><th>رقم فاتورة المورد</th><th class="n">الصافي</th>', ps.map(p => `<tr><td class="num">${p.id}</td><td class="num">${p.purchase_date}</td><td>${esc(byId(S.suppliers || [], p.supplier_id)?.name || '')}</td><td>${esc(p.supplier_invoice_no || '')}</td><td class="n">${money(tot(p))}</td></tr>`).join(''),
         { max: false, foot: `<div class="tbl-foot"><span>${ps.length} فاتورة</span><span>الإجمالي <b class="num">${money(ps.reduce((x, p) => x + tot(p), 0))}</b></span></div>` });
     } else if (tab === 'item') {
-      const p = S.products.find(x => x.name === $('#rp').value.trim()); if (!p) { $('#rr').innerHTML = empty('اختار الصنف الأول'); return; }
+      const p = S.products.find(x => x.name.trim() === $('#rp').value.trim()); if (!p) { $('#rr').innerHTML = empty('اختار الصنف الأول'); return; }
       title += ': ' + p.name;
       const mv = await q(sb.from('stock_moves').select('*').eq('product_id', p.id).order('move_date').order('id'));
       const RT = { opening: 'رصيد أول', purchase: 'شراء', sale: 'بيع', return: 'مرتجع', adjust: 'تسوية', cancel: 'إلغاء فاتورة' };
