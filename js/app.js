@@ -1206,35 +1206,44 @@ async function editSaleInvoice(id, after) {
 // ---------- فاتورة شراء: عرض وتعديل ----------
 async function showPurchase(id, after) {
   const [[pu], ls, pays, log] = await Promise.all([q(sb.from('purchases').select('*').eq('id', id)), q(sb.from('purchase_lines').select('*').eq('purchase_id', id).order('id')),
-    q(sb.from('supplier_payments').select('amount').eq('purchase_id', id).eq('status', 'posted')), q(sb.from('invoice_edits').select('*').eq('kind', 'purchase').eq('doc_id', id).order('id', { ascending: false }))]);
+    q(sb.from('supplier_payments').select('amount,account_id,party_xfer_id').eq('purchase_id', id).eq('status', 'posted')), q(sb.from('invoice_edits').select('*').eq('kind', 'purchase').eq('doc_id', id).order('id', { ascending: false }))]);
   if (!pu) return;
   const L = ls.map(l => ({ id: l.id, product_id: l.product_id, qty: +l.qty, cost: +l.cost })), oldT = L.reduce((a, l) => a + l.qty * l.cost, 0) - Number(pu.discount || 0);
-  const paid = pays.reduce((a, p) => a + +p.amount, 0), canEd = canMoney() && pu.status === 'posted' && !pu.is_return;
+  const paid = pays.reduce((a, p) => a + +p.amount, 0), payAcc = pays.find(p => !p.party_xfer_id && p.account_id)?.account_id || defAccount(), canEd = canMoney() && pu.status === 'posted' && !pu.is_return;
   modal({ wide: true, title: `${pu.is_return ? 'مرتجع للمورد' : 'فاتورة شراء'} ${esc(pu.supplier_invoice_no || '#' + id)} · ${esc(byId(S.suppliers, pu.supplier_id)?.name || '')}`,
     body: `<div class="muted" style="margin-bottom:8px">${pu.purchase_date} · سجّلها ${esc(uname(pu.created_by))}${pu.received_name ? ' · استلمها ' + esc(pu.received_name) : ''}${pu.status !== 'posted' ? ' · <b class="text-danger">ملغية</b>' : ''}</div>
       <div id="pel"></div>
       ${canEd ? `<div class="form-group" style="margin-top:10px"><label>ملحوظات</label><textarea id="pent" rows="2" placeholder="اختياري">${esc(pu.notes || '')}</textarea></div>` : pu.notes ? `<p style="margin-top:10px"><b>ملحوظات:</b> ${esc(pu.notes)}</p>` : ''}
       ${canEd ? `<div class="row" style="margin-top:10px;align-items:flex-end"><div class="form-group" style="flex:1 1 200px"><label>المورد</label><select id="pesup" data-search>${(S.suppliers || []).filter(s => s.id === pu.supplier_id || !s.is_expense).map(s => `<option value="${s.id}"${s.id === pu.supplier_id ? ' selected' : ''}>${esc(s.name)}</option>`).join('')}</select></div><div class="form-group" style="flex:0 0 140px"><label>خصم المورد</label><input id="ped" type="number" min="0" value="${+pu.discount || 0}"></div>
+        <div class="form-group" style="flex:0 0 140px"><label>المدفوع</label><input id="pepd" type="number" min="0" value="${paid}"></div>
+        <div class="form-group" style="flex:1 1 170px"><label>اتدفع من</label><select id="pepm" class="acc-sel">${accountOptions(payAcc)}</select></div>
         <div class="form-group" style="flex:2"><label class="req">سبب التعديل</label><input id="per" placeholder="مثلًا: سعر الجملة اتكتب غلط"></div></div>` : ''}
       <div class="summary" id="pes"></div>
-      ${log.length ? `<details style="margin-top:10px"><summary>سجل تعديلات الفاتورة دي (${log.length})</summary>${table('<th>إمتى</th><th>مين</th><th>السبب</th><th class="n">قبل</th><th class="n">بعد</th>', log.map(r => `<tr><td class="num">${dt(r.created_at)}</td><td>${esc(uname(r.created_by))}</td><td>${esc(r.reason)}${r.old_data?.supplier_id && r.old_data.supplier_id !== r.new_data?.supplier_id ? `<div class="muted">المورد: ${esc(r.old_data.supplier || '')} ← ${esc(r.new_data.supplier || '')}</div>` : ''}${r.new_data && 'notes' in r.new_data && (r.old_data?.notes || '') !== (r.new_data.notes || '') ? `<div class="muted">الملحوظات: ${esc(r.old_data?.notes || '—')} ← ${esc(r.new_data.notes || '—')}</div>` : ''}</td><td class="n">${money(r.old_total)}</td><td class="n">${money(r.new_total)}</td></tr>`).join(''), { max: false })}</details>` : ''}`,
+      ${log.length ? `<details style="margin-top:10px"><summary>سجل تعديلات الفاتورة دي (${log.length})</summary>${table('<th>إمتى</th><th>مين</th><th>السبب</th><th class="n">قبل</th><th class="n">بعد</th>', log.map(r => `<tr><td class="num">${dt(r.created_at)}</td><td>${esc(uname(r.created_by))}</td><td>${esc(r.reason)}${r.old_data?.supplier_id && r.old_data.supplier_id !== r.new_data?.supplier_id ? `<div class="muted">المورد: ${esc(r.old_data.supplier || '')} ← ${esc(r.new_data.supplier || '')}</div>` : ''}${r.new_data && 'paid' in r.new_data && (+r.old_data?.paid || 0) !== (+r.new_data.paid || 0) ? `<div class="muted">المدفوع: ${money(r.old_data?.paid || 0)} ← ${money(r.new_data.paid || 0)}${r.new_data.pay_account ? ' (من ' + esc(accName(r.new_data.pay_account)) + ')' : ''}</div>` : ''}${r.new_data && 'notes' in r.new_data && (r.old_data?.notes || '') !== (r.new_data.notes || '') ? `<div class="muted">الملحوظات: ${esc(r.old_data?.notes || '—')} ← ${esc(r.new_data.notes || '—')}</div>` : ''}</td><td class="n">${money(r.old_total)}</td><td class="n">${money(r.new_total)}</td></tr>`).join(''), { max: false })}</details>` : ''}`,
     foot: canEd ? `<button class="btn btn-danger" id="pret">مرتجع للمورد</button><button class="btn btn-primary" id="pesv">حفظ التعديل</button>` : '' },
   (m, close) => {
     const sum = () => { const nt = L.reduce((a, l) => a + l.qty * l.cost, 0) - (Number($('#ped', m)?.value ?? pu.discount) || 0);
-      $('#pes', m).innerHTML = `<div class="r"><span class="muted">${canEd ? 'قبل التعديل' : 'الصافي'}</span><b class="num">${money(oldT)}</b></div>${canEd ? `<div class="r net"><span>بعد التعديل</span><b>${money(nt)}</b></div>` : ''}<div class="r"><span class="muted">اتدفع منها</span><span class="num">${money(paid)}</span></div>`; };
+      $('#pes', m).innerHTML = `<div class="r"><span class="muted">${canEd ? 'قبل التعديل' : 'الصافي'}</span><b class="num">${money(oldT)}</b></div>${canEd ? `<div class="r net"><span>بعد التعديل</span><b>${money(nt)}</b></div>` : ''}<div class="r"><span class="muted">اتدفع منها</span><span class="num">${money(canEd ? (Number($('#pepd', m).value) || 0) : paid)}</span></div>${canEd ? `<div class="r"><span class="muted">الباقي للمورد</span><span class="num">${money(nt - (Number($('#pepd', m).value) || 0))}</span></div>` : ''}`; };
     $('#pel', m).innerHTML = table('<th>الصنف</th><th>الكمية</th><th>سعر الجملة</th><th class="n">الإجمالي</th>', L.map((l, i) => `<tr><td>${esc(prod(l.product_id)?.name)}</td>
       <td>${canEd ? `<input type="number" min="0" data-i="${i}" data-f="qty" value="${l.qty}" style="width:100px">` : fmt(l.qty)}</td><td>${canEd ? `<input type="number" min="0" data-i="${i}" data-f="cost" value="${l.cost}" style="width:110px">` : money(l.cost)}</td><td class="n">${money(l.qty * l.cost)}</td></tr>`).join(''), { max: false });
     m.addEventListener('input', e => { const t = e.target; if (t.dataset.f) { L[t.dataset.i][t.dataset.f] = Number(t.value) || 0; t.closest('tr').querySelector('.n').textContent = money(L[t.dataset.i].qty * L[t.dataset.i].cost); } sum(); });
     gridNav($('#pel', m), {}); sum();
     if (canEd) $('#pret', m).onclick = () => { close(); purchaseReturn(pu, ls, after); };
-    if (canEd) $('#pesv', m).onclick = e => { const onlyNotes = ($('#pent', m).value.trim() !== (pu.notes || '')) && L.every((l, i) => l.qty === +ls[i].qty && l.cost === +ls[i].cost) && (Number($('#ped', m).value) || 0) === (+pu.discount || 0) && (Number($('#pesup', m)?.value) || pu.supplier_id) === pu.supplier_id;
-      const reason = $('#per', m).value.trim() || (onlyNotes ? 'تعديل الملحوظات' : '');
+    if (canEd) $('#pepm', m).onchange = sum;
+    if (canEd) $('#pesv', m).onclick = e => { const np = Number($('#pepd', m).value) || 0, nacc = +$('#pepm', m).value || null, payCh = np !== paid || (np > 0 && nacc !== payAcc);
+      const same = L.every((l, i) => l.qty === +ls[i].qty && l.cost === +ls[i].cost) && (Number($('#ped', m).value) || 0) === (+pu.discount || 0) && (Number($('#pesup', m)?.value) || pu.supplier_id) === pu.supplier_id;
+      const onlyPaid = payCh && same && $('#pent', m).value.trim() === (pu.notes || '');
+      if (np < 0) return toast('المدفوع مينفعش يبقى بالسالب', 'err');
+      if (np > 0 && !nacc) return toast('اختار الحساب اللي اتدفع منه', 'err');
+      const onlyNotes = !payCh && ($('#pent', m).value.trim() !== (pu.notes || '')) && L.every((l, i) => l.qty === +ls[i].qty && l.cost === +ls[i].cost) && (Number($('#ped', m).value) || 0) === (+pu.discount || 0) && (Number($('#pesup', m)?.value) || pu.supplier_id) === pu.supplier_id;
+      const reason = $('#per', m).value.trim() || (onlyNotes ? 'تعديل الملحوظات' : onlyPaid ? 'تعديل المدفوع' : '');
       if (!reason) { $('#per', m).focus(); return toast('اكتب سبب التعديل', 'err'); }
       if (L.some(l => !(l.qty > 0))) return toast('الكمية لازم تبقى أكبر من صفر', 'err');
       busy(e.currentTarget, async () => { const sid = Number($('#pesup', m)?.value) || pu.supplier_id;
         if (sid !== pu.supplier_id && !confirm(`هتنقل الفاتورة من «${byId(S.suppliers, pu.supplier_id)?.name || ''}» لـ «${byId(S.suppliers, sid)?.name || ''}»، وقيمتها هتتشال من رصيد الأول وتتحط على التاني. تمام؟`)) return;
-        const r = await q(sb.rpc('edit_purchase', { p_id: id, p: { reason, discount: Number($('#ped', m).value) || 0, supplier_id: sid, notes: $('#pent', m).value.trim(), lines: L } }));
-        toast(`اتعدلت فاتورة الشراء: ${money(r.old_total)} ← ${money(r.new_total)}${r.supplier_changed ? ' · المورد بقى ' + r.supplier : ''}`); close(); await loadRefs(); after?.(); }); };
+        if (payCh && sid !== pu.supplier_id && paid > 0) return toast('غيّر المدفوع لوحده الأول، وبعدين غيّر المورد', 'err');
+        const r = await q(sb.rpc('edit_purchase', { p_id: id, p: { reason, discount: Number($('#ped', m).value) || 0, supplier_id: sid, notes: $('#pent', m).value.trim(), lines: L, ...(payCh ? { paid: np, pay_account: nacc } : {}) } }));
+        toast(`اتعدلت فاتورة الشراء: ${money(r.old_total)} ← ${money(r.new_total)}${r.supplier_changed ? ' · المورد بقى ' + r.supplier : ''}${r.paid_changed ? ` · المدفوع ${money(r.old_paid)} ← ${money(r.paid)}` : ''}`); close(); await loadRefs(); after?.(); }); };
   });
 }
 
