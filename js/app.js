@@ -1681,7 +1681,7 @@ SCREENS.drivers = async (el) => {
   const closed = drv => closes.some(c => c.driver_id === drv);
   const T = rows.reduce((t, r) => ({ l: t.l + +r.loaded, s: t.s + +r.sold, dd: t.dd + +r.dead, r: t.r + +r.ret, m: t.m + +r.remaining }), { l: 0, s: 0, dd: 0, r: 0, m: 0 });
   const n0 = v => +v ? fmt(v) : '';
-  const tabs = [['sheet', 'ورقة التوزيع'], ['report', 'الكشف التفصيلي']];
+  const tabs = [['sheet', 'ورقة التوزيع'], ['report', 'الكشف التفصيلي'], ['hist', 'سجل الراجع والنافق']];
   const drvView = /^\d+$/.test(view) ? +view : null;
   const head = `<div class="page-header"><h2>تحميل المناديب</h2><input type="date" id="dd" value="${d}" style="width:170px"><span class="sp"></span>
       <div class="meta"><span>حمّلوا ${fmt(T.l)}</span><span>باعوا ${fmt(T.s)}</span><span class="text-danger">نافق ${fmt(T.dd)}</span><span>رجّعوا ${fmt(T.r)}</span><span class="text-warning">لسه معاهم ${fmt(T.m)}</span></div></div>
@@ -1714,6 +1714,20 @@ SCREENS.drivers = async (el) => {
           return `<tr${k === 4 ? ' style="border-bottom:2px solid #164A5B"' : ''}>${k ? '' : `<td rowspan="5" style="vertical-align:top"><b class="click" data-v="${dr.id}">${esc(dr.name)}</b><br>${closed(dr.id) ? badge('approved', 'مقفول') : badge('pending', 'مفتوح')}</td>`}<td class="${c === 'b' ? '' : 'muted'}">${t}</td>
             ${used.map(p => { const v = +R(dr.id, p.id)[f]; return `<td class="n ${c === 'b' ? (v < 0 ? 'text-danger' : v > 0 ? 'text-warning' : '') : c}">${c === 'b' ? `<b>${n0(v)}</b>` : n0(v)}</td>`; }).join('')}<td class="n"><b>${fmt(tot)}</b></td></tr>`; }).join('')).join(''), { max: false })}</div>`
       : empty('مفيش تحميل اليوم ده', 'اكتب التحميل في «ورقة التوزيع»', 'box')}</div>`;
+  } else if (view === 'hist') {
+    // كل ورقة اتكتب فيها راجع أو نافق: التاريخ والمندوب والصنف (الصافي بعد أي تعديل أو إلغاء)
+    const hf = sessionStorage.drvHF || addDays(today(), -30), ht = sessionStorage.drvHT || today();
+    const hm = await q(sb.from('driver_moves').select('biz_date,driver_id,product_id,kind,qty').in('kind', ['dead', 'return']).eq('status', 'posted').gte('biz_date', hf).lte('biz_date', ht).order('biz_date', { ascending: false }));
+    const G = new Map();
+    hm.forEach(m => { const key = m.biz_date + '|' + m.driver_id + '|' + m.product_id; const g = G.get(key) || { d: m.biz_date, drv: m.driver_id, pr: m.product_id, ret: 0, dead: 0 };
+      g[m.kind === 'dead' ? 'dead' : 'ret'] += +m.qty; G.set(key, g); });
+    const L = [...G.values()].filter(g => g.ret || g.dead).sort((a, b) => b.d.localeCompare(a.d) || pname(a.drv).localeCompare(pname(b.drv), 'ar'));
+    const tr = L.reduce((t, g) => t + g.ret, 0), td = L.reduce((t, g) => t + g.dead, 0);
+    body = `<div class="page-section"><div class="section-title">سجل الراجع والنافق <small>كل ورقة مندوب اتكتب فيها راجع أو نافق. دوس على الاسم يفتح ورقته</small></div>
+      <div class="row" style="align-items:flex-end;flex-wrap:wrap;gap:8px"><div class="form-group" style="flex:0 0 170px"><label>من</label><input type="date" id="hf" value="${hf}"></div><div class="form-group" style="flex:0 0 170px"><label>لحد</label><input type="date" id="ht" value="${ht}"></div>
+        <div class="meta" style="margin-bottom:14px"><span>الراجع ${fmt(tr)}</span><span class="text-danger">النافق ${fmt(td)}</span></div></div>
+      ${L.length ? table('<th>التاريخ</th><th>المندوب</th><th>الصنف</th><th class="n">الراجع</th><th class="n">النافق</th>', L.map(g => `<tr><td class="num">${g.d}</td><td><b class="click" data-hd="${g.d}" data-hv="${g.drv}">${esc(pname(g.drv))}</b></td><td>${esc(prod(g.pr)?.name || '')}</td><td class="n">${n0(g.ret)}</td><td class="n text-danger">${n0(g.dead)}</td></tr>`).join(''), { max: false })
+        : empty('مفيش راجع ولا نافق في المدة دي', 'اكتبهم في ورقة كل مندوب', 'box')}</div>`;
   } else if (drvView) {
     // ورقة المندوب زي الورقة الورق: المجموع، وتحته التوزيع على العملاء، وتحت خالص الراجع والنافق والباقي
     const dr = byId(S.people, drvView) || { name: '' }, mine = invs.filter(i => i.driver_id === drvView), cl = closed(drvView);
@@ -1726,7 +1740,7 @@ SCREENS.drivers = async (el) => {
     body = `<div class="page-section"><div class="section-title">ورقة توزيع ${esc(dr.name)} يوم ${d} ${cl ? badge('approved', 'مقفول') : badge('pending', 'مفتوح')}<span class="sp"></span>
         <button class="btn btn-ghost btn-sm" id="dsp">${ico('print')} طباعة</button>
         ${cl ? `<button class="btn btn-ghost btn-sm" data-reo="${drvView}">فتح التقفيل</button>` : `<button class="btn btn-primary btn-sm" id="dcalc">${ico('check')} حساب الورقة</button><button class="btn btn-success btn-sm" data-cls="${drvView}">تقفيل اليوم</button>`}</div>
-      <div class="muted" style="margin-bottom:8px">صف «المجموع» = اللي حمّله الصبح، والصفوف تحته = اللي باعه لكل عميل من الفواتير. اكتب آخر اليوم الراجع والنافق ودوس «حساب الورقة».</div>
+      <div class="muted" style="margin-bottom:8px">صف «المجموع» = اللي حمّله الصبح، والصفوف تحته = اللي باعه لكل عميل من الفواتير. الراجع والنافق بيتحفظوا لوحدهم أول ما تكتب الرقم وتسيب الخانة. <span id="dsave"></span></div>
       <div id="dsh" class="tbl-wrap" style="overflow-x:auto"><table class="tbl sheet-grid"><thead><tr>${th}</tr></thead><tbody>
         <tr class="tot"><td><b>المجموع</b></td>${birds.map(p => `<td class="n">${n0(R(drvView, p.id).loaded) || '0'}</td>`).join('')}<td></td></tr>
         ${custs.map(x => `<tr><td>${esc(cname(x.c))}</td>${birds.map(p => `<td class="n">${n0(x.q(p.id))}</td>`).join('')}<td class="muted"><small>فاتورة ${esc(x.nos)}</small></td></tr>`).join('')}
@@ -1752,7 +1766,20 @@ SCREENS.drivers = async (el) => {
       const all = $$('.sg', el), i = all.indexOf(e.target), nx = all[i + birds.length]; (nx || all[(i % birds.length) + 1])?.focus(); }); }
   const calcRem = () => birds.forEach(p => { const c = $(`[data-rem="${p.id}"]`, el); if (!c) return; const g = k => Number($(`.ds[data-f="${k}"][data-p="${p.id}"]`, el)?.value) || 0;
     const v = +R(drvView, p.id).loaded - +R(drvView, p.id).sold - g('dead') - g('ret'); c.innerHTML = v ? `<b class="${v < 0 ? 'text-danger' : 'text-warning'}">${fmt(v)}</b>` : (+R(drvView, p.id).loaded ? '<span class="text-success">0</span>' : ''); });
-  if (drvView) { calcRem(); el.addEventListener('input', e => { if (e.target.classList.contains('ds')) { S.dirty = true; calcRem(); } }); }
+  if (drvView) { calcRem(); el.addEventListener('input', e => { if (e.target.classList.contains('ds')) { S.dirty = true; calcRem(); } });
+    // حفظ تلقائي للراجع والنافق أول ما الخانة تتساب (عشان الرقم ميضيعش لو خرجت من الصفحة من غير «حساب الورقة»)
+    let chain = Promise.resolve();
+    const saveCell = pid => { const g = k => Number($(`.ds[data-f="${k}"][data-p="${pid}"]`, el)?.value) || 0, c = { product_id: pid, dead: g('dead'), ret: g('ret') };
+      const r0 = R(drvView, pid); if (c.dead === +r0.dead && c.ret === +r0.ret) return;
+      if (c.dead < 0 || c.ret < 0) return toast('مفيش أعداد بالسالب', 'err');
+      const st = $('#dsave', el); if (st) st.innerHTML = '<span class="text-warning">بيتحفظ…</span>';
+      chain = chain.then(async () => { try { await q(sb.rpc('set_driver_sheet', { p_date: d, p_driver: drvView, p: [c] }));
+        let r = rows.find(x => x.driver_id === drvView && x.product_id === pid); if (!r) rows.push(r = { driver_id: drvView, product_id: pid, loaded: 0, sold: 0, dead: 0, ret: 0, remaining: 0 });
+        r.dead = c.dead; r.ret = c.ret; r.remaining = +r.loaded - +r.sold - c.dead - c.ret;
+        S.dirty = $$('.ds', el).some(i => (Number(i.value) || 0) !== +R(drvView, +i.dataset.p)[i.dataset.f]);
+        if (st) st.innerHTML = `<b class="text-success">✓ اتحفظ ${esc(prod(pid)?.name || '')}</b>`; } catch (er) { if (st) st.innerHTML = '<b class="text-danger">محفظش، دوس «حساب الورقة»</b>'; } }); };
+    el.addEventListener('change', e => { if (e.target.classList.contains('ds')) saveCell(+e.target.dataset.p); }); }
+  if ($('#hf')) { $('#hf').onchange = e => { sessionStorage.drvHF = e.target.value; route(); }; $('#ht').onchange = e => { sessionStorage.drvHT = e.target.value; route(); }; }
   const showLeft = async () => { const v = +$('#mdrv')?.value; if ($('#mleft')) $('#mleft').textContent = v ? await driverLeftText(v, d) : ''; };
   if ($('#mdrv')) { $('#mdrv').onchange = showLeft; showLeft(); }
   const printSheet = (title, html) => printReport(title, 'يوم ' + d, '<div class="land-sheet">' + html.replace(/<input[^>]*value="([^"]*)"[^>]*>/g, '$1').replace(/<button[^>]*>.*?<\/button>/g, '').replace(/<details[^>]*>[\s\S]*<\/details>/g, '') + '</div>', { landscape: true });
@@ -1760,8 +1787,10 @@ SCREENS.drivers = async (el) => {
   $('#rpp') && ($('#rpp').onclick = () => printSheet('الكشف التفصيلي للمناديب', $('#rpt').innerHTML));
   $('#dsp') && ($('#dsp').onclick = () => printSheet('ورقة توزيع ' + pname(drvView), $('#dsh').innerHTML));
   el.onclick = async e => {
+    const hv = e.target.closest('[data-hv]');
+    if (hv) { sessionStorage.drvDate = hv.dataset.hd; sessionStorage.drvView = hv.dataset.hv; return route(); }
     const v = e.target.closest('[data-v]');
-    if (v) { if (S.dirty && view === 'sheet' && !(await ask('ورقة التوزيع', 'في أعداد اتكتبت ومتحفظتش. تسيبها؟', { ok: 'أيوه', danger: true }))) return; S.dirty = false; sessionStorage.drvView = v.dataset.v; return route(); }
+    if (v) { if (S.dirty && (view === 'sheet' || drvView) && !(await ask('ورقة التوزيع', 'في أعداد اتكتبت ومتحفظتش. تسيبها؟', { ok: 'أيوه', danger: true }))) return; S.dirty = false; sessionStorage.drvView = v.dataset.v; return route(); }
     if (e.target.closest('#shs')) return busy(e.target.closest('#shs'), async () => {
       const cells = $$('.sg:not([disabled])', el).filter(i => (Number(i.value) || 0) !== (Number(R(+i.dataset.d, +i.dataset.p).loaded) || 0))
         .map(i => ({ driver_id: +i.dataset.d, product_id: +i.dataset.p, qty: Number(i.value) || 0 }));
@@ -3860,7 +3889,7 @@ SCREENS.reports = async (el) => {
       title += ': ' + p.name;
       const mv = await q(sb.from('stock_moves').select('*').eq('product_id', p.id).order('move_date').order('id'));
       const RT = { opening: 'رصيد أول', purchase: 'شراء', sale: 'بيع', return: 'مرتجع', adjust: 'تسوية', cancel: 'إلغاء فاتورة' };
-      const invNo = new Map((mv.some(m => ['sale', 'cancel'].includes(m.ref_type)) ? await q(sb.from('invoices').select('id,invoice_no,customer_id').in('id', [...new Set(mv.filter(m => ['sale', 'cancel'].includes(m.ref_type)).map(m => m.ref_id))])) : []).map(i => [i.id, i]));
+      const invNo = new Map((mv.some(m => ['sale', 'cancel'].includes(m.ref_type) && m.ref_id != null) ? await q(sb.from('invoices').select('id,invoice_no,customer_id').in('id', [...new Set(mv.filter(m => ['sale', 'cancel'].includes(m.ref_type) && m.ref_id != null).map(m => m.ref_id))])) : []).map(i => [i.id, i]));
       let bal = mv.filter(m => m.move_date < a).reduce((x, m) => x + Number(m.qty), 0); const rs = mv.filter(m => m.move_date >= a && m.move_date <= b);
       let tin = 0, tout = 0;
       // ملخص الصنف خلال الفترة: إجمالي الشراء والبيع وعددهم (15/12)
