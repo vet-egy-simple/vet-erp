@@ -737,6 +737,22 @@ function showShortcuts() {
 const custLabel = c => c.name + (c.phone ? ' | ' + c.phone : '');
 const customerOptions = () => S.customers.filter(c => c.active).map(c => `<option value="${esc(custLabel(c))}">`).join('');
 const findCustomer = v => { v = (v || '').trim(); return S.customers.find(c => custLabel(c) === v) || S.customers.find(c => c.name === v) || S.customers.find(c => c.phone && c.phone === v); };
+// البيع لمورد والشراء من عميل (19/12): نفس الشخص بيتربط عميل ↔ مورد (customers.supplier_id، من 007)،
+// والأرصدة وكشف الحساب بيحسبوه بالصافي، فالبيع له بينزل من اللي علينا له، والشراء منه بينزل من اللي عليه.
+// لو مالوش وش تاني بيتعمل تلقائي بنفس الاسم والتليفون (أو بيتربط بنفس الاسم لو موجود ومش مربوط).
+async function asCustomer(s) {
+  let c = S.customers.find(x => x.supplier_id === s.id); if (c) return c;
+  c = S.customers.find(x => !x.supplier_id && x.name.trim() === s.name.trim());
+  if (c) { await q(sb.from('customers').update({ supplier_id: s.id }).eq('id', c.id)); c.supplier_id = s.id; return c; }
+  c = (await q(sb.from('customers').insert({ name: s.name, phone: s.phone || null, supplier_id: s.id }).select('*')))[0];
+  S.customers.push(c); toast(`«${s.name}» اتضاف كعميل ومربوط بحسابه كمورد`); return c;
+}
+async function asSupplier(c) {
+  if (c.supplier_id) { const s = byId(S.suppliers || [], c.supplier_id); if (s) return s; }
+  let s = (S.suppliers || []).find(x => x.name.trim() === c.name.trim() && !S.customers.some(y => y.supplier_id === x.id));
+  if (!s) { s = (await q(sb.from('suppliers').insert({ name: c.name, phone: c.phone || null }).select('*')))[0]; (S.suppliers ||= []).push(s); toast(`«${c.name}» اتضاف كمورد ومربوط بحسابه كعميل`); }
+  await q(sb.from('customers').update({ supplier_id: s.id }).eq('id', c.id)); c.supplier_id = s.id; return s;
+}
 const peopleOptions = (kind, sel) => `<option value="">—</option>` + S.people.filter(p => p.kind === kind && p.active)
   .map(p => `<option value="${p.id}" ${p.id === sel ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
 const productOptions = () => S.products.filter(p => p.active).map(p => `<option value="${esc(p.name)}">`).join('');
@@ -818,7 +834,11 @@ async function balanceOf(customerId) {
   if (!navigator.onLine) return local();
   const r = await sb.from('v_customer_balance').select('balance').eq('customer_id', customerId).maybeSingle();
   if (r.error && isNetErr(r.error)) return local();
-  return r.data ? Number(r.data.balance) : null;
+  if (!r.data) return null;
+  // عميل ومورد في نفس الوقت: الرصيد بالصافي (عليه لينا − علينا له)
+  const sid = byId(S.customers, customerId)?.supplier_id;
+  if (sid) { const x = await sb.from('v_supplier_balance').select('balance').eq('supplier_id', sid).maybeSingle(); if (x.data) return Number(r.data.balance) - Number(x.data.balance); }
+  return Number(r.data.balance);
 }
 
 // ---------- إشعار استلام / صرف نقدية (طباعة) ----------
@@ -2470,8 +2490,11 @@ SCREENS.approve = async (el) => {
   drop.ondragleave = () => drop.classList.remove('over');
   drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); const [t, id] = e.dataTransfer.getData('text').split(':'); if (t && t !== 'back') take(t, +id); };
   $('#ec').onchange = e => { const c = findCustomer(e.target.value); if (c?.id === E.customer_id && c) return; E.customer_id = c?.id || null; if (!c && e.target.value) toast('العميل مش موجود، ضيفه من البيانات الأساسية الأول', 'err'); loadBal(); loadLast(); };
-  picker($('#ec'), { items: () => S.customers.filter(c => c.active), text: c => c.name + ' ' + (c.phone || '') + ' ' + (c.address || ''), label: c => c.name, sub: c => esc([c.phone, c.address].filter(Boolean).join(' · ')),
-    onPick: c => { $('#ec').value = custLabel(c); E.customer_id = c.id; loadBal(); loadLast(); $('#ep').focus(); if (c.price_mode && c.price_mode !== E.price_mode) { setModeA(c.price_mode); toast(`العميل ده بـ«${PMSHORT[c.price_mode]}»`, 'warn'); } } });
+  // العملاء + الموردين اللي مش مربوطين بعميل (البيع لمورد بينزل من حسابه)
+  picker($('#ec'), { items: () => [...S.customers.filter(c => c.active), ...(S.suppliers || []).filter(x => x.active && !S.customers.some(c => c.supplier_id === x.id)).map(x => ({ ...x, _s: true }))],
+    text: c => c.name + ' ' + (c.phone || '') + ' ' + (c.address || ''), label: c => c.name, sub: c => (c._s ? '<b>مورد</b> · البيع ينزل من حسابه' : (c.supplier_id ? '<b>عميل ومورد</b> · ' : '')) + esc([c.phone, c.address].filter(Boolean).join(' · ')),
+    onPick: async c => { if (c._s) { try { c = await asCustomer(byId(S.suppliers, c.id)); } catch (e) { return toast('مقدرتش أربط المورد كعميل: ' + (e.message || ''), 'err'); } }
+      $('#ec').value = custLabel(c); E.customer_id = c.id; loadBal(); loadLast(); $('#ep').focus(); if (c.price_mode && c.price_mode !== E.price_mode) { setModeA(c.price_mode); toast(`العميل ده بـ«${PMSHORT[c.price_mode]}»`, 'warn'); } } });
   const setModeA = async m => { try { SPA = await spMap(m); } catch (e) { $('#epmd').value = E.price_mode; return toast('مقدرتش أحسب الأسعار الخاصة: ' + (e.message || ''), 'err'); }
     E.price_mode = m; E.lines.filter(l => !isBird(l)).forEach(l => { const p = prod(l.product_id); if (p) l.price = priceFor(p); }); drawE(); };
   $('#epmd').onchange = e => setModeA(e.target.value);
@@ -2587,7 +2610,7 @@ SCREENS.purchase = async (el) => {
   const soon = addDays(today(), 90);
   el.innerHTML = `<div class="page-header purchase-head"><h2>${ico('cart')} فاتورة شراء</h2><span class="sp"></span><a class="btn btn-ghost btn-sm" href="#balances">أرصدة الموردين</a></div>
     <div class="page-section"><div class="row">
-    <div class="form-group" style="flex:2"><label class="req">المورد</label><select id="su"><option value="">— اختار المورد —</option>${S.suppliers.filter(s => s.active).map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join('')}</select></div>
+    <div class="form-group" style="flex:2"><label class="req">المورد</label><select id="su" data-search><option value="">— اختار المورد —</option><optgroup label="مورد">${S.suppliers.filter(s => s.active).map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join('')}</optgroup><optgroup label="عميل · الشراء ينزل من حسابه">${S.customers.filter(c => c.active && !c.supplier_id).map(c => `<option value="c${c.id}">${esc(c.name)}</option>`).join('')}</optgroup></select></div>
     <div class="form-group"><label>رقم فاتورة المورد</label><input id="sn"></div><div class="form-group"><label>التاريخ</label><input type="date" id="sd" value="${today()}"></div></div>
     <div id="pdraft"></div><div class="muted" style="margin:4px 0 6px;font-size:12px">اكتب جزء من اسم الصنف واختار بـ Enter. Enter بيمشي للخانة اللي بعدها، والأسهم بتتحرك بين الخانات زي الإكسل، وآخر سطر بيزوّد سطر جديد لوحده.</div>
     ${table('<th>م</th><th>الصنف</th><th>الكمية</th><th>سعر الجملة</th><th>الصلاحية (شهر/سنة)</th><th>التشغيلة</th><th class="n">الإجمالي</th>', '', { max: false })}
@@ -2657,7 +2680,9 @@ SCREENS.purchase = async (el) => {
     const expd = rs.filter(x => x.expiry && x.expiry + '-28' < today());
     if (expd.length && !(await ask('صلاحية منتهية', `في ${expd.length} صنف صلاحيته منتهية. تكمل برضه؟`, { ok: 'كمل', danger: true }))) return;
     await busy(e.currentTarget, async () => {
-      const id = await q(sb.rpc('post_purchase', { p: { supplier_id: +$('#su').value, supplier_invoice_no: $('#sn').value, purchase_date: $('#sd').value, discount: Number($('#pdisc').value) || 0, paid: Number($('#ppd').value) || 0, pay_account: +$('#ppm').value || null,
+      // شراء من عميل: بيتربط بمورد بنفس الاسم (أو يتعمل)، والشراء ينزل من اللي عليه
+      const sv = $('#su').value, suId = sv.startsWith('c') ? (await asSupplier(byId(S.customers, +sv.slice(1)))).id : +sv;
+      const id = await q(sb.rpc('post_purchase', { p: { supplier_id: suId, supplier_invoice_no: $('#sn').value, purchase_date: $('#sd').value, discount: Number($('#pdisc').value) || 0, paid: Number($('#ppd').value) || 0, pay_account: +$('#ppm').value || null,
         lines: rs.map(x => ({ product_id: x.p.id, qty: x.qty, cost: x.cost, expiry: x.expiry, batch: x.batch })) } }));
       toast(`اتحفظت فاتورة الشراء #${id}`); localStorage.removeItem(PK); await loadRefs(); SCREENS.purchase(el);
     });
