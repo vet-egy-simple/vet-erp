@@ -751,11 +751,16 @@ const findCustomer = v => { v = (v || '').trim(); return S.customers.find(c => c
 // والأرصدة وكشف الحساب بيحسبوه بالصافي، فالبيع له بينزل من اللي علينا له، والشراء منه بينزل من اللي عليه.
 // لو مالوش وش تاني بيتعمل تلقائي بنفس الاسم والتليفون (أو بيتربط بنفس الاسم لو موجود ومش مربوط).
 async function asCustomer(s) {
-  let c = S.customers.find(x => x.supplier_id === s.id); if (c) return c;
-  c = S.customers.find(x => !x.supplier_id && x.name.trim() === s.name.trim());
-  if (c) { await q(sb.from('customers').update({ supplier_id: s.id }).eq('id', c.id)); c.supplier_id = s.id; return c; }
-  c = (await q(sb.from('customers').insert({ name: s.name, phone: s.phone || null, supplier_id: s.id }).select('*')))[0];
-  S.customers.push(c); toast(`«${s.name}» اتضاف كعميل ومربوط بحسابه كمورد`); return c;
+  // القايمة اللي في الصفحة ممكن تكون قديمة (عميل اتربط من تاب أو جهاز تاني بعد ما الصفحة اتفتحت)، فبندور في قاعدة البيانات الأول
+  const keep = c => { const o = byId(S.customers, c.id); if (o) { Object.assign(o, c); return o; } S.customers.push(c); return c; };
+  const linked = async () => { const { data } = await sb.from('customers').select('*').eq('supplier_id', s.id).limit(1); return data?.[0] && keep(data[0]); };
+  let c = S.customers.find(x => x.supplier_id === s.id) || await linked(); if (c) return c;
+  const { data: same } = await sb.from('customers').select('*').is('supplier_id', null).eq('name', s.name.trim()).limit(1);
+  c = same?.[0] ? keep(same[0]) : S.customers.find(x => !x.supplier_id && x.name.trim() === s.name.trim());
+  if (c) { await q(sb.from('customers').update({ supplier_id: s.id }).eq('id', c.id).is('supplier_id', null)); c.supplier_id = s.id; return c; }
+  const { data, error } = await sb.from('customers').insert({ name: s.name, phone: s.phone || null, supplier_id: s.id }).select('*');
+  if (error) { if (/duplicate key|unique/i.test(error.message || '') && (c = await linked())) return c; throw error; }
+  c = keep(data[0]); toast(`«${s.name}» اتضاف كعميل ومربوط بحسابه كمورد`); return c;
 }
 async function asSupplier(c) {
   if (c.supplier_id) { const s = byId(S.suppliers || [], c.supplier_id); if (s) return s; }
