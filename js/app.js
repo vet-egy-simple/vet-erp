@@ -2373,17 +2373,25 @@ async function editWarehouseInvoice(id) {
 
 // مراجعة فواتير يوم واحدة واحدة: ← → للتنقل، وتعديل المدفوع على كل فاتورة (من دفتر النقدية)
 async function reviewInvoices({ date = today(), driver = '', startId = null, onDone } = {}) {
-  let qq = sb.from('invoices').select('id').eq('biz_date', date).neq('status', 'cancelled').order('id'); if (driver) qq = qq.eq('driver_id', +driver);
-  const ids = (await q(qq)).map(r => r.id);
-  if (!ids.length) return toast('مفيش فواتير في اليوم ده', 'warn');
-  let i = Math.max(0, startId ? ids.indexOf(startId) : 0), changed = false;
-  modal({ wide: true, title: `مراجعة فواتير يوم ${date}${driver ? ' · ' + esc(pname(+driver)) : ''}`, body: '<div id="rvb"></div>',
+  let ids = [], names = [], i = 0, changed = false;
+  const load = async () => { let qq = sb.from('invoices').select('id,customer_id,customer_text,invoice_no').eq('biz_date', date).neq('status', 'cancelled').order('id'); if (driver) qq = qq.eq('driver_id', +driver);
+    const rs = await q(qq); await ensureCustomers(rs.map(r => r.customer_id)); ids = rs.map(r => r.id); names = rs.map(r => `${r.invoice_no || '#' + r.id} · ${icname(r)}`); };
+  await load();
+  i = Math.max(0, startId ? ids.indexOf(startId) : 0);
+  modal({ wide: true, title: `مراجعة فواتير اليوم${driver ? ' · ' + esc(pname(+driver)) : ''}`, body: `<div class="row" style="align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:8px"><button class="btn btn-ghost btn-sm" id="rvdp" title="اليوم اللي قبله">→</button><input type="date" id="rvd" value="${date}" style="width:160px"><button class="btn btn-ghost btn-sm" id="rvdn" title="اليوم اللي بعده">←</button><select id="rvj" style="flex:1;min-width:180px" title="روح لفاتورة"></select></div><div id="rvb"></div>`,
     foot: `<button class="btn btn-secondary" id="rvp" title="اللي قبلها (→ أو PageUp)">→ اللي قبلها</button><span id="rvn" class="muted" style="flex:1;text-align:center"></span><button class="btn btn-secondary" id="rvx" title="اللي بعدها (← أو PageDown)">اللي بعدها ←</button>` },
   (m, close) => {
     const bg = m.parentElement, b = $('#rvb', m);
     const obs = new MutationObserver(() => { if (!bg.isConnected) { obs.disconnect(); document.removeEventListener('keydown', key, true); if (changed) onDone?.(); } }); obs.observe(document.body, { childList: true });
+    const fillJ = () => { $('#rvj', m).innerHTML = ids.length ? names.map((n, k) => `<option value="${k}">${k + 1}. ${esc(n)}</option>`).join('') : '<option>—</option>'; };
+    const setDay = async d => { if (!d) return; date = d; $('#rvd', m).value = d; b.innerHTML = empty('بيحمّل...'); await load(); i = 0; fillJ(); show(); };
+    $('#rvd', m).onchange = e => setDay(e.target.value);
+    $('#rvdp', m).onclick = () => setDay(addDays(date, -1)); $('#rvdn', m).onclick = () => setDay(addDays(date, 1));
+    $('#rvj', m).onchange = e => { i = +e.target.value; show(); };
+    fillJ();
     const show = async () => {
-      $('#rvn', m).textContent = `فاتورة ${i + 1} من ${ids.length}`; $('#rvp', m).disabled = i === 0; $('#rvx', m).disabled = i === ids.length - 1;
+      if (!ids.length) { $('#rvn', m).textContent = ''; $('#rvp', m).disabled = $('#rvx', m).disabled = true; b.innerHTML = empty(`مفيش فواتير يوم ${date}`); return; }
+      $('#rvn', m).textContent = `فاتورة ${i + 1} من ${ids.length}`; $('#rvp', m).disabled = i === 0; $('#rvx', m).disabled = i === ids.length - 1; $('#rvj', m).value = i;
       b.innerHTML = empty('بيحمّل...');
       const [x] = await fetchInvoices([ids[i]]); if (!x) return;
       const cur = ids[i], inv = x.inv, disc = Number(inv.discount || 0), sub = linesTotal(x.lines), t = sub - disc, rem = t - x.paid;
