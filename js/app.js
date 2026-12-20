@@ -1061,7 +1061,7 @@ SCREENS.invoice = async (el) => {
   if (draft?.cph) $('#cph').value = draft.cph;
   if (draft?.cad) $('#cad').value = draft.cad;
   let pm = draft?.pm || '', SP = null;
-  const wPrice = p => { if (!pm) return Number(p.sale_price); const s = SP?.get(p.id); return s ? (pm === 'qebli' ? s.print : s.price) : Number(p.sale_price); };
+  const wPrice = p => { if (!pm || isBird(p)) return Number(p.sale_price); const s = SP?.get(p.id); return s ? (pm === 'qebli' ? s.print : s.price) : Number(p.sale_price); };
   const persist = () => { localStorage[DK] = JSON.stringify({ editId, pm, cart, customer: $('#cu').value, cph: $('#cph').value, cad: $('#cad').value, discount: $('#disc').value, notes: $('#notes').value }); S.dirty = cart.length > 0; };
   const list = () => {
     const t = term.toLowerCase();
@@ -1088,7 +1088,7 @@ SCREENS.invoice = async (el) => {
   };
   const totals = () => {
     const sub = linesTotal(cart);
-    const miss = pm ? cart.filter(l => SP?.get(l.product_id)?.miss).length : 0;
+    const miss = pm ? cart.filter(l => !isBird(prod(l.product_id)) && SP?.get(l.product_id)?.miss).length : 0;
     $('#pmw').innerHTML = pm ? `<div class="alert ${miss ? 'alert-danger' : 'alert-info'}" style="margin-top:6px">${esc(PMODES[pm])}${pm === 'qebli' ? ' (الأسعار اللي قدامك هي اللي هتتطبع)' : ''}${miss ? `<br>⚠ ${miss} صنف ناقصه سعر: كلّم عبدالفتاح` : ''}</div>` : '';
     $('#sub').textContent = money(sub);
     $('#net').textContent = money(sub - Number($('#disc').value || 0)) + ' ج';
@@ -1104,7 +1104,7 @@ SCREENS.invoice = async (el) => {
   const add = p => {
     const ex = cart.findIndex(l => l.product_id === p.id);
     if (ex >= 0) { cart[ex].qty++; sel = ex; } else { cart.push({ product_id: p.id, qty: 1, price: wPrice(p) }); sel = cart.length - 1; }
-    if (pm && SP?.get(p.id)?.miss) toast(`${p.name}: ناقص ${SP.get(p.id).miss}، كلّم عبدالفتاح`, 'warn');
+    if (pm && !isBird(p) && SP?.get(p.id)?.miss) toast(`${p.name}: ناقص ${SP.get(p.id).miss}، كلّم عبدالفتاح`, 'warn');
     if ((S.stock.get(p.id)?.available ?? 0) <= 0) toast(`${p.name}: مفيش كمية متاحة في المخزون`, 'warn');
     draw();
   };
@@ -1145,10 +1145,10 @@ SCREENS.invoice = async (el) => {
     if (noPrice.length) return toast(`اكتب سعر: ${noPrice.map(l => prod(l.product_id).name).join('، ')}`, 'err');
     const over = cart.filter(l => l.qty > (S.stock.get(l.product_id)?.available ?? 0));
     if (over.length && !(await ask('الكمية أكبر من المتاح', `في ${over.length} صنف الكمية المطلوبة أكبر من المتاح في المخزون: ${over.map(l => esc(prod(l.product_id).name)).join('، ')}. تكمل برضه؟`, { ok: 'كمل' }))) return;
-    const miss = pm ? cart.filter(l => SP?.get(l.product_id)?.miss) : [];
+    const miss = pm ? cart.filter(l => !isBird(prod(l.product_id)) && SP?.get(l.product_id)?.miss) : [];
     if (miss.length && !(await ask('أصناف ناقصها سعر', `${miss.map(l => esc(prod(l.product_id).name) + ' (ناقص ' + esc(SP.get(l.product_id).miss) + ')').join('، ')}<br>كلّم عبدالفتاح الأول. تحفظ برضه بسعر البيع العادي للأصناف دي؟`, { ok: 'احفظ برضه' }))) return;
     const c = findCustomer(cv);
-    const p = { price_mode: pm || null, lines: cart.map(l => ({ product_id: l.product_id, qty: l.qty, price: pm && SP?.get(l.product_id) ? SP.get(l.product_id).price : l.price })), discount: Number($('#disc').value || 0), notes: $('#notes').value };
+    const p = { price_mode: pm || null, lines: cart.map(l => ({ product_id: l.product_id, qty: l.qty, price: pm && !isBird(prod(l.product_id)) && SP?.get(l.product_id) ? SP.get(l.product_id).price : l.price })), discount: Number($('#disc').value || 0), notes: $('#notes').value };
     if (c) p.customer_id = c.id; else p.customer = { name: cv.split(' | ')[0], phone: $('#cph').value, address: $('#cad').value, rep_id: $('#crep').value || null };
     await busy(btn, async () => {
       let newId = null;
@@ -2451,7 +2451,7 @@ SCREENS.approve = async (el) => {
   const showDay = () => { const i = $('#edt'), l = $('#edtl'); if (!i) return; i.value = invDay(); const past = invDay() !== today();
     i.style.borderColor = past ? 'var(--danger, #c0392b)' : ''; i.style.fontWeight = past ? '700' : ''; l.className = past ? 'text-danger' : 'muted'; l.textContent = past ? (invDay() === addDays(today(), -1) ? 'امبارح' : 'يوم فات') + ': هتدخل في حسابات اليوم ده' : ''; };
   let SPA = null; // أسعار النوع الخاص المختار (045)
-  const priceFor = p => E.price_mode && SPA?.get(p?.id) ? SPA.get(p.id).price : Number(E.sale_type === 'قطاعي' && Number(p?.retail_price) > 0 ? p.retail_price : p?.sale_price || 0);
+  const priceFor = p => E.price_mode && !['طيور', 'كتاكيت'].includes(p?.kind) && SPA?.get(p?.id) ? SPA.get(p.id).price : Number(E.sale_type === 'قطاعي' && Number(p?.retail_price) > 0 ? p.retail_price : p?.sale_price || 0);
   let tab = 'inv', bal = null;
   const used = () => new Set([E.id, ...E.merge_ids].filter(Boolean));
   // المحاسبين: من «السواقين والمناديب والمحاسبين» + يوزرات المحاسبين، واليوزر الحالي لو محاسب
@@ -2598,7 +2598,7 @@ SCREENS.approve = async (el) => {
     const al = [];
     if (E.merge_ids.length) al.push(`اتسحب فيها فواتير: ${E.merge_ids.map(x => '#' + x).join(' ')}`);
     if (E.booking_ids.length) al.push(`حجوزات: ${E.booking_ids.length}`);
-    if (E.price_mode) { const ms = E.lines.filter(l => SPA?.get(l.product_id)?.miss).length; al.push(`${esc(PMODES[E.price_mode])}: الأسعار أوتوماتيك${E.price_mode === 'qebli' ? '، وفي الحسابات الشراء + 50% من الهامش' : ''}${ms ? ` · <b class="text-danger">⚠ ${ms} صنف ناقصه سعر</b>` : ''}`); }
+    if (E.price_mode) { const ms = E.lines.filter(l => !isBird(l) && SPA?.get(l.product_id)?.miss).length; al.push(`${esc(PMODES[E.price_mode])}: الأسعار أوتوماتيك${E.price_mode === 'qebli' ? '، وفي الحسابات الشراء + 50% من الهامش' : ''}${ms ? ` · <b class="text-danger">⚠ ${ms} صنف ناقصه سعر</b>` : ''}`); }
     const ft = !E.customer_id && [base, ...E.merge_ids.map(m => invs.find(i => i.id === m))].find(x => x?.customer_text);
     const notesW = [base, ...E.merge_ids.map(m => invs.find(i => i.id === m))].filter(x => x?.notes).map(x => esc(x.notes));
     const taken = [E.id, ...E.merge_ids].filter(Boolean);
@@ -2816,7 +2816,7 @@ SCREENS.approve = async (el) => {
       if (dc.length) return toast(`يوم ${d} اتقفل من «تقفيل اليوم». افتحه الأول من تحميل المناديب ← تقفيل اليوم، وبعدين اعتمد الفاتورة`, 'err');
       if (drc.length) return toast(`يوم ${d} للمندوب ${pname(E.driver_id)} اتقفل. افتحه الأول وبعدين اعتمد الفاتورة`, 'err'); } catch { }
     const low = E.price_mode ? [] : E.lines.filter(l => l.price < Number(prod(l.product_id)?.sale_price || 0));
-    const miss = E.price_mode ? E.lines.filter(l => SPA?.get(l.product_id)?.miss) : [];
+    const miss = E.price_mode ? E.lines.filter(l => !isBird(l) && SPA?.get(l.product_id)?.miss) : [];
     if (miss.length && !(await ask('أصناف ناقصها سعر', `${miss.map(l => esc(prod(l.product_id)?.name) + ' (ناقص ' + esc(SPA.get(l.product_id).miss) + ')').join('، ')}<br>هتتحسب بسعر البيع العادي. تكمل؟`, { ok: 'كمل' }))) return;
     const net = linesTotal(E.lines) - E.discount;
     const W = await smartWarnings(net);
