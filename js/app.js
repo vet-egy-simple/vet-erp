@@ -2634,7 +2634,17 @@ SCREENS.approve = async (el) => {
         W.unshift(dup ? `<b>ممكن تكون مكررة:</b> فيه فاتورة رقم ${dup.invoice_no || dup.id} لنفس العميل النهارده بنفس المبلغ` : `العميل ده ليه ${ts.length} فاتورة معتمدة النهارده قبل كده`); } } catch { }
     return W;
   }
+  // ضغطة واحدة بس: الزرارين (وF8/F9) بيتقفلوا من أول ضغطة لحد ما الاعتماد يخلص أو يتلغي
+  let approving = false;
   const approve = async (printIt, btn) => {
+    if (approving) return;
+    approving = true;
+    const bs = ['#eok', '#eok2'].map(s => $(s)).filter(Boolean), old = bs.map(b => b.innerHTML);
+    bs.forEach(b => { b.disabled = true; }); btn.innerHTML = 'جاري الاعتماد…';
+    try { await approveOnce(printIt, btn); }
+    finally { approving = false; bs.forEach((b, i) => { if (b.isConnected) { b.disabled = false; b.innerHTML = old[i]; } }); }
+  };
+  const approveOnce = async (printIt, btn) => {
     if (!E.customer_id) { $('#ec').focus(); return toast('اختار العميل', 'err'); }
     if (!$('#ea').value) { $('#ea').focus(); return toast(accts.length ? 'اختار اسم المحاسب الشغال من القايمة' : 'مفيش محاسبين متسجلين: المدير يضيفهم من البيانات الأساسية ← السواقين والمناديب والمحاسبين (النوع: محاسب)', 'err'); }
     if (!E.lines.length && E.held.length) return toast('كل الأصناف اتفككت والفاتورة فاضية: رجّع صنف للفاتورة أو رجّعها لأمين المخزن', 'err');
@@ -2661,6 +2671,8 @@ SCREENS.approve = async (el) => {
       }
       const r = q1.data;
       toast(`اتعتمدت فاتورة رقم ${r.invoice_no}`); S.dirty = false; localStorage.removeItem(DK);
+      // امسح الفاتورة من الشاشة فورًا عشان محدش يعتمدها تاني وهي لسه ظاهرة
+      el.innerHTML = `<div class="loading">✓ اتعتمدت فاتورة رقم ${r.invoice_no}… جاري تجهيز فاتورة جديدة</div>`;
       await loadRefs();
       if (printIt) { const [x] = await fetchInvoices([r.id]); x.prevBalance = prev; printInvoices([x]); }
       SCREENS.approve(el); indicators();
