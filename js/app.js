@@ -1740,7 +1740,7 @@ SCREENS.drivers = async (el) => {
     body = `<div class="page-section"><div class="section-title">ورقة توزيع ${esc(dr.name)} يوم ${d} ${cl ? badge('approved', 'مقفول') : badge('pending', 'مفتوح')}<span class="sp"></span>
         <button class="btn btn-ghost btn-sm" id="dsp">${ico('print')} طباعة</button>
         ${cl ? `<button class="btn btn-ghost btn-sm" data-reo="${drvView}">فتح التقفيل</button>` : `<button class="btn btn-primary btn-sm" id="dcalc">${ico('check')} حساب الورقة</button><button class="btn btn-success btn-sm" data-cls="${drvView}">تقفيل اليوم</button>`}</div>
-      <div class="muted" style="margin-bottom:8px">صف «المجموع» = اللي حمّله الصبح، والصفوف تحته = اللي باعه لكل عميل من الفواتير. الراجع والنافق بيتحفظوا لوحدهم أول ما تكتب الرقم وتسيب الخانة. <span id="dsave"></span></div>
+      <div class="muted" style="margin-bottom:8px">صف «المجموع» = اللي حمّله الصبح، والصفوف تحته = اللي باعه لكل عميل من الفواتير. الراجع والنافق بيتحفظوا لوحدهم أول ما تكتب الرقم وتسيب الخانة. <span id="dsave"></span>${cl ? '<br><b class="text-danger">اليوم ده مقفول، فخانات الراجع والنافق مقفولة. علشان تكتبهم دوس «فتح التقفيل»، اكتبهم، وبعدين قفّل تاني.</b>' : ''}</div>
       <div id="dsh" class="tbl-wrap" style="overflow-x:auto"><table class="tbl sheet-grid"><thead><tr>${th}</tr></thead><tbody>
         <tr class="tot"><td><b>المجموع</b></td>${birds.map(p => `<td class="n">${n0(R(drvView, p.id).loaded) || '0'}</td>`).join('')}<td></td></tr>
         ${custs.map(x => `<tr><td>${esc(cname(x.c))}</td>${birds.map(p => `<td class="n">${n0(x.q(p.id))}</td>`).join('')}<td class="muted"><small>فاتورة ${esc(x.nos)}</small></td></tr>`).join('')}
@@ -1821,6 +1821,15 @@ SCREENS.drivers = async (el) => {
     if (cx) { const r = await ask('إلغاء الحركة', 'اكتب السبب (هيتسجل باسمك):', { ok: 'إلغاء الحركة', danger: true, input: 'السبب' }); if (!r) return;
       await q(sb.rpc('cancel_driver_move', { p_id: +cx.dataset.cxm, p_reason: r })); toast('اتلغت الحركة'); return route(); }
     const cls = e.target.closest('[data-cls]');
+    if (cls && drvView === +cls.dataset.cls) {
+      // قبل التقفيل: احفظ أي راجع/نافق مكتوب في الورقة ولسه متحفظش (كان بيضيع لو دوست «تقفيل» على طول)
+      const pend = birds.map(p => { const g = k => Number($(`.ds[data-f="${k}"][data-p="${p.id}"]`, el)?.value) || 0; return { product_id: p.id, dead: g('dead'), ret: g('ret') }; })
+        .filter(c => c.dead !== +R(drvView, c.product_id).dead || c.ret !== +R(drvView, c.product_id).ret);
+      if (pend.some(c => c.dead < 0 || c.ret < 0)) return toast('مفيش أعداد بالسالب', 'err');
+      if (pend.length) { await q(sb.rpc('set_driver_sheet', { p_date: d, p_driver: drvView, p: pend }));
+        pend.forEach(c => { let r = rows.find(x => x.driver_id === drvView && x.product_id === c.product_id); if (!r) rows.push(r = { driver_id: drvView, product_id: c.product_id, loaded: 0, sold: 0, dead: 0, ret: 0, remaining: 0 });
+          r.dead = c.dead; r.ret = c.ret; r.remaining = +r.loaded - +r.sold - c.dead - c.ret; });
+        S.dirty = false; toast('اتحفظ الراجع والنافق'); } }
     if (cls) { const id = +cls.dataset.cls, sh = rows.filter(r => r.driver_id === id && +r.remaining);
       const r = await ask('تقفيل يوم ' + pname(id), sh.length ? `لسه معاه: ${sh.map(x => `<b>${esc(prod(x.product_id)?.name)} ${fmt(x.remaining)}</b>`).join('، ')}<br>لو قفلت دلوقتي ده هيتسجل <b class="text-danger">عجز</b> ويتخصم من المخزون. لو رجّعهم سجّل «رجوع للشركة» الأول.<br>اكتب ملاحظة التقفيل:` : 'الحساب مظبوط (مفيش باقي). اكتب ملاحظة لو حابب:', { ok: 'تقفيل', danger: !!sh.length, input: 'ملاحظة' });
       if (!r) return; await q(sb.rpc('close_driver_day', { p_date: d, p_driver: id, p_notes: r })); toast('اتقفل يوم ' + pname(id)); return route(); }
