@@ -1721,13 +1721,22 @@ SCREENS.drivers = async (el) => {
     const G = new Map();
     hm.forEach(m => { const key = m.biz_date + '|' + m.driver_id + '|' + m.product_id; const g = G.get(key) || { d: m.biz_date, drv: m.driver_id, pr: m.product_id, ret: 0, dead: 0 };
       g[m.kind === 'dead' ? 'dead' : 'ret'] += +m.qty; G.set(key, g); });
-    const L = [...G.values()].filter(g => g.ret || g.dead).sort((a, b) => b.d.localeCompare(a.d) || pname(a.drv).localeCompare(pname(b.drv), 'ar'));
+    const hdrv = +(sessionStorage.drvHD || 0);
+    const L = [...G.values()].filter(g => (g.ret || g.dead) && (!hdrv || g.drv === hdrv)).sort((a, b) => b.d.localeCompare(a.d) || pname(a.drv).localeCompare(pname(b.drv), 'ar'));
     const tr = L.reduce((t, g) => t + g.ret, 0), td = L.reduce((t, g) => t + g.dead, 0);
-    body = `<div class="page-section"><div class="section-title">سجل الراجع والنافق <small>كل ورقة مندوب اتكتب فيها راجع أو نافق. دوس على الاسم يفتح ورقته</small></div>
+    // إجمالي كل صنف في المدة (وللمندوب المختار)، بترتيب أصناف الورقة
+    const P = new Map(); L.forEach(g => { const x = P.get(g.pr) || { pr: g.pr, ret: 0, dead: 0, days: new Set() }; x.ret += g.ret; x.dead += g.dead; x.days.add(g.d + '|' + g.drv); P.set(g.pr, x); });
+    const ord = birds.map(b => b.id), PS = [...P.values()].sort((a, b) => ((ord.indexOf(a.pr) + 1) || 999) - ((ord.indexOf(b.pr) + 1) || 999));
+    const hdrs = [...new Set([...G.values()].map(g => g.drv))].sort((a, b) => pname(a).localeCompare(pname(b), 'ar'));
+    body = `<div class="page-section"><div class="section-title">سجل الراجع والنافق <small>إجمالي كل صنف في المدة، وتحته التفصيل لكل ورقة. دوس على اسم المندوب يفتح ورقته</small><span class="sp"></span><button class="btn btn-ghost btn-sm" id="hpp">${ico('print')} طباعة</button></div>
       <div class="row" style="align-items:flex-end;flex-wrap:wrap;gap:8px"><div class="form-group" style="flex:0 0 170px"><label>من</label><input type="date" id="hf" value="${hf}"></div><div class="form-group" style="flex:0 0 170px"><label>لحد</label><input type="date" id="ht" value="${ht}"></div>
-        <div class="meta" style="margin-bottom:14px"><span>الراجع ${fmt(tr)}</span><span class="text-danger">النافق ${fmt(td)}</span></div></div>
-      ${L.length ? table('<th>التاريخ</th><th>المندوب</th><th>الصنف</th><th class="n">الراجع</th><th class="n">النافق</th>', L.map(g => `<tr><td class="num">${g.d}</td><td><b class="click" data-hd="${g.d}" data-hv="${g.drv}">${esc(pname(g.drv))}</b></td><td>${esc(prod(g.pr)?.name || '')}</td><td class="n">${n0(g.ret)}</td><td class="n text-danger">${n0(g.dead)}</td></tr>`).join(''), { max: false })
-        : empty('مفيش راجع ولا نافق في المدة دي', 'اكتبهم في ورقة كل مندوب', 'box')}</div>`;
+        <div class="form-group" style="flex:0 0 200px"><label>المندوب</label><select id="hd"><option value="0">كل المناديب</option>${hdrs.map(i => `<option value="${i}" ${i === hdrv ? 'selected' : ''}>${esc(pname(i))}</option>`).join('')}</select></div></div>
+      <div id="hpr"><div class="stats"><div class="stat-card"><span class="lb">إجمالي الراجع</span><span class="v">${fmt(tr)}</span></div><div class="stat-card s-danger"><span class="lb">إجمالي النافق</span><span class="v text-danger">${fmt(td)}</span></div><div class="stat-card"><span class="lb">الراجع + النافق</span><span class="v">${fmt(tr + td)}</span></div></div>
+      ${L.length ? `<div class="section-title" style="margin-top:10px">إجمالي كل صنف</div>` + table('<th>الصنف</th><th class="n">الراجع</th><th class="n">النافق</th><th class="n">الإجمالي</th><th class="n">عدد الأوراق</th>',
+          PS.map(x => `<tr><td><b>${esc(prod(x.pr)?.name || '')}</b></td><td class="n">${n0(x.ret)}</td><td class="n text-danger">${n0(x.dead)}</td><td class="n"><b>${fmt(x.ret + x.dead)}</b></td><td class="n muted">${x.days.size}</td></tr>`).join(''),
+          { max: false, foot: '' }).replace('</tbody>', `<tr class="tot"><td><b>الإجمالي</b></td><td class="n"><b>${fmt(tr)}</b></td><td class="n text-danger"><b>${fmt(td)}</b></td><td class="n"><b>${fmt(tr + td)}</b></td><td></td></tr></tbody>`)
+        + `<details style="margin-top:14px"><summary class="section-title" style="cursor:pointer">التفصيل لكل ورقة (${L.length})</summary>` + table('<th>التاريخ</th><th>المندوب</th><th>الصنف</th><th class="n">الراجع</th><th class="n">النافق</th>', L.map(g => `<tr><td class="num">${g.d}</td><td><b class="click" data-hd="${g.d}" data-hv="${g.drv}">${esc(pname(g.drv))}</b></td><td>${esc(prod(g.pr)?.name || '')}</td><td class="n">${n0(g.ret)}</td><td class="n text-danger">${n0(g.dead)}</td></tr>`).join(''), { max: false }) + '</details>'
+        : empty('مفيش راجع ولا نافق في المدة دي', 'اكتبهم في ورقة كل مندوب', 'box')}</div></div>`;
   } else if (drvView) {
     // ورقة المندوب زي الورقة الورق: المجموع، وتحته التوزيع على العملاء، وتحت خالص الراجع والنافق والباقي
     const dr = byId(S.people, drvView) || { name: '' }, mine = invs.filter(i => i.driver_id === drvView), cl = closed(drvView);
@@ -1779,7 +1788,9 @@ SCREENS.drivers = async (el) => {
         S.dirty = $$('.ds', el).some(i => (Number(i.value) || 0) !== +R(drvView, +i.dataset.p)[i.dataset.f]);
         if (st) st.innerHTML = `<b class="text-success">✓ اتحفظ ${esc(prod(pid)?.name || '')}</b>`; } catch (er) { if (st) st.innerHTML = '<b class="text-danger">محفظش، دوس «حساب الورقة»</b>'; } }); };
     el.addEventListener('change', e => { if (e.target.classList.contains('ds')) saveCell(+e.target.dataset.p); }); }
-  if ($('#hf')) { $('#hf').onchange = e => { sessionStorage.drvHF = e.target.value; route(); }; $('#ht').onchange = e => { sessionStorage.drvHT = e.target.value; route(); }; }
+  if ($('#hf')) { $('#hf').onchange = e => { sessionStorage.drvHF = e.target.value; route(); }; $('#ht').onchange = e => { sessionStorage.drvHT = e.target.value; route(); };
+    $('#hd').onchange = e => { sessionStorage.drvHD = e.target.value; route(); };
+    $('#hpp').onclick = () => { const x = $('#hpr').cloneNode(true); $$('details', x).forEach(dt => dt.setAttribute('open', '')); printReport('سجل الراجع والنافق', `من ${$('#hf').value} لحد ${$('#ht').value}${+$('#hd').value ? ' — ' + pname(+$('#hd').value) : ''}`, x.innerHTML.replace(/<summary[^>]*>([\s\S]*?)<\/summary>/g, '<h3>$1</h3>')); }; }
   const showLeft = async () => { const v = +$('#mdrv')?.value; if ($('#mleft')) $('#mleft').textContent = v ? await driverLeftText(v, d) : ''; };
   if ($('#mdrv')) { $('#mdrv').onchange = showLeft; showLeft(); }
   const printSheet = (title, html) => printReport(title, 'يوم ' + d, '<div class="land-sheet">' + html.replace(/<input[^>]*value="([^"]*)"[^>]*>/g, '$1').replace(/<button[^>]*>.*?<\/button>/g, '').replace(/<details[^>]*>[\s\S]*<\/details>/g, '') + '</div>', { landscape: true });
