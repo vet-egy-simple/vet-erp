@@ -1678,15 +1678,16 @@ function dayCloseHTML(src, shut, birds) {
   src.forEach(r => { if (!ord.some(b => b.id === r.product_id) && prod(r.product_id)) ord.push(prod(r.product_id)); });
   const nz = v => +v ? fmt(v) : '<span class="z">—</span>';
   const sh = v => +v > 0 ? `<span class="pill bad">عجز ${fmt(v)}</span>` : +v < 0 ? `<span class="pill over">زيادة ${fmt(-v)}</span>` : '<span class="pill ok">مظبوط</span>';
-  const T = (rs, f) => rs.reduce((a, r) => a + +r[f], 0);
-  const cells = (o, inp) => `<td class="c">${inp ?? nz(o.carry)}</td><td class="c">${nz(o.bought)}</td><td class="c">${nz(o.sold)}</td><td class="c">${nz(o.ret)}</td><td class="c dd">${nz(o.dead)}</td><td class="c">${sh(o.short)}</td>`;
-  const sumOf = rs => ({ carry: T(rs, 'carry'), bought: T(rs, 'bought'), sold: T(rs, 'sold'), ret: T(rs, 'ret'), dead: T(rs, 'dead'), short: T(rs, 'short') });
-  const row = (r, cls = '') => `<tr class="${cls}"><th class="nm">${esc(prod(r.product_id)?.name || '')}</th>${cells(r, `<input class="dc" type="number" min="0" inputmode="numeric" data-p="${r.product_id}" value="${+r.carry || ''}" ${shut ? 'disabled' : ''} placeholder="0">`)}</tr>`;
+  const T = (rs, f) => rs.reduce((a, r) => a + (+r[f] || 0), 0);
+  const cells = (o, inp, inl) => `<td class="c">${inp ?? nz(o.carry)}</td><td class="c">${nz(o.bought)}</td><td class="c">${nz(o.sold)}</td><td class="c">${nz(o.ret)}</td><td class="c dd">${nz(o.dead)}</td><td class="c lf">${inl ?? nz(o.left_qty)}</td><td class="c">${sh(o.short)}</td>`;
+  const sumOf = rs => ({ carry: T(rs, 'carry'), bought: T(rs, 'bought'), sold: T(rs, 'sold'), ret: T(rs, 'ret'), dead: T(rs, 'dead'), left_qty: T(rs, 'left_qty'), short: T(rs, 'short') });
+  const inp = (cls, r, v) => `<input class="${cls}" type="number" min="0" inputmode="numeric" data-p="${r.product_id}" value="${+v || ''}" ${shut ? 'disabled' : ''} placeholder="0">`;
+  const row = (r, cls = '') => `<tr class="${cls}"><th class="nm">${esc(prod(r.product_id)?.name || '')}</th>${cells(r, inp('dc', r, r.carry), inp('dl', r, r.left_qty))}</tr>`;
   let html = '', done = new Set(), gi = 0;
   ord.forEach(b => { if (done.has(b.id)) return; const g = by.get(b.id).grp;
     const mem = (g ? ord.filter(x => by.get(x.id).grp === g) : [b]).map(x => by.get(x.id)); mem.forEach(r => done.add(r.product_id));
     if (mem.length > 1) { gi++;
-      html += `<tbody class="grp g${gi % 3}"><tr class="gh"><th colspan="7">${esc(g)} <small>بيتحسبوا على بعض</small></th></tr>${mem.map(r => row(r, 'in')).join('')}
+      html += `<tbody class="grp g${gi % 3}"><tr class="gh"><th colspan="8">${esc(g)} <small>بيتحسبوا على بعض</small></th></tr>${mem.map(r => row(r, 'in')).join('')}
         <tr class="gt"><th class="nm">إجمالي المجموعة</th>${cells(sumOf(mem))}</tr></tbody>`;
     } else html += `<tbody class="solo">${row(mem[0])}</tbody>`; });
   const all = sumOf(src);
@@ -1703,8 +1704,10 @@ function dayCloseHTML(src, shut, birds) {
     .dayc td.c{text-align:center;font-variant-numeric:tabular-nums;width:12%}
     .dayc td.dd{color:#b42318}
     .dayc .z{color:#cbd5e1}
-    .dayc input.dc{width:84px;height:32px;padding:2px 6px;text-align:center;font-size:15px;border:1px solid #cbd5e1;border-radius:8px;background:#fffbea}
-    .dayc input.dc:disabled{background:transparent;border-color:transparent;color:inherit}
+    .dayc td.lf{background:rgba(22,74,91,.04)}
+    .dayc input.dc,.dayc input.dl{width:84px;height:32px;padding:2px 6px;text-align:center;font-size:15px;border:1px solid #cbd5e1;border-radius:8px;background:#fffbea}
+    .dayc input.dl{background:#eef6ff}
+    .dayc input.dc:disabled,.dayc input.dl:disabled{background:transparent;border-color:transparent;color:inherit}
     .dayc tbody.solo tr{background:#fff}
     .dayc tbody.grp{border-top:3px solid #fff}
     .dayc tbody.grp tr.gh th{text-align:right;font-weight:700;padding:7px 10px;font-size:14px}
@@ -1718,12 +1721,12 @@ function dayCloseHTML(src, shut, birds) {
     .dayc tfoot td.dd{color:#fecaca}
     .pill{display:inline-block;min-width:74px;padding:3px 10px;border-radius:999px;font-weight:700;font-size:13px;white-space:nowrap}
     .pill.bad{background:#fee4e2;color:#b42318} .pill.over{background:#fef0c7;color:#93370d} .pill.ok{background:#dcfae6;color:#067647}
-    @media (max-width:700px){.dayc{font-size:13px}.dayc input.dc{width:64px}.pill{min-width:0;padding:2px 7px}}
+    @media (max-width:700px){.dayc{font-size:13px}.dayc input.dc,.dayc input.dl{width:64px}.pill{min-width:0;padding:2px 7px}}
     @media print{.dayc thead th,.dayc tfoot th,.dayc tfoot td{background:#eee !important;color:#000}.dayc-wrap{border:0}}
   </style>
   <div class="dayc-stats"><div><span>البايت</span><b>${fmt(all.carry)}</b></div><div><span>الشراء</span><b>${fmt(all.bought)}</b></div><div><span>البيع</span><b>${fmt(all.sold)}</b></div>
-    <div><span>الراجع</span><b>${fmt(all.ret)}</b></div><div><span>النافق</span><b class="text-danger">${fmt(all.dead)}</b></div><div><span>العجز الإجمالي</span><b>${sh(all.short)}</b></div></div>
-  <div id="dcl" class="dayc-wrap"><table class="dayc"><thead><tr><th>الصنف</th><th>بايت</th><th>شراء</th><th>بيع</th><th>راجع</th><th>نافق</th><th>عجز / زيادة</th></tr></thead>
+    <div><span>الراجع</span><b>${fmt(all.ret)}</b></div><div><span>النافق</span><b class="text-danger">${fmt(all.dead)}</b></div><div><span>باقي في المخزن</span><b>${fmt(all.left_qty)}</b></div><div><span>العجز الإجمالي</span><b>${sh(all.short)}</b></div></div>
+  <div id="dcl" class="dayc-wrap"><table class="dayc"><thead><tr><th>الصنف</th><th>بايت</th><th>شراء</th><th>بيع</th><th>راجع</th><th>نافق</th><th>باقي في المخزن</th><th>عجز / زيادة</th></tr></thead>
     ${html}<tfoot><tr><th class="nm">الإجمالي</th>${cells(all)}</tr></tfoot></table></div></div>`;
 }
 SCREENS.drivers = async (el) => {
@@ -1781,7 +1784,7 @@ SCREENS.drivers = async (el) => {
         ${shut ? '<button class="btn btn-ghost btn-sm" id="dreo">فتح التقفيل</button>' : '<button class="btn btn-success btn-sm" id="dcls">تقفيل اليوم</button>'}</div>
       ${shut ? `<div class="alert alert-success" style="margin-bottom:10px">اتقفل ${tm(shut.closed_at)} بواسطة ${esc(uname(shut.closed_by))}. الأرقام متثبّتة وقت التقفيل.</div>` : ''}
       ${dayCloseHTML(src, !!shut, birds)}
-      <div class="muted" style="margin-top:8px;font-size:13px">البايت بتكتبه بإيدك وبيتحفظ أول ما تسيب الخانة. الشراء والبيع من كل الفواتير، والراجع والنافق من ورق المناديب. العجز = بايت + شراء − بيع − راجع − نافق. التقفيل صوري ومبيحرّكش المخزن. <span id="dcsave"></span></div></div>`;
+      <div class="muted" style="margin-top:8px;font-size:13px">البايت بتكتبه بإيدك وبيتحفظ أول ما تسيب الخانة. الشراء والبيع من كل الفواتير، والراجع والنافق من ورق المناديب. «باقي في المخزن» بتكتبه بإيدك برضه. العجز = بايت + شراء − بيع − راجع − نافق − باقي في المخزن. التقفيل صوري ومبيحرّكش المخزن. <span id="dcsave"></span></div></div>`;
   } else if (view === 'hist') {
     // كل ورقة اتكتب فيها راجع أو نافق: التاريخ والمندوب والصنف (الصافي بعد أي تعديل أو إلغاء)
     const hf = sessionStorage.drvHF || addDays(today(), -30), ht = sessionStorage.drvHT || today();
@@ -1863,8 +1866,9 @@ SCREENS.drivers = async (el) => {
         if (st) st.innerHTML = `<b class="text-success">✓ اتحفظ ${esc(prod(pid)?.name || '')}</b>`; } catch (er) { if (st) st.innerHTML = '<b class="text-danger">محفظش، دوس «حساب الورقة»</b>'; } }); };
     el.addEventListener('change', e => { if (e.target.classList.contains('ds')) saveCell(+e.target.dataset.p); }); }
   if (view === 'day') {
-    $$('.dc', el).forEach(i => i.onchange = async () => { const st = $('#dcsave', el); if (st) st.innerHTML = '<span class="text-warning">بيتحفظ…</span>';
-      try { await q(sb.rpc('set_day_carry', { p_date: d, p: [{ product_id: +i.dataset.p, qty: Number(i.value) || 0 }] })); route(); } catch { if (st) st.innerHTML = '<b class="text-danger">البايت محفظش</b>'; } });
+    $$('.dc,.dl', el).forEach(i => i.onchange = async () => { const st = $('#dcsave', el); if (st) st.innerHTML = '<span class="text-warning">بيتحفظ…</span>';
+      const k = i.classList.contains('dl') ? 'left' : 'qty';
+      try { await q(sb.rpc('set_day_carry', { p_date: d, p: [{ product_id: +i.dataset.p, [k]: Number(i.value) || 0 }] })); route(); } catch { if (st) st.innerHTML = '<b class="text-danger">محفظش</b>'; } });
     $('#dpp').onclick = () => printSheet('تقفيل يوم ' + d, $('#dcp').innerHTML);
     $('#dcls') && ($('#dcls').onclick = async () => { const r = await ask('تقفيل يوم ' + d, 'الأرقام هتتثبّت زي ما هي دلوقتي (من غير حركة مخزن). المحاسب يقدر يفتحه تاني. اكتب ملاحظة لو حابب:', { ok: 'تقفيل', input: 'ملاحظة' }); if (r === null || r === false) return;
       await q(sb.rpc('close_day', { p_date: d, p_notes: r || null })); toast('اتقفل يوم ' + d); route(); });
