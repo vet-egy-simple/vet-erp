@@ -2404,7 +2404,7 @@ async function reviewInvoices({ date = today(), driver = '', startId = null, onD
       b.innerHTML = `<div class="row" style="align-items:center;flex-wrap:wrap;gap:8px"><b style="font-size:17px">${esc(icname(inv))}</b>${stBadge(inv.status)}<span class="muted">${inv.invoice_no ? 'رقم ' + inv.invoice_no : '#' + inv.id}</span></div>
         ${inv.status === 'approved' ? `<div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;margin:8px 0;padding:10px 12px;border:2px solid var(--success,#1e8e5a);border-radius:10px;background:rgba(30,142,90,.06)">
           ${pb ? `<span>السابق: ${sg(pb.prev)}</span>` : ''}<span>الفاتورة: <b class="num">${money(t)}</b></span>${pb ? `<span>مع السابق: ${sg(pb.prev + t)}</span>` : ''}
-          <span style="display:flex;align-items:center;gap:6px"><b>مدفوع</b><input id="rvi" type="number" min="0" inputmode="decimal" value="${x.paid || ''}" placeholder="0" style="width:120px;font-size:16px;font-weight:700"><button class="btn btn-success btn-sm" id="rvs" title="يتسجل في حساب العميل ويروح للفاتورة اللي بعدها (Enter)">حفظ</button><button class="btn btn-ghost btn-sm" id="rva" title="الفاتورة كلها اتدفعت">كلها</button></span>
+          <span style="display:flex;align-items:center;gap:6px"><b>مدفوع</b><input id="rvi" type="number" min="0" inputmode="decimal" value="${x.paid || ''}" placeholder="0" style="width:120px;font-size:16px;font-weight:700"><button class="btn btn-success btn-sm" id="rvs" title="يتسجل في حساب العميل ويروح للفاتورة اللي بعدها (Enter)">حفظ</button><button class="btn btn-ghost btn-sm" id="rva" title="الفاتورة كلها اتدفعت">كلها</button></span><span style="display:flex;gap:6px"><button class="btn btn-outline btn-sm" id="rvr" title="ينزّل كمية مرتجعة من أصناف الفاتورة ويرجّعها المخزن">↩ مرتجع</button><button class="btn btn-outline btn-sm" id="rvd2" title="خصم بمبلغ من إجمالي الفاتورة">خصم</button></span>
           ${pb ? `<span>الرصيد بعد: <b class="num" id="rvafter"></b></span>` : ''}</div>` : '<div class="alert alert-warning" style="margin:8px 0;padding:6px 10px">الفاتورة لسه متعتمدتش، اعتمدها الأول من القايمة عشان تكتب المدفوع</div>'}
         <div class="muted" style="display:flex;flex-wrap:wrap;gap:4px 14px;margin:6px 0;font-size:13px">${info.map(([k, v]) => `<span>${k}: <b style="color:var(--text,inherit)">${esc(String(v))}</b></span>`).join('')}</div>
         ${inv.notes ? `<div class="alert alert-warning" style="margin:6px 0;padding:6px 10px">ملاحظات: ${esc(inv.notes)}</div>` : ''}
@@ -2430,7 +2430,33 @@ async function reviewInvoices({ date = today(), driver = '', startId = null, onD
           changed = true; toast(`اتسجل المدفوع على ${icname(x.inv)}: ${money(v)}`); if (i < ids.length - 1) i++; show(); });
         $('#rvs', b).onclick = save; inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); save(); } };
         $('#rva', b).onclick = () => { inp.value = Math.max(t, 0); aft(); inp.focus(); };
-        $('#rve', b).onclick = () => editSaleInvoice(x.inv.id, () => { changed = true; show(); }); }
+        $('#rve', b).onclick = () => editSaleInvoice(x.inv.id, () => { changed = true; show(); });
+        // مرتجع وخصم: بيستخدموا edit_sale_invoice (سبب + سجل تعديلات + المخزون بيرجع بالفرق)
+        const saveEdit = (btn, lines, discount, reason, msg, close) => busy(btn, async () => {
+          await q(sb.rpc('edit_sale_invoice', { p_id: inv.id, p: { reason, discount, lines } })); close(); changed = true; toast(msg); show(); });
+        $('#rvr', b).onclick = () => modal({ wide: true, title: `مرتجع من فاتورة ${inv.invoice_no || '#' + inv.id} · ${esc(icname(inv))}`,
+          body: `${table('<th>الصنف</th><th class="n">في الفاتورة</th><th class="n">السعر</th><th class="n">الكمية المرتجعة</th><th class="n">القيمة</th>', x.lines.map((l, k) => `<tr><td>${esc(prod(l.product_id)?.name)}</td><td class="n">${fmt(l.qty)}</td><td class="n">${money(l.price)}</td><td class="n"><input type="number" min="0" max="${l.qty}" data-rq="${k}" placeholder="0" style="width:100px"></td><td class="n" data-rv="${k}">—</td></tr>`).join(''), { max: false })}
+            <div class="form-group"><label class="req">سبب المرتجع</label><input id="rrn" placeholder="مثلًا: نافق عند العميل / رجّع صنف / غلط في الكمية"></div><div class="summary"><div class="r net"><span>قيمة المرتجع</span><b id="rrt">0.00</b></div><div class="r"><span class="muted">صافي الفاتورة بعد المرتجع</span><b class="num" id="rra">${money(t)}</b></div></div>
+            <p class="muted" style="font-size:12.5px">الكمية المرتجعة بتتشال من الفاتورة وبترجع المخزن، وقيمتها بتنزل من حساب العميل. بيتسجل في سجل تعديلات الفاتورة بالسبب.</p>`,
+          foot: `<button class="btn btn-danger" id="rrs">سجّل المرتجع</button><button class="btn btn-secondary" data-x>رجوع</button>` }, (mm, close) => {
+          const rq = k => Math.min(Number(x.lines[k].qty), Math.max(0, Number($(`[data-rq="${k}"]`, mm).value) || 0));
+          const sum = () => { let tot = 0; x.lines.forEach((l, k) => { const v = rq(k) * l.price; tot += v; $(`[data-rv="${k}"]`, mm).textContent = v ? money(v) : '—'; }); $('#rrt', mm).textContent = money(tot); $('#rra', mm).textContent = money(t - tot); };
+          mm.addEventListener('input', sum); setTimeout(() => $('[data-rq="0"]', mm)?.focus(), 30);
+          $('#rrs', mm).onclick = e => { const rsn = $('#rrn', mm).value.trim(); if (!x.lines.some((l, k) => rq(k) > 0)) return toast('اكتب الكمية المرتجعة', 'err');
+            if (!rsn) { $('#rrn', mm).focus(); return toast('اكتب سبب المرتجع', 'err'); }
+            const lines = x.lines.map((l, k) => ({ product_id: l.product_id, qty: Number(l.qty) - rq(k), price: Number(l.price) })).filter(l => l.qty > 0);
+            if (!lines.length) return toast('ده مرتجع للفاتورة كلها: استخدم «إلغاء الفاتورة» من سجل الفواتير', 'err');
+            const val = x.lines.reduce((a, l, k) => a + rq(k) * l.price, 0);
+            saveEdit(e.currentTarget, lines, disc, 'مرتجع: ' + rsn, `اتسجل مرتجع ${money(val)} على ${icname(inv)}`, close); }; });
+        $('#rvd2', b).onclick = () => modal({ title: `خصم على فاتورة ${inv.invoice_no || '#' + inv.id} · ${esc(icname(inv))}`,
+          body: `<div class="row"><div class="form-group"><label class="req">مبلغ الخصم</label><input id="rdv" type="number" min="0" inputmode="decimal" placeholder="0"><small class="muted">${disc ? 'خصم موجود قبل كده ' + money(disc) + '، المبلغ ده بيتزود عليه' : 'إجمالي الفاتورة ' + money(sub)}</small></div>
+            <div class="form-group" style="flex:2"><label class="req">السبب</label><input id="rdn" placeholder="مثلًا: خصم كمية / تسوية مع العميل"></div></div><div class="summary"><div class="r net"><span>صافي الفاتورة بعد الخصم</span><b id="rda">${money(t)}</b></div></div>`,
+          foot: `<button class="btn btn-warning" id="rds">سجّل الخصم</button><button class="btn btn-secondary" data-x>رجوع</button>` }, (mm, close) => {
+          const v = () => Math.max(0, Number($('#rdv', mm).value) || 0); setTimeout(() => $('#rdv', mm).focus(), 30);
+          $('#rdv', mm).oninput = () => $('#rda', mm).textContent = money(t - v());
+          $('#rds', mm).onclick = e => { const a = v(), rsn = $('#rdn', mm).value.trim(); if (!a) return toast('اكتب مبلغ الخصم', 'err'); if (disc + a > sub + 0.001) return toast('الخصم أكبر من الفاتورة', 'err');
+            if (!rsn) { $('#rdn', mm).focus(); return toast('اكتب سبب الخصم', 'err'); }
+            saveEdit(e.currentTarget, x.lines.map(l => ({ product_id: l.product_id, qty: Number(l.qty), price: Number(l.price) })), disc + a, 'خصم: ' + rsn, `اتسجل خصم ${money(a)} على ${icname(inv)}`, close); }; }); }
     };
     const go = d => { const n = i + d; if (n < 0 || n >= ids.length) return; i = n; show(); };
     $('#rvp', m).onclick = () => go(-1); $('#rvx', m).onclick = () => go(1);
