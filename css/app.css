@@ -177,6 +177,7 @@ input[type=checkbox]{width:18px;height:18px;accent-color:var(--primary)}
 .res .pr{text-align:left;font-weight:700;font-variant-numeric:tabular-nums}
 .res .av{text-align:left}
 .res.out .nm{color:var(--text-secondary)}
+.res .qbox{grid-column:1/-1;display:flex;gap:8px;align-items:center;cursor:default}.res .qbox input{width:110px;font-size:18px;font-weight:700;text-align:center}.res .qbox label{font-weight:700}
 .res-head{padding:8px var(--s4);background:var(--th);color:var(--text-secondary);font-size:12px;font-weight:700;border-bottom:1px solid var(--border);position:sticky;top:0}
 .res-head span:not(:first-child){text-align:left}
 .summary{background:var(--primary-light);border:1px solid var(--primary-mid);border-radius:var(--radius-md);padding:var(--s3) var(--s4);margin:var(--s3) 0}
