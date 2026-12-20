@@ -2391,9 +2391,13 @@ async function reviewInvoices({ date = today(), driver = '', startId = null, onD
       const sg = v => `<b class="num ${v > 0.009 ? 'text-danger' : v < -0.009 ? 'text-success' : ''}">${money(v)}</b>${v < -0.009 ? ' <small class="muted">(له)</small>' : ''}`;
       const cu = inv.customer_id ? byId(S.customers, inv.customer_id) : null, ph = cu?.phone || inv.customer_phone_text, ad = cu?.address || inv.customer_address_text;
       const info = [['التاريخ', inv.biz_date], ['اتعملت', tm(inv.created_at)], inv.approved_at && ['اتعتمدت', tm(inv.approved_at)], ['المندوب', pname(inv.driver_id) || 'من غير مندوب'],
-        inv.rep_id && ['المندوب (بيع)', pname(inv.rep_id)], inv.approver_name && ['المحاسب', inv.approver_name], ['النوع', inv.sale_type + (inv.price_mode ? ' · ' + inv.price_mode : '')],
+        inv.rep_id && ['المندوب (بيع)', pname(inv.rep_id)], inv.approver_name && ['المحاسب', inv.approver_name], ['النوع', inv.sale_type + (inv.price_mode ? ' · ' + (PMSHORT[inv.price_mode] || inv.price_mode) : '')],
         ph && ['تليفون', ph], ad && ['العنوان', ad]].filter(Boolean);
       b.innerHTML = `<div class="row" style="align-items:center;flex-wrap:wrap;gap:8px"><b style="font-size:17px">${esc(icname(inv))}</b>${stBadge(inv.status)}<span class="muted">${inv.invoice_no ? 'رقم ' + inv.invoice_no : '#' + inv.id}</span></div>
+        ${inv.status === 'approved' ? `<div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;margin:8px 0;padding:10px 12px;border:2px solid var(--success,#1e8e5a);border-radius:10px;background:rgba(30,142,90,.06)">
+          ${pb ? `<span>السابق: ${sg(pb.prev)}</span>` : ''}<span>الفاتورة: <b class="num">${money(t)}</b></span>${pb ? `<span>مع السابق: ${sg(pb.prev + t)}</span>` : ''}
+          <span style="display:flex;align-items:center;gap:6px"><b>مدفوع</b><input id="rvi" type="number" min="0" inputmode="decimal" value="${x.paid || ''}" placeholder="0" style="width:120px;font-size:16px;font-weight:700"><button class="btn btn-success btn-sm" id="rvs" title="يتسجل في حساب العميل ويروح للفاتورة اللي بعدها (Enter)">حفظ</button><button class="btn btn-ghost btn-sm" id="rva" title="الفاتورة كلها اتدفعت">كلها</button></span>
+          ${pb ? `<span>الرصيد بعد: <b class="num" id="rvafter"></b></span>` : ''}</div>` : '<div class="alert alert-warning" style="margin:8px 0;padding:6px 10px">الفاتورة لسه متعتمدتش، اعتمدها الأول من القايمة عشان تكتب المدفوع</div>'}
         <div class="muted" style="display:flex;flex-wrap:wrap;gap:4px 14px;margin:6px 0;font-size:13px">${info.map(([k, v]) => `<span>${k}: <b style="color:var(--text,inherit)">${esc(String(v))}</b></span>`).join('')}</div>
         ${inv.notes ? `<div class="alert alert-warning" style="margin:6px 0;padding:6px 10px">ملاحظات: ${esc(inv.notes)}</div>` : ''}
         ${table('<th>الصنف</th><th class="n">الكمية</th><th class="n">السعر</th><th class="n">الإجمالي</th>', x.lines.map(l => `<tr${Number(l.price) ? '' : ' style="background:rgba(192,57,43,.08)" title="السعر صفر"'}><td>${esc(prod(l.product_id)?.name)}</td><td class="n">${fmt(l.qty)}</td><td class="n">${money(l.price)}</td><td class="n">${money(l.qty * l.price)}</td></tr>`).join('')
@@ -2405,9 +2409,10 @@ async function reviewInvoices({ date = today(), driver = '', startId = null, onD
           <div class="r"><span class="muted">المدفوع على الفاتورة</span><b class="num">${money(x.paid)}</b></div>
           <div class="r"><span class="muted">الباقي آجل من الفاتورة</span><b class="num">${money(Math.max(0, rem))}</b></div>
           ${pb ? `<div class="r net"><span>الرصيد بعد الفاتورة</span><b>${money(pb.prev + t - x.paid)}</b></div>${Math.abs(pb.now - (pb.prev + t - x.paid)) > 0.009 ? `<div class="r"><span class="muted">رصيد العميل دلوقتي (بعد اللي جه بعدها)</span>${sg(pb.now)}</div>` : ''}` : ''}
-          ${x.inv.status === 'approved' ? `<div class="r"><span>إجمالي المدفوع على الفاتورة</span><span style="display:flex;gap:6px"><input id="rvi" type="number" min="0" inputmode="decimal" value="${x.paid || ''}" placeholder="0" style="width:130px"><button class="btn btn-success btn-sm" id="rvs">حفظ</button><button class="btn btn-ghost btn-sm" id="rva" title="الفاتورة كلها اتدفعت">كلها</button></span></div><div class="r"><span></span><button class="btn btn-warning btn-sm" id="rve">تعديل الأسعار / الكميات</button></div>`
-            : '<div class="r"><span class="muted">الفاتورة لسه متعتمدتش، اعتمدها الأول من القايمة</span></div>'}</div>`;
+          ${x.inv.status === 'approved' ? `<div class="r"><span></span><button class="btn btn-warning btn-sm" id="rve">تعديل الأسعار / الكميات</button></div>` : ''}</div>`;
       const inp = $('#rvi', b); if (inp) { setTimeout(() => inp.select(), 30);
+        const aft = () => { const o = $('#rvafter', b); if (o && pb) { const v = pb.prev + t - (Number(inp.value) || 0); o.textContent = money(v); o.className = 'num ' + (v > 0.009 ? 'text-danger' : v < -0.009 ? 'text-success' : ''); } };
+        aft(); inp.oninput = aft;
         const save = () => busy($('#rvs', b), async () => { const v = Number(inp.value) || 0; if (v < 0) return toast('المبلغ غلط', 'err');
           if (Math.abs(v - x.paid) < 0.01) { if (i < ids.length - 1) { i++; show(); } return; }
           if (v > x.paid) await q(sb.from('customer_payments').insert({ customer_id: x.inv.customer_id, amount: v - x.paid, kind: 'payment', invoice_id: x.inv.id, collector_id: x.inv.driver_id || null, account_id: defAccount() || null, notes: 'من دفتر النقدية' }));
@@ -2416,7 +2421,7 @@ async function reviewInvoices({ date = today(), driver = '', startId = null, onD
             if (v > 0) await q(sb.from('customer_payments').insert({ customer_id: x.inv.customer_id, amount: v, kind: 'payment', invoice_id: x.inv.id, collector_id: x.inv.driver_id || null, account_id: defAccount() || null, notes: 'من دفتر النقدية (تعديل)' })); }
           changed = true; toast(`اتسجل المدفوع على ${icname(x.inv)}: ${money(v)}`); if (i < ids.length - 1) i++; show(); });
         $('#rvs', b).onclick = save; inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); save(); } };
-        $('#rva', b).onclick = () => { inp.value = Math.max(t, 0); inp.focus(); };
+        $('#rva', b).onclick = () => { inp.value = Math.max(t, 0); aft(); inp.focus(); };
         $('#rve', b).onclick = () => editSaleInvoice(x.inv.id, () => { changed = true; show(); }); }
     };
     const go = d => { const n = i + d; if (n < 0 || n >= ids.length) return; i = n; show(); };
