@@ -1671,6 +1671,8 @@ const birdList = () => S.products.filter(p => p.kind === 'طيور' && p.active 
 // =====================================================================
 // تقفيل اليوم: جدول الأصناف والمجموعات (بايت/شراء/بيع/راجع/نافق/عجز)
 // =====================================================================
+// الأصناف المتجاورة اللي ليها نفس المجموعة (sheet_group) في عمود واحد مدمج
+const grpRuns = birds => birds.reduce((a, b) => { const l = a[a.length - 1]; if (b.sheet_group && l && l.g === b.sheet_group) l.ids.push(b.id); else a.push({ g: b.sheet_group || null, ids: [b.id] }); return a; }, []);
 function dayCloseHTML(src, shut, birds) {
   const by = new Map(src.map(r => [r.product_id, r])), ord = birds.filter(b => by.has(b.id));
   src.forEach(r => { if (!ord.some(b => b.id === r.product_id) && prod(r.product_id)) ord.push(prod(r.product_id)); });
@@ -1824,6 +1826,7 @@ SCREENS.drivers = async (el) => {
         <tr><td><b>الراجع</b></td>${birds.map(p => inp('ret', p)).join('')}<td></td></tr>
         <tr><td><b class="text-danger">النافق</b></td>${birds.map(p => inp('dead', p)).join('')}<td></td></tr>
         <tr class="tot"><td><b>الباقي معاه</b></td>${birds.map(p => `<td class="n" data-rem="${p.id}"></td>`).join('')}<td></td></tr>
+        <tr class="tot grem"><td><b>الباقي بالمجموعات</b><br><small class="muted">الأصناف اللي بتتحسب على بعض</small></td>${grpRuns(birds).map(r => `<td class="n" colspan="${r.ids.length}" data-grem="${r.ids.join(',')}" style="${r.g ? 'background:#eef4ff;border-inline:2px solid #94a3b8' : ''}"></td>`).join('')}<td></td></tr>
       </tbody></table></div>
       ${mv.length ? `<details style="margin-top:14px"><summary class="section-title" style="cursor:pointer">سجل الحركات (${mv.length})</summary>` + table('<th>الوقت</th><th>النوع</th><th>الصنف</th><th class="n">العدد</th><th>السبب</th><th>سجّلها</th><th></th>', mv.map(m => `<tr class="${m.status === 'cancelled' ? 'faint' : ''}"><td class="num">${tm(m.created_at)}</td><td>${DMV_AR[m.kind]}</td><td>${esc(prod(m.product_id)?.name || '')}</td><td class="n">${fmt(m.qty)}</td><td><small>${esc(m.reason || '')}${m.status === 'cancelled' ? ` <span class="text-danger">(اتلغت: ${esc(m.cancel_reason || '')})</span>` : ''}</small></td><td>${esc(uname(m.created_by))}</td>
           <td>${m.status === 'posted' && !cl ? `<button class="btn btn-ghost btn-sm text-danger" data-cxm="${m.id}">إلغاء</button>` : ''}</td></tr>`).join(''), { max: false }) + '</details>' : ''}</div>`;
@@ -1839,8 +1842,13 @@ SCREENS.drivers = async (el) => {
     // Enter ينزل للخانة اللي تحتها زي الإكسل
     el.addEventListener('keydown', e => { if (e.key !== 'Enter' || !e.target.classList.contains('sg')) return; e.preventDefault();
       const all = $$('.sg', el), i = all.indexOf(e.target), nx = all[i + birds.length]; (nx || all[(i % birds.length) + 1])?.focus(); }); }
-  const calcRem = () => birds.forEach(p => { const c = $(`[data-rem="${p.id}"]`, el); if (!c) return; const g = k => Number($(`.ds[data-f="${k}"][data-p="${p.id}"]`, el)?.value) || 0;
-    const v = +R(drvView, p.id).loaded - +R(drvView, p.id).sold - g('dead') - g('ret'); c.innerHTML = v ? `<b class="${v < 0 ? 'text-danger' : 'text-warning'}">${fmt(v)}</b>` : (+R(drvView, p.id).loaded ? '<span class="text-success">0</span>' : ''); });
+  const remCell = (v, any) => v ? `<b class="${v < 0 ? 'text-danger' : 'text-warning'}">${fmt(v)}</b>` : (any ? '<span class="text-success">0</span>' : '');
+  const calcGrp = () => $$('[data-grem]', el).forEach(c => { const ids = c.dataset.grem.split(',').map(Number);
+    const v = ids.reduce((t, id) => t + +R(drvView, id).loaded - +R(drvView, id).sold - (Number($(`.ds[data-f="dead"][data-p="${id}"]`, el)?.value) || 0) - (Number($(`.ds[data-f="ret"][data-p="${id}"]`, el)?.value) || 0), 0);
+    const any = ids.some(id => +R(drvView, id).loaded || +R(drvView, id).sold);
+    c.innerHTML = (ids.length > 1 && any ? `<small class="muted">${esc(prod(ids[0])?.sheet_group || '')}</small><br>` : '') + remCell(v, any); });
+  const calcRem = () => (calcGrp(), birds.forEach(p => { const c = $(`[data-rem="${p.id}"]`, el); if (!c) return; const g = k => Number($(`.ds[data-f="${k}"][data-p="${p.id}"]`, el)?.value) || 0;
+    const v = +R(drvView, p.id).loaded - +R(drvView, p.id).sold - g('dead') - g('ret'); c.innerHTML = v ? `<b class="${v < 0 ? 'text-danger' : 'text-warning'}">${fmt(v)}</b>` : (+R(drvView, p.id).loaded ? '<span class="text-success">0</span>' : ''); }));
   if (drvView) { calcRem(); el.addEventListener('input', e => { if (e.target.classList.contains('ds')) { S.dirty = true; calcRem(); } });
     // حفظ تلقائي للراجع والنافق أول ما الخانة تتساب (عشان الرقم ميضيعش لو خرجت من الصفحة من غير «حساب الورقة»)
     let chain = Promise.resolve();
