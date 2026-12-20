@@ -1668,6 +1668,64 @@ async function driverLeftText(drv, d = today()) {
 // أصناف ورقة التوزيع: الطيور + أي صنف متعلّم «في ورقة التوزيع» (on_sheet، زي بديل النشارة) بعدهم — 040
 const sheetList = () => [...birdList(), ...S.products.filter(p => p.kind !== 'طيور' && p.on_sheet && p.active !== false).sort((a, b) => a.name.localeCompare(b.name, 'ar'))];
 const birdList = () => S.products.filter(p => p.kind === 'طيور' && p.active !== false).sort((a, b) => (a.sort_order ?? 999) - (b.sort_order ?? 999) || a.name.localeCompare(b.name, 'ar'));
+// =====================================================================
+// تقفيل اليوم: جدول الأصناف والمجموعات (بايت/شراء/بيع/راجع/نافق/عجز)
+// =====================================================================
+// الأصناف المتجاورة اللي ليها نفس المجموعة (sheet_group) في عمود واحد مدمج
+const grpRuns = birds => birds.reduce((a, b) => { const l = a[a.length - 1]; if (b.sheet_group && l && l.g === b.sheet_group) l.ids.push(b.id); else a.push({ g: b.sheet_group || null, ids: [b.id] }); return a; }, []);
+function dayCloseHTML(src, shut, birds) {
+  const by = new Map(src.map(r => [r.product_id, r])), ord = birds.filter(b => by.has(b.id));
+  src.forEach(r => { if (!ord.some(b => b.id === r.product_id) && prod(r.product_id)) ord.push(prod(r.product_id)); });
+  const nz = v => +v ? fmt(v) : '<span class="z">—</span>';
+  const sh = v => +v > 0 ? `<span class="pill bad">عجز ${fmt(v)}</span>` : +v < 0 ? `<span class="pill over">زيادة ${fmt(-v)}</span>` : '<span class="pill ok">مظبوط</span>';
+  const T = (rs, f) => rs.reduce((a, r) => a + +r[f], 0);
+  const cells = (o, inp) => `<td class="c">${inp ?? nz(o.carry)}</td><td class="c">${nz(o.bought)}</td><td class="c">${nz(o.sold)}</td><td class="c">${nz(o.ret)}</td><td class="c dd">${nz(o.dead)}</td><td class="c">${sh(o.short)}</td>`;
+  const sumOf = rs => ({ carry: T(rs, 'carry'), bought: T(rs, 'bought'), sold: T(rs, 'sold'), ret: T(rs, 'ret'), dead: T(rs, 'dead'), short: T(rs, 'short') });
+  const row = (r, cls = '') => `<tr class="${cls}"><th class="nm">${esc(prod(r.product_id)?.name || '')}</th>${cells(r, `<input class="dc" type="number" min="0" inputmode="numeric" data-p="${r.product_id}" value="${+r.carry || ''}" ${shut ? 'disabled' : ''} placeholder="0">`)}</tr>`;
+  let html = '', done = new Set(), gi = 0;
+  ord.forEach(b => { if (done.has(b.id)) return; const g = by.get(b.id).grp;
+    const mem = (g ? ord.filter(x => by.get(x.id).grp === g) : [b]).map(x => by.get(x.id)); mem.forEach(r => done.add(r.product_id));
+    if (mem.length > 1) { gi++;
+      html += `<tbody class="grp g${gi % 3}"><tr class="gh"><th colspan="7">${esc(g)} <small>بيتحسبوا على بعض</small></th></tr>${mem.map(r => row(r, 'in')).join('')}
+        <tr class="gt"><th class="nm">إجمالي المجموعة</th>${cells(sumOf(mem))}</tr></tbody>`;
+    } else html += `<tbody class="solo">${row(mem[0])}</tbody>`; });
+  const all = sumOf(src);
+  return `<div id="dcp"><style>
+    .dayc-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px;margin-bottom:12px}
+    .dayc-stats div{border:1px solid var(--border,#e2e8f0);border-radius:10px;padding:8px 12px;background:#fff}
+    .dayc-stats b{display:block;font-size:20px} .dayc-stats span{font-size:12px;color:#64748b}
+    .dayc-wrap{overflow-x:auto;border:1px solid #e2e8f0;border-radius:12px}
+    .dayc{width:100%;min-width:640px;border-collapse:collapse;font-size:15px}
+    .dayc thead th{position:sticky;top:0;background:#164A5B;color:#fff;font-weight:600;padding:9px 8px;text-align:center;white-space:nowrap}
+    .dayc thead th:first-child{text-align:right}
+    .dayc td,.dayc th{border-bottom:1px solid #eef2f6;padding:6px 8px}
+    .dayc th.nm{text-align:right;font-weight:500;white-space:nowrap;position:sticky;right:0;background:inherit}
+    .dayc td.c{text-align:center;font-variant-numeric:tabular-nums;width:12%}
+    .dayc td.dd{color:#b42318}
+    .dayc .z{color:#cbd5e1}
+    .dayc input.dc{width:84px;height:32px;padding:2px 6px;text-align:center;font-size:15px;border:1px solid #cbd5e1;border-radius:8px;background:#fffbea}
+    .dayc input.dc:disabled{background:transparent;border-color:transparent;color:inherit}
+    .dayc tbody.solo tr{background:#fff}
+    .dayc tbody.grp{border-top:3px solid #fff}
+    .dayc tbody.grp tr.gh th{text-align:right;font-weight:700;padding:7px 10px;font-size:14px}
+    .dayc tbody.grp tr.gh small{font-weight:400;opacity:.7;margin-right:6px}
+    .dayc tbody.grp.g1 tr{background:#f0f7ff} .dayc tbody.grp.g1 tr.gh th{background:#dbeafe;color:#1e3a8a}
+    .dayc tbody.grp.g2 tr{background:#f2fbf5} .dayc tbody.grp.g2 tr.gh th{background:#d1fae5;color:#065f46}
+    .dayc tbody.grp.g0 tr{background:#fdf6ee} .dayc tbody.grp.g0 tr.gh th{background:#fde7cc;color:#7c2d12}
+    .dayc tr.in th.nm{padding-right:22px}
+    .dayc tr.gt th,.dayc tr.gt td{font-weight:700;border-top:1px dashed #94a3b8;border-bottom:2px solid #94a3b8}
+    .dayc tfoot th,.dayc tfoot td{background:#164A5B !important;color:#fff;font-weight:700;padding:10px 8px}
+    .dayc tfoot td.dd{color:#fecaca}
+    .pill{display:inline-block;min-width:74px;padding:3px 10px;border-radius:999px;font-weight:700;font-size:13px;white-space:nowrap}
+    .pill.bad{background:#fee4e2;color:#b42318} .pill.over{background:#fef0c7;color:#93370d} .pill.ok{background:#dcfae6;color:#067647}
+    @media (max-width:700px){.dayc{font-size:13px}.dayc input.dc{width:64px}.pill{min-width:0;padding:2px 7px}}
+    @media print{.dayc thead th,.dayc tfoot th,.dayc tfoot td{background:#eee !important;color:#000}.dayc-wrap{border:0}}
+  </style>
+  <div class="dayc-stats"><div><span>البايت</span><b>${fmt(all.carry)}</b></div><div><span>الشراء</span><b>${fmt(all.bought)}</b></div><div><span>البيع</span><b>${fmt(all.sold)}</b></div>
+    <div><span>الراجع</span><b>${fmt(all.ret)}</b></div><div><span>النافق</span><b class="text-danger">${fmt(all.dead)}</b></div><div><span>العجز الإجمالي</span><b>${sh(all.short)}</b></div></div>
+  <div id="dcl" class="dayc-wrap"><table class="dayc"><thead><tr><th>الصنف</th><th>بايت</th><th>شراء</th><th>بيع</th><th>راجع</th><th>نافق</th><th>عجز / زيادة</th></tr></thead>
+    ${html}<tfoot><tr><th class="nm">الإجمالي</th>${cells(all)}</tr></tfoot></table></div></div>`;
+}
 SCREENS.drivers = async (el) => {
   const d = sessionStorage.drvDate || today(), view = sessionStorage.drvView || 'sheet';
   const birds = sheetList(), drivers = S.people.filter(p => p.kind === 'driver' && p.active && p.birds_sheet !== false);
@@ -1718,26 +1776,12 @@ SCREENS.drivers = async (el) => {
     // تقفيل اليوم (052): بايت بإيدك + شراء + بيع من الفواتير + راجع ونافق من ورق المناديب. صوري، مبيحرّكش المخزن
     const [live, dcl] = await Promise.all([q(sb.rpc('day_summary', { d })), q(sb.from('day_closes').select('*').eq('biz_date', d).eq('status', 'closed').limit(1))]);
     const shut = dcl[0], src = shut ? shut.summary : live;
-    const by = new Map(src.map(r => [r.product_id, r])), ord = birds.filter(b => by.has(b.id));
-    src.forEach(r => { if (!ord.some(b => b.id === r.product_id) && prod(r.product_id)) ord.push(prod(r.product_id)); });
-    const F = ['carry', 'bought', 'sold', 'ret', 'dead', 'short'];
-    const shortCell = v => `<td class="n">${+v ? `<b class="${v > 0 ? 'text-danger' : 'text-warning'}">${fmt(v)}</b>` : '<span class="text-success">0</span>'}</td>`;
-    const rowH = r => `<tr><td>${esc(prod(r.product_id)?.name || '')}</td><td style="padding:2px"><input class="dc" type="number" min="0" inputmode="numeric" data-p="${r.product_id}" value="${+r.carry || ''}" ${shut ? 'disabled' : ''} style="width:70px;padding:4px;text-align:center"></td>
-      ${['bought', 'sold', 'ret'].map(f => `<td class="n">${n0(r[f])}</td>`).join('')}<td class="n text-danger">${n0(r.dead)}</td>${shortCell(+r.short)}</tr>`;
-    let html = '', done = new Set();
-    ord.forEach(b => { if (done.has(b.id)) return; const r = by.get(b.id), g = r.grp;
-      const mem = g ? ord.filter(x => by.get(x.id).grp === g) : [b]; mem.forEach(x => done.add(x.id));
-      html += mem.map(x => rowH(by.get(x.id))).join('');
-      if (mem.length > 1) { const t = f => mem.reduce((a, x) => a + +by.get(x.id)[f], 0);
-        html += `<tr class="tot" style="border-bottom:2px solid #164A5B"><td><b>إجمالي ${esc(g)}</b></td>${['carry', 'bought', 'sold', 'ret'].map(f => `<td class="n"><b>${fmt(t(f))}</b></td>`).join('')}<td class="n text-danger"><b>${fmt(t('dead'))}</b></td>${shortCell(t('short'))}</tr>`; } });
-    const T = f => src.reduce((a, r) => a + +r[f], 0);
     body = `<div class="page-section"><div class="section-title">تقفيل يوم ${d} ${shut ? badge('approved', 'مقفول') : badge('pending', 'مفتوح، الأرقام لايف')}<span class="sp"></span>
         ${isMgr() ? '<button class="btn btn-ghost btn-sm" id="dgrp">المجموعات</button>' : ''}<button class="btn btn-ghost btn-sm" id="dpp">${ico('print')} طباعة</button>
         ${shut ? '<button class="btn btn-ghost btn-sm" id="dreo">فتح التقفيل</button>' : '<button class="btn btn-success btn-sm" id="dcls">تقفيل اليوم</button>'}</div>
-      <div class="muted" style="margin-bottom:8px">البايت بتكتبه بإيدك (بيتحفظ أول ما تسيب الخانة). الشراء والبيع من كل الفواتير، والراجع والنافق من ورق المناديب. العجز = بايت + شراء − بيع − راجع − نافق (موجب = عجز، سالب = زيادة). الأصناف اللي بتتحسب على بعض ليها سطر إجمالي. التقفيل صوري ومبيحرّكش المخزن.
-        ${shut ? `<br><b>اتقفل ${tm(shut.closed_at)} بواسطة ${esc(uname(shut.closed_by))}. الأرقام دي متثبّتة وقت التقفيل.</b>` : ''} <span id="dcsave"></span></div>
-      <div id="dcl" class="tbl-wrap" style="overflow-x:auto"><table class="tbl sheet-grid"><thead><tr><th style="min-width:130px">الصنف</th><th>بايت</th><th class="n">شراء</th><th class="n">بيع</th><th class="n">راجع</th><th class="n">نافق</th><th class="n">عجز</th></tr></thead>
-        <tbody>${html}<tr class="tot"><td><b>الإجمالي</b></td>${['carry', 'bought', 'sold', 'ret'].map(f => `<td class="n"><b>${fmt(T(f))}</b></td>`).join('')}<td class="n text-danger"><b>${fmt(T('dead'))}</b></td>${shortCell(T('short'))}</tr></tbody></table></div></div>`;
+      ${shut ? `<div class="alert alert-success" style="margin-bottom:10px">اتقفل ${tm(shut.closed_at)} بواسطة ${esc(uname(shut.closed_by))}. الأرقام متثبّتة وقت التقفيل.</div>` : ''}
+      ${dayCloseHTML(src, !!shut, birds)}
+      <div class="muted" style="margin-top:8px;font-size:13px">البايت بتكتبه بإيدك وبيتحفظ أول ما تسيب الخانة. الشراء والبيع من كل الفواتير، والراجع والنافق من ورق المناديب. العجز = بايت + شراء − بيع − راجع − نافق. التقفيل صوري ومبيحرّكش المخزن. <span id="dcsave"></span></div></div>`;
   } else if (view === 'hist') {
     // كل ورقة اتكتب فيها راجع أو نافق: التاريخ والمندوب والصنف (الصافي بعد أي تعديل أو إلغاء)
     const hf = sessionStorage.drvHF || addDays(today(), -30), ht = sessionStorage.drvHT || today();
@@ -1782,6 +1826,7 @@ SCREENS.drivers = async (el) => {
         <tr><td><b>الراجع</b></td>${birds.map(p => inp('ret', p)).join('')}<td></td></tr>
         <tr><td><b class="text-danger">النافق</b></td>${birds.map(p => inp('dead', p)).join('')}<td></td></tr>
         <tr class="tot"><td><b>الباقي معاه</b></td>${birds.map(p => `<td class="n" data-rem="${p.id}"></td>`).join('')}<td></td></tr>
+        <tr class="tot grem"><td><b>الباقي بالمجموعات</b><br><small class="muted">الأصناف اللي بتتحسب على بعض</small></td>${grpRuns(birds).map(r => `<td class="n" colspan="${r.ids.length}" data-grem="${r.ids.join(',')}" style="${r.g ? 'background:#eef4ff;border-inline:2px solid #94a3b8' : ''}"></td>`).join('')}<td></td></tr>
       </tbody></table></div>
       ${mv.length ? `<details style="margin-top:14px"><summary class="section-title" style="cursor:pointer">سجل الحركات (${mv.length})</summary>` + table('<th>الوقت</th><th>النوع</th><th>الصنف</th><th class="n">العدد</th><th>السبب</th><th>سجّلها</th><th></th>', mv.map(m => `<tr class="${m.status === 'cancelled' ? 'faint' : ''}"><td class="num">${tm(m.created_at)}</td><td>${DMV_AR[m.kind]}</td><td>${esc(prod(m.product_id)?.name || '')}</td><td class="n">${fmt(m.qty)}</td><td><small>${esc(m.reason || '')}${m.status === 'cancelled' ? ` <span class="text-danger">(اتلغت: ${esc(m.cancel_reason || '')})</span>` : ''}</small></td><td>${esc(uname(m.created_by))}</td>
           <td>${m.status === 'posted' && !cl ? `<button class="btn btn-ghost btn-sm text-danger" data-cxm="${m.id}">إلغاء</button>` : ''}</td></tr>`).join(''), { max: false }) + '</details>' : ''}</div>`;
@@ -1797,8 +1842,13 @@ SCREENS.drivers = async (el) => {
     // Enter ينزل للخانة اللي تحتها زي الإكسل
     el.addEventListener('keydown', e => { if (e.key !== 'Enter' || !e.target.classList.contains('sg')) return; e.preventDefault();
       const all = $$('.sg', el), i = all.indexOf(e.target), nx = all[i + birds.length]; (nx || all[(i % birds.length) + 1])?.focus(); }); }
-  const calcRem = () => birds.forEach(p => { const c = $(`[data-rem="${p.id}"]`, el); if (!c) return; const g = k => Number($(`.ds[data-f="${k}"][data-p="${p.id}"]`, el)?.value) || 0;
-    const v = +R(drvView, p.id).loaded - +R(drvView, p.id).sold - g('dead') - g('ret'); c.innerHTML = v ? `<b class="${v < 0 ? 'text-danger' : 'text-warning'}">${fmt(v)}</b>` : (+R(drvView, p.id).loaded ? '<span class="text-success">0</span>' : ''); });
+  const remCell = (v, any) => v ? `<b class="${v < 0 ? 'text-danger' : 'text-warning'}">${fmt(v)}</b>` : (any ? '<span class="text-success">0</span>' : '');
+  const calcGrp = () => $$('[data-grem]', el).forEach(c => { const ids = c.dataset.grem.split(',').map(Number);
+    const v = ids.reduce((t, id) => t + +R(drvView, id).loaded - +R(drvView, id).sold - (Number($(`.ds[data-f="dead"][data-p="${id}"]`, el)?.value) || 0) - (Number($(`.ds[data-f="ret"][data-p="${id}"]`, el)?.value) || 0), 0);
+    const any = ids.some(id => +R(drvView, id).loaded || +R(drvView, id).sold);
+    c.innerHTML = (ids.length > 1 && any ? `<small class="muted">${esc(prod(ids[0])?.sheet_group || '')}</small><br>` : '') + remCell(v, any); });
+  const calcRem = () => (calcGrp(), birds.forEach(p => { const c = $(`[data-rem="${p.id}"]`, el); if (!c) return; const g = k => Number($(`.ds[data-f="${k}"][data-p="${p.id}"]`, el)?.value) || 0;
+    const v = +R(drvView, p.id).loaded - +R(drvView, p.id).sold - g('dead') - g('ret'); c.innerHTML = v ? `<b class="${v < 0 ? 'text-danger' : 'text-warning'}">${fmt(v)}</b>` : (+R(drvView, p.id).loaded ? '<span class="text-success">0</span>' : ''); }));
   if (drvView) { calcRem(); el.addEventListener('input', e => { if (e.target.classList.contains('ds')) { S.dirty = true; calcRem(); } });
     // حفظ تلقائي للراجع والنافق أول ما الخانة تتساب (عشان الرقم ميضيعش لو خرجت من الصفحة من غير «حساب الورقة»)
     let chain = Promise.resolve();
@@ -1815,7 +1865,7 @@ SCREENS.drivers = async (el) => {
   if (view === 'day') {
     $$('.dc', el).forEach(i => i.onchange = async () => { const st = $('#dcsave', el); if (st) st.innerHTML = '<span class="text-warning">بيتحفظ…</span>';
       try { await q(sb.rpc('set_day_carry', { p_date: d, p: [{ product_id: +i.dataset.p, qty: Number(i.value) || 0 }] })); route(); } catch { if (st) st.innerHTML = '<b class="text-danger">البايت محفظش</b>'; } });
-    $('#dpp').onclick = () => printSheet('تقفيل يوم ' + d, $('#dcl').innerHTML);
+    $('#dpp').onclick = () => printSheet('تقفيل يوم ' + d, $('#dcp').innerHTML);
     $('#dcls') && ($('#dcls').onclick = async () => { const r = await ask('تقفيل يوم ' + d, 'الأرقام هتتثبّت زي ما هي دلوقتي (من غير حركة مخزن). المحاسب يقدر يفتحه تاني. اكتب ملاحظة لو حابب:', { ok: 'تقفيل', input: 'ملاحظة' }); if (r === null || r === false) return;
       await q(sb.rpc('close_day', { p_date: d, p_notes: r || null })); toast('اتقفل يوم ' + d); route(); });
     $('#dreo') && ($('#dreo').onclick = async () => { const r = await ask('فتح تقفيل يوم ' + d, 'الأرقام هترجع لايف. اكتب السبب:', { ok: 'فتح', input: 'السبب' }); if (!r) return;
