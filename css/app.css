@@ -758,3 +758,4 @@ html,body{overflow-x:hidden}
 .held-card{cursor:default}
 .held-card small{display:block}
 .held-card.done{opacity:.6}
+.tarek{margin-top:8px;border:1px solid var(--border);border-radius:var(--radius-md);padding:8px;max-height:45vh;overflow:auto}.tarek summary{cursor:pointer}.tarek table{width:100%;font-size:13px}.tarek td,.tarek th{padding:3px 6px}
