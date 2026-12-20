@@ -857,6 +857,21 @@ async function balanceOf(customerId) {
   return Number(r.data.balance);
 }
 
+// الرصيد السابق لفاتورة = رصيد العميل لحظة اعتمادها (من غيرها ومن غير اللي اتدفع عليها) — نفس حساب 032 من غير تعديل في القاعدة.
+// الرصيد الحالي ناقص كل اللي حصل من وقت الاعتماد (الفاتورة دي والفواتير اللي بعدها والسداد من ساعتها أو عليها)
+async function prevBalanceAt(inv) {
+  const now = await balanceOf(inv.customer_id); if (now == null) return null;
+  if (inv.status !== 'approved' || !inv.approved_at) return { prev: now, now };
+  const [later, pays] = await Promise.all([
+    q(sb.from('invoices').select('id,discount,approved_at').eq('customer_id', inv.customer_id).eq('status', 'approved').gte('approved_at', inv.approved_at)),
+    q(sb.from('customer_payments').select('amount').eq('customer_id', inv.customer_id).eq('status', 'posted').or(`created_at.gte.${inv.approved_at},invoice_id.eq.${inv.id}`)),
+  ]);
+  const aft = later.filter(x => x.id === inv.id || x.approved_at > inv.approved_at || x.id > inv.id);
+  const ls = aft.length ? await q(sb.from('invoice_lines').select('invoice_id,qty,price').in('invoice_id', aft.map(x => x.id)).eq('active', true)) : [];
+  const after = linesTotal(ls) - aft.reduce((a, x) => a + Number(x.discount || 0), 0);
+  return { prev: now - after + pays.reduce((a, p) => a + Number(p.amount), 0), now };
+}
+
 // ---------- إشعار استلام / صرف نقدية (طباعة) ----------
 function printVoucher({ kind, no, date, party, amount, statement, method, notes }) {
   let st = $('#page-size'); if (!st) { st = document.createElement('style'); st.id = 'page-size'; document.head.append(st); }
@@ -2351,11 +2366,25 @@ async function reviewInvoices({ date = today(), driver = '', startId = null, onD
       $('#rvn', m).textContent = `فاتورة ${i + 1} من ${ids.length}`; $('#rvp', m).disabled = i === 0; $('#rvx', m).disabled = i === ids.length - 1;
       b.innerHTML = empty('بيحمّل...');
       const [x] = await fetchInvoices([ids[i]]); if (!x) return;
-      const t = linesTotal(x.lines) - Number(x.inv.discount || 0), rem = t - x.paid;
-      b.innerHTML = `<div class="row" style="align-items:center;flex-wrap:wrap;gap:8px"><b style="font-size:17px">${esc(icname(x.inv))}</b>${stBadge(x.inv.status)}<span class="muted">${x.inv.invoice_no ? 'رقم ' + x.inv.invoice_no : '#' + x.inv.id} · ${esc(pname(x.inv.driver_id) || 'من غير مندوب')}${x.inv.approver_name ? ' · ' + esc(x.inv.approver_name) : ''}</span></div>
-        ${table('<th>الصنف</th><th class="n">الكمية</th><th class="n">السعر</th><th class="n">الإجمالي</th>', x.lines.map(l => `<tr><td>${esc(prod(l.product_id)?.name)}</td><td class="n">${fmt(l.qty)}</td><td class="n">${money(l.price)}</td><td class="n">${money(l.qty * l.price)}</td></tr>`).join(''), { max: false })}
-        <div class="summary" style="margin-top:10px"><div class="r"><span class="muted">الصافي</span><b class="num">${money(t)}</b></div><div class="r"><span class="muted">المدفوع لحد دلوقتي</span><b class="num">${money(x.paid)}</b></div>
-          <div class="r net"><span>الباقي آجل</span><b>${money(Math.max(0, rem))}</b></div>
+      const cur = ids[i], inv = x.inv, disc = Number(inv.discount || 0), sub = linesTotal(x.lines), t = sub - disc, rem = t - x.paid;
+      const pb = inv.customer_id ? await prevBalanceAt(inv).catch(() => null) : null; if (ids[i] !== cur) return;
+      const sg = v => `<b class="num ${v > 0.009 ? 'text-danger' : v < -0.009 ? 'text-success' : ''}">${money(v)}</b>${v < -0.009 ? ' <small class="muted">(له)</small>' : ''}`;
+      const cu = inv.customer_id ? byId(S.customers, inv.customer_id) : null, ph = cu?.phone || inv.customer_phone_text, ad = cu?.address || inv.customer_address_text;
+      const info = [['التاريخ', inv.biz_date], ['اتعملت', tm(inv.created_at)], inv.approved_at && ['اتعتمدت', tm(inv.approved_at)], ['المندوب', pname(inv.driver_id) || 'من غير مندوب'],
+        inv.rep_id && ['المندوب (بيع)', pname(inv.rep_id)], inv.approver_name && ['المحاسب', inv.approver_name], ['النوع', inv.sale_type + (inv.price_mode ? ' · ' + inv.price_mode : '')],
+        ph && ['تليفون', ph], ad && ['العنوان', ad]].filter(Boolean);
+      b.innerHTML = `<div class="row" style="align-items:center;flex-wrap:wrap;gap:8px"><b style="font-size:17px">${esc(icname(inv))}</b>${stBadge(inv.status)}<span class="muted">${inv.invoice_no ? 'رقم ' + inv.invoice_no : '#' + inv.id}</span></div>
+        <div class="muted" style="display:flex;flex-wrap:wrap;gap:4px 14px;margin:6px 0;font-size:13px">${info.map(([k, v]) => `<span>${k}: <b style="color:var(--text,inherit)">${esc(String(v))}</b></span>`).join('')}</div>
+        ${inv.notes ? `<div class="alert alert-warning" style="margin:6px 0;padding:6px 10px">ملاحظات: ${esc(inv.notes)}</div>` : ''}
+        ${table('<th>الصنف</th><th class="n">الكمية</th><th class="n">السعر</th><th class="n">الإجمالي</th>', x.lines.map(l => `<tr${Number(l.price) ? '' : ' style="background:rgba(192,57,43,.08)" title="السعر صفر"'}><td>${esc(prod(l.product_id)?.name)}</td><td class="n">${fmt(l.qty)}</td><td class="n">${money(l.price)}</td><td class="n">${money(l.qty * l.price)}</td></tr>`).join('')
+          + `<tr style="font-weight:700"><td>${x.lines.length} صنف</td><td class="n">${fmt(x.lines.reduce((a, l) => a + Number(l.qty), 0))}</td><td></td><td class="n">${money(sub)}</td></tr>`, { max: false })}
+        <div class="summary" style="margin-top:10px">${pb ? `<div class="r"><span class="muted">الرصيد السابق (قبل الفاتورة)</span>${sg(pb.prev)}</div>` : ''}
+          ${disc ? `<div class="r"><span class="muted">الإجمالي</span><b class="num">${money(sub)}</b></div><div class="r"><span class="muted">الخصم</span><b class="num">${money(disc)}</b></div>` : ''}
+          <div class="r"><span class="muted">صافي الفاتورة</span><b class="num">${money(t)}</b></div>
+          ${pb ? `<div class="r"><span class="muted">الإجمالي مع السابق</span>${sg(pb.prev + t)}</div>` : ''}
+          <div class="r"><span class="muted">المدفوع على الفاتورة</span><b class="num">${money(x.paid)}</b></div>
+          <div class="r"><span class="muted">الباقي آجل من الفاتورة</span><b class="num">${money(Math.max(0, rem))}</b></div>
+          ${pb ? `<div class="r net"><span>الرصيد بعد الفاتورة</span><b>${money(pb.prev + t - x.paid)}</b></div>${Math.abs(pb.now - (pb.prev + t - x.paid)) > 0.009 ? `<div class="r"><span class="muted">رصيد العميل دلوقتي (بعد اللي جه بعدها)</span>${sg(pb.now)}</div>` : ''}` : ''}
           ${x.inv.status === 'approved' ? `<div class="r"><span>إجمالي المدفوع على الفاتورة</span><span style="display:flex;gap:6px"><input id="rvi" type="number" min="0" inputmode="decimal" value="${x.paid || ''}" placeholder="0" style="width:130px"><button class="btn btn-success btn-sm" id="rvs">حفظ</button><button class="btn btn-ghost btn-sm" id="rva" title="الفاتورة كلها اتدفعت">كلها</button></span></div><div class="r"><span></span><button class="btn btn-warning btn-sm" id="rve">تعديل الأسعار / الكميات</button></div>`
             : '<div class="r"><span class="muted">الفاتورة لسه متعتمدتش، اعتمدها الأول من القايمة</span></div>'}</div>`;
       const inp = $('#rvi', b); if (inp) { setTimeout(() => inp.select(), 30);
