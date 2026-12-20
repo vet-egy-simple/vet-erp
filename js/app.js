@@ -117,8 +117,9 @@ async function showAttachments(ref, refId, title = '', v = null) {
       <div class="section-title" style="margin-top:10px">📎 الورق المرفق</div>` : '';
   modal({ wide: true, title: (v ? 'إشعار ' + esc(v.no) : '📎 صور الحركة') + (title ? ': ' + esc(title) : ''), body: `${vHead}<div class="att-grid">${rows.map((r, i) => `<div class="att-card"><a href="${esc(urls[i]?.signedUrl || '#')}" target="_blank" rel="noopener"><img src="${esc(urls[i]?.signedUrl || '')}"></a>
       <small class="muted">${esc(uname(r.created_by) || '')} · ${dt(r.created_at)}</small>${can ? ` <button class="btn btn-ghost btn-sm" data-hide="${r.id}">إخفاء</button>` : ''}</div>`).join('') || '<div class="muted">مفيش صور لسه.</div>'}</div>
-    ${can ? attachZone('attx') : ''}`, foot: (v && can && ['customer', 'supplier', 'expense'].includes(ref) ? `<button class="btn btn-danger" id="attcx">إلغاء الحركة</button>` : '') + (v ? `<button class="btn btn-info" id="attpv">${ico('print')} طباعة الإشعار</button>` : '') + (can ? `<button class="btn btn-primary" id="attsv">رفع الصور</button>` : '') },
+    ${can ? attachZone('attx') : ''}`, foot: (v && can && ['customer', 'supplier', 'expense'].includes(ref) ? `<button class="btn btn-danger" id="attcx">إلغاء الحركة</button>` : '') + (v && can && v.edit && ['customer', 'supplier'].includes(ref) ? `<button class="btn btn-warning" id="atted">✎ تعديل</button>` : '') + (v ? `<button class="btn btn-info" id="attpv">${ico('print')} طباعة الإشعار</button>` : '') + (can ? `<button class="btn btn-primary" id="attsv">رفع الصور</button>` : '') },
   (m, close) => { if (v) $('#attpv', m).onclick = () => printVoucher(v); if (!can) return; const get = bindAttach(m, 'attx');
+    const edb = $('#atted', m); if (edb) edb.onclick = () => editPayment(ref, refId, v);
     const cxb = $('#attcx', m); if (cxb) cxb.onclick = async () => {   // إلغاء بسجل (مش حذف): الرصيد والخزنة بيرجعوا، والتحويل بين طرفين بيتلغي بطرفيه
       const why = await ask('إلغاء الحركة', `إشعار ${esc(v.no)} بمبلغ ${money(v.amount)} ج هيتلغي، ورصيد ${esc(v.party)} والخزنة هيرجعوا زي ما كانوا. الحركة مش هتتمسح، هتفضل ظاهرة ملغية بالسبب. اكتب السبب:`, { ok: 'إلغاء الحركة', danger: true, input: 'السبب' }); if (!why) return;
       await q(sb.rpc('cancel_payment', { p_table: ref, p_id: +refId, p_reason: why })); toast('اتلغت الحركة');
@@ -127,6 +128,25 @@ async function showAttachments(ref, refId, title = '', v = null) {
     $('.att-grid', m).onclick = async e => { const h = e.target.closest('[data-hide]')?.dataset.hide; if (!h) return;
       const r = await ask('إخفاء الصورة', 'الصورة مش هتتمسح، هتتخفى بس. اكتب السبب:', { ok: 'إخفاء', danger: true, input: 'السبب' }); if (!r) return;
       await q(sb.from('attachments').update({ hidden: true, hide_reason: r }).eq('id', +h)); close(); showAttachments(ref, refId, title, v); }; });
+}
+// تعديل تحصيل/سداد (054): المبلغ والتاريخ والخزنة والطرف والملاحظة، بسبب بيتسجل. الأرصدة والخزن بتتظبط لوحدها
+function editPayment(ref, id, v) {
+  const parties = ref === 'customer' ? (S.customers || []).filter(c => c.active !== false || c.id === v.pid) : (S.suppliers || []);
+  modal({ title: `تعديل ${v.kind === 'in' ? 'تحصيل' : 'سداد'} ${esc(v.no)}`, body: `<div class="row">
+      <div class="form-group"><label>${ref === 'customer' ? 'العميل' : 'المورد'}</label><select id="epp" data-search>${parties.map(x => `<option value="${x.id}" ${x.id === v.pid ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></div>
+      <div class="form-group"><label>المبلغ</label><input id="epa" type="number" step="0.01" min="0" class="num" value="${v.amount}"></div>
+      <div class="form-group"><label>التاريخ</label><input id="epd" type="date" value="${esc(v.date)}"></div>
+      <div class="form-group acc-sel"><label>${v.kind === 'in' ? 'دخلت في' : 'اتدفعت من'}</label><select id="epc">${accountOptions(v.acc)}</select></div></div>
+    <div class="form-group"><label>ملحوظة</label><input id="epn" value="${esc(v.notes || '')}"></div>
+    <div class="form-group"><label>سبب التعديل (إجباري، هيتسجل باسمك)</label><input id="epr" placeholder="مثلا: المبلغ اتكتب غلط"></div>`,
+    foot: `<button class="btn btn-ghost" data-x>رجوع</button><button class="btn btn-primary" id="eps">حفظ التعديل</button>` },
+  (m, close) => { $('#eps', m).onclick = e => {
+    const amount = Number($('#epa', m).value), reason = $('#epr', m).value.trim();
+    if (!(amount > 0)) return toast('اكتب المبلغ', 'err'); if (!$('#epd', m).value) return toast('اكتب التاريخ', 'err');
+    if (!reason) { $('#epr', m).focus(); return toast('اكتب سبب التعديل', 'err'); }
+    busy(e.currentTarget, async () => {
+      await q(sb.rpc('edit_payment', { p_table: ref, p_id: +id, p_reason: reason, p: { amount, date: $('#epd', m).value, account_id: Number($('#epc', m).value) || null, party_id: Number($('#epp', m).value) || null, notes: $('#epn', m).value.trim() } }));
+      toast('اتعدلت الحركة'); document.querySelectorAll('.modal-bg').forEach(x => x.remove()); route(); }); }; });
 }
 // عدد الصور لكل حركة (للزرار 📎 في الكشوف)
 async function attCounts(ref, ids) { const m = new Map(); if (!ids.length) return m;
@@ -3222,7 +3242,7 @@ async function custMoves(id) {
   const itemsOf = i => [...il.filter(l => l.invoice_id === i.id).map(l => ({ name: prod(l.product_id)?.name || '#' + l.product_id, qty: +l.qty, price: +l.price })), ...(Number(i.discount) ? [{ name: 'خصم على الفاتورة', qty: null, price: null, v: -Number(i.discount) }] : [])];
   return { open: Number(c.opening_balance), rows: [...invs.map(i => ({ d: i.biz_date, k: 'فاتورة بيع' + (i.sale_type === 'قطاعي' ? ' (قطاعي)' : ''), no: i.invoice_no, dr: Number(byId(tot, i.id)?.total || 0), cr: 0, n: i.notes, inv: i.id, items: itemsOf(i), u: i.approver_name || uname(i.created_by), at: i.approved_at || i.created_at })),
     ...pays.map(p => ({ d: p.pay_date, k: p.party_xfer_id ? esc((p.notes || 'تحويل').split(' · ')[0]) : p.kind === 'discount' ? 'خصم مسموح به' : (p.invoice_id ? 'دفع مع فاتورة' : 'تحصيل') + ' (' + (accName(p.account_id) || METHOD[p.method] || '') + ')', no: p.party_xfer_id ? 'ت.ط-' + p.party_xfer_id : p.kind === 'payment' ? 'ق-' + p.id : '', dr: Math.max(0, -Number(p.amount)), cr: Math.max(0, Number(p.amount)), n: p.party_xfer_id ? (p.notes || '').split(' · ').slice(1).join(' · ') : p.notes , u: uname(p.created_by), at: p.created_at,
-      pay: p.kind === 'payment' ? { ref: 'customer', id: p.id, kind: +p.amount < 0 ? 'out' : 'in', no: p.party_xfer_id ? 'ت.ط-' + p.party_xfer_id : 'ق-' + p.id, date: p.pay_date, party: c.name, amount: Math.abs(+p.amount), statement: p.party_xfer_id ? (p.notes || '') : (p.invoice_id ? 'دفع مع فاتورة' : 'سداد من الحساب') + (accName(p.account_id) ? ' · في ' + accName(p.account_id) : ''), method: p.method, notes: p.notes } : null }))] };
+      pay: p.kind === 'payment' ? { ref: 'customer', id: p.id, kind: +p.amount < 0 ? 'out' : 'in', no: p.party_xfer_id ? 'ت.ط-' + p.party_xfer_id : 'ق-' + p.id, date: p.pay_date, party: c.name, amount: Math.abs(+p.amount), statement: p.party_xfer_id ? (p.notes || '') : (p.invoice_id ? 'دفع مع فاتورة' : 'سداد من الحساب') + (accName(p.account_id) ? ' · في ' + accName(p.account_id) : ''), method: p.method, notes: p.notes, acc: p.account_id, pid: p.customer_id, edit: !p.party_xfer_id && !p.invoice_id } : null }))] };
 }
 async function suppMoves(id) {
   const s = byId(S.suppliers, id);
@@ -3233,7 +3253,7 @@ async function suppMoves(id) {
   const fuel = (await sb.from('fuel_logs').select('*,vehicles(name)').eq('supplier_id', id).eq('status', 'open')).data || [];   // جاز على الحساب (047)
   const R = { open: Number(s.opening_balance), rows: [...fuel.map(f => ({ d: f.log_date, k: 'جاز على الحساب' + (f.vehicles?.name ? ' · ' + f.vehicles.name : '') + ` · ${fmt(f.liters)} لتر × ${money(f.price)}`, no: 'ج-' + f.id, dr: Number(f.amount), cr: 0, n: f.notes, u: uname(f.created_by), at: f.created_at })), ...exps.map(e => ({ d: e.exp_date, k: 'مصروف آجل: ' + (e.expense_items?.name || 'بند') + (e.vehicles?.name ? ' · ' + e.vehicles.name : ''), no: e.supplier_invoice_no || 'م-' + e.id, dr: Number(e.amount), cr: 0, n: e.notes, u: uname(e.created_by), at: e.created_at })), ...ps.map(p => ({ d: p.purchase_date, k: p.is_return ? 'مرتجع للمورد' : 'فاتورة شراء', no: p.supplier_invoice_no || '#' + p.id, pur: p.id, u: uname(p.created_by), at: p.created_at, dr: ls.filter(l => l.purchase_id === p.id).reduce((a, l) => a + l.qty * l.cost, 0) - Number(p.discount || 0), cr: 0, n: p.notes })),
     ...pays.map(p => ({ d: p.pay_date, k: p.party_xfer_id ? esc((p.notes || 'تحويل').split(' · ')[0]) : (p.purchase_id ? 'دفع مع فاتورة شراء' : 'سداد') + ' (' + (accName(p.account_id) || METHOD[p.method] || '') + ')', no: p.party_xfer_id ? 'ت.ط-' + p.party_xfer_id : 'ص-' + p.id, dr: Math.max(0, -Number(p.amount)), cr: Math.max(0, Number(p.amount)), n: p.party_xfer_id ? (p.notes || '').split(' · ').slice(1).join(' · ') : p.notes, u: uname(p.created_by), at: p.created_at,
-      pay: { ref: 'supplier', id: p.id, kind: +p.amount < 0 ? 'in' : 'out', no: p.party_xfer_id ? 'ت.ط-' + p.party_xfer_id : 'ص-' + p.id, date: p.pay_date, party: s.name, amount: Math.abs(+p.amount), statement: p.party_xfer_id ? (p.notes || '') : (p.purchase_id ? 'دفع مع فاتورة شراء' : 'سداد لمورد') + (accName(p.account_id) ? ' · من ' + accName(p.account_id) : ''), method: p.method, notes: p.notes } }))] };
+      pay: { ref: 'supplier', id: p.id, kind: +p.amount < 0 ? 'in' : 'out', no: p.party_xfer_id ? 'ت.ط-' + p.party_xfer_id : 'ص-' + p.id, date: p.pay_date, party: s.name, amount: Math.abs(+p.amount), statement: p.party_xfer_id ? (p.notes || '') : (p.purchase_id ? 'دفع مع فاتورة شراء' : 'سداد لمورد') + (accName(p.account_id) ? ' · من ' + accName(p.account_id) : ''), method: p.method, notes: p.notes, acc: p.account_id, pid: p.supplier_id, edit: !p.party_xfer_id && !p.purchase_id } }))] };
   R.rows.forEach(x => { const pu = x.pur && ps.find(p => p.id === x.pur); if (!pu) return;
     x.items = [...ls.filter(l => l.purchase_id === pu.id).map(l => ({ name: prod(l.product_id)?.name || '#' + l.product_id, qty: +l.qty, price: +l.cost })), ...(Number(pu.discount) ? [{ name: 'خصم المورد', qty: null, price: null, v: -Number(pu.discount) }] : [])];
     if (pu.is_return) { x.cr = x.dr; x.dr = 0; } });
