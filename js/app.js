@@ -1825,7 +1825,7 @@ SCREENS.drivers = async (el) => {
       if (!drv) { $('#mdrv').focus(); return toast('اختار المندوب', 'err'); }
       if (!(n > 0)) { $('#mq').focus(); return toast('اكتب العدد', 'err'); }
       const k = kb.dataset.k;
-      if (!(await ask(DMV_AR[k], `${DMV_AR[k]} <b class="num">${fmt(n)}</b> ${esc(prod(pr)?.name)} ${k === 'load' ? 'على' : 'من'} <b>${esc(pname(drv))}</b>${k === 'dead' ? '<br>النافق بيتخصم من المخزون.' : ''}`, { ok: 'تسجيل', danger: k === 'dead' }))) return;
+      if (!(await ask(DMV_AR[k], `${DMV_AR[k]} <b class="num">${fmt(n)}</b> ${esc(prod(pr)?.name)} ${k === 'load' ? 'على' : 'من'} <b>${esc(pname(drv))}</b>`, { ok: 'تسجيل', danger: k === 'dead' }))) return;
       return busy(kb, async () => { await q(sb.rpc('add_driver_move', { p: { biz_date: d, driver_id: drv, product_id: pr, kind: k, qty: n, reason: $('#mr').value.trim() } }));
         toast(`اتسجل ${DMV_AR[k]} ${fmt(n)} لـ ${pname(drv)}`); route(); }); }
     const cx = e.target.closest('[data-cxm]');
@@ -1842,10 +1842,10 @@ SCREENS.drivers = async (el) => {
           r.dead = c.dead; r.ret = c.ret; r.remaining = +r.loaded - +r.sold - c.dead - c.ret; });
         S.dirty = false; toast('اتحفظ الراجع والنافق'); } }
     if (cls) { const id = +cls.dataset.cls, sh = rows.filter(r => r.driver_id === id && +r.remaining);
-      const r = await ask('تقفيل يوم ' + pname(id), sh.length ? `لسه معاه: ${sh.map(x => `<b>${esc(prod(x.product_id)?.name)} ${fmt(x.remaining)}</b>`).join('، ')}<br>لو قفلت دلوقتي ده هيتسجل <b class="text-danger">عجز</b> ويتخصم من المخزون. لو رجّعهم سجّل «رجوع للشركة» الأول.<br>اكتب ملاحظة التقفيل:` : 'الحساب مظبوط (مفيش باقي). اكتب ملاحظة لو حابب:', { ok: 'تقفيل', danger: !!sh.length, input: 'ملاحظة' });
+      const r = await ask('تقفيل يوم ' + pname(id), sh.length ? `لسه معاه: ${sh.map(x => `<b>${esc(prod(x.product_id)?.name)} ${fmt(x.remaining)}</b>`).join('، ')}<br>الفرق الإجمالي: <b class="${sh.reduce((t, x) => t + +x.remaining, 0) > 0 ? 'text-danger' : 'text-warning'}">${fmt(sh.reduce((t, x) => t + +x.remaining, 0))}</b> (موجب = عجز، سالب = زيادة).<br>التقفيل صوري للمراجعة بس، مبيحرّكش المخزن.<br>اكتب ملاحظة التقفيل:` : 'الحساب مظبوط (مفيش باقي). اكتب ملاحظة لو حابب:', { ok: 'تقفيل', danger: !!sh.length, input: 'ملاحظة' });
       if (!r) return; await q(sb.rpc('close_driver_day', { p_date: d, p_driver: id, p_notes: r })); toast('اتقفل يوم ' + pname(id)); return route(); }
     const reo = e.target.closest('[data-reo]');
-    if (reo) { const id = +reo.dataset.reo; const r = await ask('فتح تقفيل ' + pname(id), 'العجز اللي اتخصم هيرجع للمخزون لحد ما تقفل تاني. اكتب السبب:', { ok: 'فتح', input: 'السبب' }); if (!r) return;
+    if (reo) { const id = +reo.dataset.reo; const r = await ask('فتح تقفيل ' + pname(id), 'الورقة هتتفتح للتعديل (مفيش حركة مخزن). اكتب السبب:', { ok: 'فتح', input: 'السبب' }); if (!r) return;
       await q(sb.rpc('reopen_driver_day', { p_date: d, p_driver: id, p_reason: r })); toast('اتفتح التقفيل'); route(); }
   };
 };
