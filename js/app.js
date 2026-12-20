@@ -2392,7 +2392,11 @@ SCREENS.approve = async (el) => {
     bks.length ? qCached('approve_blines', sb.from('booking_lines').select('*').in('booking_id', bks.map(b => b.id))) : [],
   ]);
   if (!navigator.onLine) toast('مفيش نت: الفواتير المستنية من آخر نسخة على الجهاز، والاعتماد هيتحفظ ويترفع لما النت يرجع', 'warn');
-  const E = { id: null, customer_id: null, driver_id: null, lines: [], merge_ids: [], booking_ids: [], discount: 0, notes: '', sale_type: 'جملة', paid: 0, pay_account: defAccount(), held: [], price_mode: '' };
+  const E = { id: null, customer_id: null, driver_id: null, lines: [], merge_ids: [], booking_ids: [], discount: 0, notes: '', sale_type: 'جملة', paid: 0, pay_account: defAccount(), held: [], price_mode: '', inv_date: today() };
+  // تاريخ الفاتورة (biz_date): النهارده افتراضي، أو يوم من آخر 7 أيام لفاتورة اتنست
+  const invDay = () => E.inv_date || today();
+  const showDay = () => { const i = $('#edt'), l = $('#edtl'); if (!i) return; i.value = invDay(); const past = invDay() !== today();
+    i.style.borderColor = past ? 'var(--danger, #c0392b)' : ''; i.style.fontWeight = past ? '700' : ''; l.className = past ? 'text-danger' : 'muted'; l.textContent = past ? (invDay() === addDays(today(), -1) ? 'امبارح' : 'يوم فات') + ': هتدخل في حسابات اليوم ده' : ''; };
   let SPA = null; // أسعار النوع الخاص المختار (045)
   const priceFor = p => E.price_mode && SPA?.get(p?.id) ? SPA.get(p.id).price : Number(E.sale_type === 'قطاعي' && Number(p?.retail_price) > 0 ? p.retail_price : p?.sale_price || 0);
   let tab = 'inv', bal = null;
@@ -2412,7 +2416,8 @@ SCREENS.approve = async (el) => {
         <div class="form-group"><label>المندوب</label><select id="ed">${peopleOptions('driver')}</select><small class="muted" id="edl"></small></div>
         <div class="form-group"><label>نوع السعر</label><select id="epmd">${pmOptions('')}</select></div>
         <div class="form-group" style="flex:0 0 110px" hidden><label>نوع البيع</label><select id="est"><option>جملة</option><option>قطاعي</option></select></div>
-        <div class="form-group"><label class="req">المحاسب</label><input id="ea" value="${esc(S.me.full_name)}" readonly title="الفاتورة بتتسجل باسم اليوزر اللي داخل تلقائي"></div></div>
+        <div class="form-group"><label class="req">المحاسب</label><input id="ea" value="${esc(S.me.full_name)}" readonly title="الفاتورة بتتسجل باسم اليوزر اللي داخل تلقائي"></div>
+        <div class="form-group" style="flex:0 0 150px"><label>تاريخ الفاتورة</label><input type="date" id="edt" value="${today()}" min="${addDays(today(), -7)}" max="${today()}" title="لو فاتورة اتنست من يوم فات: اختار يومها، وهتتحسب في ورقة المندوب والحسابات والتقارير بتاع اليوم ده"><small id="edtl"></small></div></div>
       <div class="search-box" style="margin-bottom:6px">${ico('search')}<input id="ep" placeholder="أضف صنف: اكتب أي جزء من الاسم، ↑↓ واختار بـ Enter (F2)" style="padding-inline-start:40px"></div>
       <div class="chips" id="etop" style="margin:0 0 10px"></div>
       <div class="bird-wrap"><button class="bird-tg" id="bgt" type="button"></button><div id="bgrid"></div></div>
@@ -2619,7 +2624,7 @@ SCREENS.approve = async (el) => {
     const cb = $('#ecbal'); if (cb) cb.innerHTML = E.customer_id && bal != null ? `السابق: ${sg(bal)}` : '';
   };
   const loadBal = async () => { const cid = E.customer_id; bal = null; totals(); const b = cid ? await balanceOf(cid).catch(() => null) : null; if (E.customer_id === cid) { bal = b; totals(); } };
-  const reset = () => { Object.assign(E, { id: null, customer_id: null, driver_id: null, lines: [], merge_ids: [], booking_ids: [], discount: 0, notes: '', sale_type: 'جملة', paid: 0, pay_account: defAccount(), held: [], price_mode: '' }); SPA = null; orig.clear(); bPrice.clear(); bal = null; LP = new Map(); localStorage.removeItem(DK); };
+  const reset = () => { Object.assign(E, { id: null, customer_id: null, driver_id: null, lines: [], merge_ids: [], booking_ids: [], discount: 0, notes: '', sale_type: 'جملة', paid: 0, pay_account: defAccount(), held: [], price_mode: '', inv_date: today() }); SPA = null; showDay(); orig.clear(); bPrice.clear(); bal = null; LP = new Map(); localStorage.removeItem(DK); };
   const take = async (t, id) => {
     if (t === 'inv') {
       const inv = invs.find(i => i.id === id); const ls = il.filter(l => l.invoice_id === id);
@@ -2728,10 +2733,10 @@ SCREENS.approve = async (el) => {
     if (E.paid > net + 0.009) W.push(`المدفوع ${money(E.paid)} أكبر من الفاتورة بـ ${money(E.paid - net)}: الزيادة هتنزل من رصيده القديم`);
     if (sub > 0 && E.discount > sub * 0.15) W.push(`الخصم ${money(E.discount)} أكتر من 15% من الفاتورة`);
     const c = byId(S.customers, E.customer_id); if (c && !c.phone) W.push('العميل ملوش رقم تليفون: مش هتعرف تبعتله الفاتورة واتساب');
-    try { const ts = await q(sb.from('invoices').select('id,invoice_no,discount').eq('customer_id', E.customer_id).eq('status', 'approved').eq('biz_date', today()));
+    try { const ts = await q(sb.from('invoices').select('id,invoice_no,discount').eq('customer_id', E.customer_id).eq('status', 'approved').eq('biz_date', invDay()));
       if (ts.length) { const ls = await q(sb.from('invoice_lines').select('invoice_id,qty,price').in('invoice_id', ts.map(t => t.id)).eq('active', true));
         const dup = ts.find(t => Math.abs(linesTotal(ls.filter(l => l.invoice_id === t.id)) - Number(t.discount || 0) - net) < 0.5);
-        W.unshift(dup ? `<b>ممكن تكون مكررة:</b> فيه فاتورة رقم ${dup.invoice_no || dup.id} لنفس العميل النهارده بنفس المبلغ` : `العميل ده ليه ${ts.length} فاتورة معتمدة النهارده قبل كده`); } } catch { }
+        W.unshift(dup ? `<b>ممكن تكون مكررة:</b> فيه فاتورة رقم ${dup.invoice_no || dup.id} لنفس العميل ${invDay() === today() ? 'النهارده' : 'يوم ' + invDay()} بنفس المبلغ` : `العميل ده ليه ${ts.length} فاتورة معتمدة ${invDay() === today() ? 'النهارده' : 'يوم ' + invDay()} قبل كده`); } } catch { }
     return W;
   }
   // ضغطة واحدة بس: الزرارين (وF8/F9) بيتقفلوا من أول ضغطة لحد ما الاعتماد يخلص أو يتلغي
@@ -2752,15 +2757,20 @@ SCREENS.approve = async (el) => {
     if (needDrv()) return;
     if (E.held.length && !E.driver_id) { $('#ed').focus(); return toast('فيه أصناف متفككة: اختار المندوب اللي هتفضل معاه', 'err'); }
     if (E.paid < 0) return toast('المدفوع مينفعش يبقى بالسالب', 'err');
+    // اليوم المقفول (تقفيل اليوم أو يوم المندوب) لازم يتفتح الأول قبل ما تدخل فيه فاتورة
+    try { const d = invDay(); const [dc, drc] = await Promise.all([q(sb.from('day_closes').select('id').eq('biz_date', d).eq('status', 'closed').limit(1)),
+        E.driver_id ? q(sb.from('driver_closes').select('id').eq('biz_date', d).eq('driver_id', E.driver_id).eq('status', 'closed').limit(1)) : []]);
+      if (dc.length) return toast(`يوم ${d} اتقفل من «تقفيل اليوم». افتحه الأول من تحميل المناديب ← تقفيل اليوم، وبعدين اعتمد الفاتورة`, 'err');
+      if (drc.length) return toast(`يوم ${d} للمندوب ${pname(E.driver_id)} اتقفل. افتحه الأول وبعدين اعتمد الفاتورة`, 'err'); } catch { }
     const low = E.price_mode ? [] : E.lines.filter(l => l.price < Number(prod(l.product_id)?.sale_price || 0));
     const miss = E.price_mode ? E.lines.filter(l => SPA?.get(l.product_id)?.miss) : [];
     if (miss.length && !(await ask('أصناف ناقصها سعر', `${miss.map(l => esc(prod(l.product_id)?.name) + ' (ناقص ' + esc(SPA.get(l.product_id).miss) + ')').join('، ')}<br>هتتحسب بسعر البيع العادي. تكمل؟`, { ok: 'كمل' }))) return;
     const net = linesTotal(E.lines) - E.discount;
     const W = await smartWarnings(net);
-    if (!(await ask(W.length ? 'راجع قبل الاعتماد' : 'اعتماد الفاتورة', `العميل: <b>${esc(icname(E))}</b><br>${E.lines.length} صنف · الصافي <b class="num">${money(net)}</b> جنيه${E.paid ? `<br>المدفوع <b class="num">${money(E.paid)}</b> (في ${esc(accName(E.pay_account))}) · المتبقي <b class="num">${money(net - E.paid)}</b>` : ''}${low.length ? `<br><span class="text-danger">في ${low.length} صنف سعره أقل من سعر البيع العادي.</span>` : ''}${E.held.length ? `<br>✂ ${E.held.length} صنف متفكك هيتسجل إنه مع المندوب <b>${esc(pname(E.driver_id))}</b> (مش هيتحسب على العميل ولا ينقص من المخزون)` : ''}${W.length ? `<div class="alert alert-warn" style="margin:10px 0 0"><b>⚠ خد بالك:</b><ul style="margin:4px 0 0;padding-inline-start:18px">${W.map(w => `<li>${w}</li>`).join('')}</ul></div>` : ''}<br>بعد الاعتماد المخزون والمديونية هيتحدثوا.`, { ok: W.length ? (printIt ? 'راجعت، اعتمد واطبع' : 'راجعت، اعتمد') : (printIt ? 'اعتماد وطباعة' : 'اعتماد') }))) return;
+    if (!(await ask(W.length ? 'راجع قبل الاعتماد' : 'اعتماد الفاتورة', `العميل: <b>${esc(icname(E))}</b><br>${E.lines.length} صنف · الصافي <b class="num">${money(net)}</b> جنيه${E.paid ? `<br>المدفوع <b class="num">${money(E.paid)}</b> (في ${esc(accName(E.pay_account))}) · المتبقي <b class="num">${money(net - E.paid)}</b>` : ''}${low.length ? `<br><span class="text-danger">في ${low.length} صنف سعره أقل من سعر البيع العادي.</span>` : ''}${E.held.length ? `<br>✂ ${E.held.length} صنف متفكك هيتسجل إنه مع المندوب <b>${esc(pname(E.driver_id))}</b> (مش هيتحسب على العميل ولا ينقص من المخزون)` : ''}${W.length ? `<div class="alert alert-warn" style="margin:10px 0 0"><b>⚠ خد بالك:</b><ul style="margin:4px 0 0;padding-inline-start:18px">${W.map(w => `<li>${w}</li>`).join('')}</ul></div>` : ''}${invDay() !== today() ? `<div class="alert alert-warn" style="margin:10px 0 0">📅 الفاتورة هتتسجل بتاريخ <b class="num">${invDay()}</b> (مش النهارده): هتدخل في ورقة المندوب وحسابات وتقارير اليوم ده.</div>` : ''}<br>بعد الاعتماد المخزون والمديونية هيتحدثوا.`, { ok: W.length ? (printIt ? 'راجعت، اعتمد واطبع' : 'راجعت، اعتمد') : (printIt ? 'اعتماد وطباعة' : 'اعتماد') }))) return;
     await busy(btn, async () => {
       const prev = await balanceOf(E.customer_id);
-      const P = { ...E, lines: E.lines.map(l => ({ ...l })), approver_name: $('#ea').value, offline_day: today(), offline_at: new Date().toISOString() };
+      const P = { ...E, lines: E.lines.map(l => ({ ...l })), approver_name: $('#ea').value, offline_day: invDay(), offline_at: new Date().toISOString() };
       const q1 = await submitOrQueue({ type: 'rpc', name: 'approve_invoice2', args: { p: P } }, `اعتماد فاتورة ${icname(E)} · ${money(net)} ج${E.paid ? ` · مدفوع ${money(E.paid)}` : ''}`);
       if (q1.queued) {
         // المخزون كان محجوز لفواتير المخزن؛ الفاتورة الجديدة بتنقص المتاح
@@ -2789,6 +2799,7 @@ SCREENS.approve = async (el) => {
       SCREENS.approve(el); indicators();
     });
   };
+  $('#edt').onchange = () => { const v = $('#edt').value; E.inv_date = v && v >= addDays(today(), -7) && v <= today() ? v : today(); if (v && E.inv_date !== v) toast('التاريخ لازم يكون من آخر 7 أيام ومش بعد النهارده', 'err'); showDay(); S.dirty = true; };
   $('#eok').onclick = e => approve(true, e.currentTarget);
   $('#eok2').onclick = e => approve(false, e.currentTarget);
   S.keys = { F2: () => $('#ep').focus(), F3: () => $('#ec').focus(), F6: () => $('#edi').select(), F7: () => $('#esv').click(), F8: () => $('#eok2').click(), F9: () => $('#eok').click() };
@@ -2796,7 +2807,7 @@ SCREENS.approve = async (el) => {
   if (dr && dr.lines?.length && !E.lines.length) {
     const c = byId(S.customers, dr.customer_id);
     $('#walert').insertAdjacentHTML('beforebegin', `<div class="alert alert-warn" id="edraft" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">فيه فاتورة مكتوبة ومتحفظتش (${dr.lines.length} صنف${c ? ' · ' + esc(c.name) : ''} · ${dt(new Date(dr.at).toISOString())}) <span style="flex:1"></span><button class="btn btn-primary btn-sm" id="edr1">كمّلها</button><button class="btn btn-ghost btn-sm" id="edr2">امسحها</button></div>`);
-    $('#edr1').onclick = () => { delete dr.at; Object.assign(E, dr); $('#edraft').remove(); const cc = byId(S.customers, E.customer_id); $('#ec').value = cc ? custLabel(cc) : ''; $('#ed').value = E.driver_id || ''; $('#en').value = E.notes || ''; $('#edi').value = E.discount || 0; S.dirty = true; drawE(); loadBal(); loadLast(); };
+    $('#edr1').onclick = () => { delete dr.at; Object.assign(E, dr); $('#edraft').remove(); const cc = byId(S.customers, E.customer_id); $('#ec').value = cc ? custLabel(cc) : ''; $('#ed').value = E.driver_id || ''; $('#en').value = E.notes || ''; $('#edi').value = E.discount || 0; if (!E.inv_date || E.inv_date < addDays(today(), -7) || E.inv_date > today()) E.inv_date = today(); showDay(); S.dirty = true; drawE(); loadBal(); loadLast(); };
     $('#edr2').onclick = () => { localStorage.removeItem(DK); $('#edraft').remove(); };
   }
   drawE(); heldCount();
