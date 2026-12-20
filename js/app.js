@@ -3922,7 +3922,14 @@ SCREENS.reports = async (el) => {
       const mv = await q(sb.from('stock_moves').select('*').eq('product_id', p.id).order('move_date').order('id'));
       const RT = { opening: 'رصيد أول', purchase: 'شراء', sale: 'بيع', return: 'مرتجع', adjust: 'تسوية', cancel: 'إلغاء فاتورة' };
       const invNo = new Map((mv.some(m => ['sale', 'cancel'].includes(m.ref_type) && m.ref_id != null) ? await q(sb.from('invoices').select('id,invoice_no,customer_id').in('id', [...new Set(mv.filter(m => ['sale', 'cancel'].includes(m.ref_type) && m.ref_id != null).map(m => m.ref_id))])) : []).map(i => [i.id, i]));
-      let bal = mv.filter(m => m.move_date < a).reduce((x, m) => x + Number(m.qty), 0); const rs = mv.filter(m => m.move_date >= a && m.move_date <= b);
+      // الملغي ميتحسبش في الاتجاهين (20/12): فاتورة اتلغت = حركة البيع + حركة إلغائها، وفتح تقفيل مندوب = التسوية القديمة + حركة الفتح
+      const hid = new Set(), sq = new Map();
+      mv.forEach(m => { if (m.ref_id != null && ['sale', 'cancel'].includes(m.ref_type)) { const g = sq.get(m.ref_id) || { s: 0, c: false, ms: [] }; g.s += Number(m.qty); if (m.ref_type === 'cancel') g.c = true; g.ms.push(m); sq.set(m.ref_id, g); } });
+      sq.forEach(g => { if (g.c && Math.abs(g.s) < 1e-9) g.ms.forEach(m => hid.add(m.id)); });
+      mv.forEach((m, i) => { const rep = m.ref_type === 'cancel' && m.ref_id == null && (m.note || '').match(/^فتح تقفيل المندوب (.+?):/); if (!rep) return;
+        for (let j = i - 1; j >= 0; j--) { const x = mv[j]; if (!hid.has(x.id) && x.ref_type === 'adjust' && Number(x.qty) === -Number(m.qty) && (x.note || '').includes('المندوب ' + rep[1] + ' (تقفيل')) { hid.add(x.id); hid.add(m.id); break; } } });
+      const vis = mv.filter(m => !hid.has(m.id)), nHid = mv.filter(m => hid.has(m.id) && m.move_date >= a && m.move_date <= b).length;
+      let bal = vis.filter(m => m.move_date < a).reduce((x, m) => x + Number(m.qty), 0); const rs = vis.filter(m => m.move_date >= a && m.move_date <= b);
       let tin = 0, tout = 0;
       // ملخص الصنف خلال الفترة: إجمالي الشراء والبيع وعددهم (15/12)
       const [sl, pl] = await Promise.all([
@@ -3937,8 +3944,8 @@ SCREENS.reports = async (el) => {
         ${card('متوسط سعر البيع', S1.q ? money(S1.v / S1.q) : '—', canMoney() && P1.q ? 'متوسط الشراء ' + money(P1.v / P1.q) : '')}</div>`;
       html = sumHtml + table('<th>التاريخ</th><th>نوع الحركة</th><th>رقم الفاتورة</th><th>العميل</th><th class="n">وارد</th><th class="n">صادر</th><th class="n">الرصيد</th>', `<tr><td class="num">${a}</td><td colspan="5"><b>رصيد أول المدة</b></td><td class="n"><b>${fmt(bal)}</b></td></tr>` +
         rs.map(m => { bal += Number(m.qty); m.qty > 0 ? tin += Number(m.qty) : tout -= Number(m.qty); const iv = invNo.get(m.ref_id);
-          return `<tr><td class="num">${m.move_date}</td><td>${RT[m.ref_type] || m.ref_type}</td><td class="num">${['sale', 'cancel'].includes(m.ref_type) ? (iv?.invoice_no || '#' + m.ref_id) : m.ref_type === 'purchase' ? 'ش-' + m.ref_id : ''}</td><td>${['sale', 'cancel'].includes(m.ref_type) ? esc(cname(iv?.customer_id)) : ''}</td><td class="n">${m.qty > 0 ? fmt(m.qty) : ''}</td><td class="n">${m.qty < 0 ? fmt(-m.qty) : ''}</td><td class="n"><b>${fmt(bal)}</b></td></tr>`; }).join(''),
-        { max: false, foot: `<div class="tbl-foot"><span>${rs.length} حركة</span><span>وارد <b class="num">${fmt(tin)}</b> · صادر <b class="num">${fmt(tout)}</b> · الرصيد <b class="num">${fmt(bal)}</b></span></div>` });
+          return `<tr><td class="num">${m.move_date}</td><td>${RT[m.ref_type] || m.ref_type}</td><td class="num">${['sale', 'cancel'].includes(m.ref_type) && m.ref_id != null ? (iv?.invoice_no || '#' + m.ref_id) : m.ref_type === 'purchase' ? 'ش-' + m.ref_id : esc(m.note || '')}</td><td>${['sale', 'cancel'].includes(m.ref_type) ? esc(cname(iv?.customer_id)) : ''}</td><td class="n">${m.qty > 0 ? fmt(m.qty) : ''}</td><td class="n">${m.qty < 0 ? fmt(-m.qty) : ''}</td><td class="n"><b>${fmt(bal)}</b></td></tr>`; }).join(''),
+        { max: false, foot: `<div class="tbl-foot"><span>${rs.length} حركة${nHid ? ` · اتشال ${nHid} حركة ملغية (فواتير ملغية وفتح تقفيل مندوب) مش محسوبين في الوارد ولا الصادر` : ''}</span><span>وارد <b class="num">${fmt(tin)}</b> · صادر <b class="num">${fmt(tout)}</b> · الرصيد <b class="num">${fmt(bal)}</b></span></div>` });
     } else if (tab === 'cust') {
       const c = findCustomer($('#rc').value); if (!c) { $('#rr').innerHTML = empty('اختار العميل الأول'); return; }
       title += ': ' + c.name;
