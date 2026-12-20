@@ -9,8 +9,11 @@ import { createClient } from 'npm:@supabase/supabase-js@2';
 const TABLES = ['profiles', 'warehouses', 'people', 'vehicles', 'products', 'customers', 'suppliers', 'bookings', 'booking_lines',
   'invoices', 'invoice_lines', 'purchases', 'purchase_lines', 'price_requests', 'stock_moves', 'customer_payments', 'supplier_payments',
   'crm_calls', 'expense_items', 'expenses', 'cash_vouchers', 'accounts', 'account_transfers', 'profit_rules', 'month_closes', 'audit_log',
-  'driver_moves', 'driver_closes', 'driver_cash', 'invoice_edits', 'person_moves', 'price_sync_log'];
-// كل جداول البرنامج ما عدا app_secrets (بصمة المفتاح). أي جدول جديد لازم يتضاف هنا.
+  'driver_moves', 'driver_closes', 'driver_cash', 'invoice_edits', 'person_moves', 'price_sync_log',
+  'day_closes', 'day_carry', 'fuel_logs', 'held_items', 'held_item_events', 'party_transfers', 'attachments', 'app_settings'];
+// كل جداول البرنامج ما عدا app_secrets (بصمة المفتاح) وpublic_links (توكن اللينك العام). أي جدول جديد لازم يتضاف هنا.
+// الجداول اللي مفيهاش عمود id بتترتب بعمود تاني.
+const ORDER: Record<string, string> = { day_carry: 'biz_date', app_settings: 'key' };
 const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-backup-key' };
 const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...cors, 'Content-Type': 'application/json; charset=utf-8' } });
 const sha256 = async (t: string) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)))).map(b => b.toString(16).padStart(2, '0')).join('');
@@ -26,7 +29,7 @@ Deno.serve(async (req) => {
   const all = async (t: string, f?: (q: any) => any) => {
     const out: any[] = [];
     for (let from = 0; ; from += 1000) {
-      let q = db.from(t).select('*').order('id').range(from, from + 999);
+      let q = db.from(t).select('*').order(ORDER[t] || 'id').range(from, from + 999);
       if (f) q = f(q);
       const { data, error } = await q;
       if (error) throw new Error(t + ': ' + error.message);
