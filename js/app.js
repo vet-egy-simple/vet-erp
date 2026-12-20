@@ -947,7 +947,7 @@ const SCREENS = {};
 // ---------- بحث سريع: جزء من الاسم (أو كذا كلمة) من غير ما الهمزات والتاء المربوطة تفرق ----------
 // ---------- الأسعار الخاصة للعملاء (045) ----------
 // السعر بيتحسب في قاعدة البيانات (special_prices) عشان أمين المخزن ميشوفش سعر الشراء، وبيتخزن على بند الفاتورة
-const PMODES = { k75: 'سعر خاص: الشراء + 75% من هامش الربح', cost: 'مخزن بني سويف: بسعر الشراء', qebli: 'عملاء الصعيد: الفاتورة بسعر قائمة قبلي' };
+const PMODES = { k75: 'سعر خاص: أحمد خليفة (الشراء + 75% من هامش الربح)', cost: 'مخزن بني سويف: بسعر الشراء', qebli: 'عملاء الصعيد: الفاتورة بسعر قائمة قبلي' };
 const PMSHORT = { k75: 'سعر خاص', cost: 'بسعر الشراء', qebli: 'قائمة قبلي' };
 const pmOptions = sel => `<option value="">السعر العادي</option>` + Object.entries(PMODES).map(([k, v]) => `<option value="${k}" ${k === sel ? 'selected' : ''}>${v}</option>`).join('');
 const SPC = {};
@@ -1026,6 +1026,26 @@ async function lastPrices(customerId) {
   return M;
 }
 const prodSub = p => { const a = S.stock.get(p.id)?.available; return `${money(p.sale_price)} ج${a != null ? ` · متاح ${fmt(a)}` : ''}${p.company ? ' · ' + esc(p.company) : ''}`; };
+// أسعار د طارق جاد (من عبدالفتاح 20/12): بتظهر لأمين المخزن كملحوظة، وهو بيكتب السعر بإيده حسب الكمية
+const TAREK_ID = 67;
+const TAREK = [
+  { t: 'سعر العبوة حسب الكمية', h: ['الصنف', 'أقل من كرتونة', 'في الكرتونة', 'العادي'], r: [
+    ['امينوماكس', 390, 380, 420], ['بيوجارليك', 250, 230, 275], ['سنت تكس', 290, 275, 310], ['متروكير', 180, 170, 195], ['الكتروسي بلس', 330, 320, 350], ['ميجا اويل', 13, 12.5, 14],
+    ['فيروم', 375, 370, 395], ['فيتا داي كلازو', 350, 340, 365], ['انرو سول', 400, 390, 420], ['سالساليك فيتا سي', 260, 255, 275], ['ديفلوفلور', 310, 300, 330], ['كولي برو', 270, 250, 280]] },
+  { t: 'قائمة د طارق صبح', h: ['الصنف', 'سعر د طارق', 'العادي'], r: [
+    ['مالتي فايتمين', 155, 195], ['ديكسجان', 250, 325], ['ليفا برو', 155, 195], ['اكوا بليكس 100 سم حقن', null, 200], ['اكوا بليكس 100 سم شراب', 55, 79]] },
+  { t: 'قائمة د عامر راغب', h: ['الصنف', 'سعر د طارق', 'العادي'], r: [
+    ['اينروكس 100 مل (شراب دواجن)', 21, 24], ['تلمنيكس 100مل', 18, 21], ['مينتولوكس 100مل', 15, 18], ['توب اميون 100 مل', 17, 20], ['توكس فري 100مل', 15, 18], ['اكس ستريس 100 مل', 13, 16],
+    ['ليفربليكس 100مل', 17, 20], ['امبروكوكس 100مل', 24, 27], ['كود ليفر 100مل', 17, 20], ['بيوفلاجيل 100مل', 20, 23], ['جرو فوس 100مل', 11, 14], ['جرو ماكس 100مل', 16, 19],
+    ['هيبا رينال لتر', 220, 250], ['فيتابيوتك', 250, 270], ['توكس كلير', 250, 270], ['فينتولين', 190, 210], ['فيتروكس 100 مل', 14, 17], ['ارثرومايسن', 310, 340],
+    ['اينروكس 100مل (حقن لارج)', 210, 230], ['جارليك بلس', 13, 16], ['كولستين', 190, 220], ['بوفر', 970, 1200], ['سيجما فلور', 14, 17], ['ايج ماكس', 17, 20],
+    ['فانج ستوب', 35, 43], ['نيوديارستين', 23, 27], ['جي جروث', 12, 15]] }];
+// أصناف في قوايم طارق مش موجودة في السيستم باسمها
+const TAREK_MISSING = ['امينوماكس', 'ديكسجان', 'ارثرومايسن', 'بوفر', 'هيبا رينال لتر'];
+const tarekNote = () => `<details open class="tarek"><summary><b>أسعار د طارق جاد</b>: اكتب السعر بإيدك في الفاتورة حسب الكمية</summary>
+  <div class="alert alert-warn" style="margin:6px 0">⚠ ${TAREK_MISSING.join('، ')}: لو طلبها اتأكد من سعرها ضروري الأول. وأي صنف من غير سعر هنا اتأكد من سعره برضه.</div>
+  ${TAREK.map(g => `<div class="section-title" style="margin-top:8px">${esc(g.t)}</div><table class="data-table"><thead><tr>${g.h.map((x, i) => `<th${i ? ' class="n"' : ''}>${esc(x)}</th>`).join('')}</tr></thead><tbody>
+    ${g.r.map(r => `<tr>${r.map((x, i) => i ? `<td class="n">${x == null ? '<span class="text-danger">اتأكد</span>' : money(x)}</td>` : `<td>${esc(x)}</td>`).join('')}</tr>`).join('')}</tbody></table>`).join('')}</details>`;
 // كل تاب في المتصفح ليه معرّف خاص (sessionStorage)، فكل تاب فاتورة مخزن لوحدها ومسودتها لوحدها.
 // «تكرار التاب» بينسخ sessionStorage، فبنسأل التابات التانية: لو حد معاه نفس المعرّف، التاب الجديد ياخد معرّف جديد.
 const rid = () => Math.random().toString(36).slice(2, 10);
@@ -1069,7 +1089,7 @@ SCREENS.invoice = async (el) => {
       <div class="section-title">بيانات العميل</div>
       <div style="position:relative"><input id="cu" placeholder="اكتب حرف من اسم العميل أو رقمه واختار (F3)، أو اكتب الاسم بإيدك" autocomplete="off"></div>
       <div id="cinfo"></div>
-      <div class="form-group" style="margin-top:8px"><label>نوع السعر</label><select id="pm">${pmOptions(draft?.pm || '')}</select><div id="pmw"></div></div>
+      <div class="form-group" style="margin-top:8px"><label>نوع السعر</label><select id="pm"><option value="">السعر العادي</option><optgroup label="سعر خاص: سعر مين؟"><option value="k75">${PMODES.k75}</option><option value="tarek">د طارق جاد (أسعاره في الجنب، والسعر بإيدك)</option></optgroup><option value="cost">${PMODES.cost}</option><option value="qebli">${PMODES.qebli}</option></select><div id="pmw"></div><div id="tkn"></div></div>
       <div id="newc" hidden><div class="alert alert-warn" style="margin-top:8px">✍ اسم مكتوب بإيدك: هيتكتب على الفاتورة بس، ومش هيتسجل عميل في السيستم. الحسابات هي اللي هتربطه بالعميل الصح وقت الاعتماد.</div>
         <div class="row"><div class="form-group"><label>تليفون</label><input id="cph" dir="ltr"></div><div class="form-group"><label>المندوب</label><select id="crep">${peopleOptions('rep')}</select></div></div>
         <div class="form-group"><label>العنوان</label><input id="cad"></div></div>
@@ -1085,9 +1105,10 @@ SCREENS.invoice = async (el) => {
   if (draft?.customer) $('#cu').value = draft.customer;
   if (draft?.cph) $('#cph').value = draft.cph;
   if (draft?.cad) $('#cad').value = draft.cad;
-  let pm = draft?.pm || '', SP = null;
+  let pm = draft?.pm || '', SP = null, tk = !!draft?.tk;
+  const showTk = () => { $('#tkn').innerHTML = tk ? tarekNote() : ''; if (tk) $('#pm').value = 'tarek'; };
   const wPrice = p => { if (!pm || isBird(p)) return Number(p.sale_price); const s = SP?.get(p.id); return s ? (pm === 'qebli' ? s.print : s.price) : Number(p.sale_price); };
-  const persist = () => { localStorage[DK] = JSON.stringify({ at: Date.now(), editId, pm, cart, customer: $('#cu').value, cph: $('#cph').value, cad: $('#cad').value, discount: $('#disc').value, notes: $('#notes').value }); S.dirty = cart.length > 0; };
+  const persist = () => { localStorage[DK] = JSON.stringify({ at: Date.now(), editId, pm, tk, cart, customer: $('#cu').value, cph: $('#cph').value, cad: $('#cad').value, discount: $('#disc').value, notes: $('#notes').value }); S.dirty = cart.length > 0; };
   const list = () => {
     const t = term.toLowerCase();
     shown = S.products.filter(p => p.active && !whHide(p) && (filter === 'الكل' || p.kind === filter) && (!t || p.name.toLowerCase().includes(t) || (p.company || '').toLowerCase().includes(t)));
@@ -1168,8 +1189,9 @@ SCREENS.invoice = async (el) => {
   $('#cu').oninput = custInfo;
   $('#cu').addEventListener('blur', () => setTimeout(custInfo, 200));
   picker($('#cu'), { items: () => S.customers.filter(c => c.active), text: c => c.name + ' ' + (c.phone || '') + ' ' + (c.address || ''), label: c => c.name, sub: c => esc([c.phone, c.address].filter(Boolean).join(' · ')), max: 30,
-    onPick: c => { $('#cu').value = custLabel(c); custInfo(); $('#ps').focus(); if ((c.price_mode || '') !== pm) { setMode(c.price_mode || ''); toast(c.price_mode ? `العميل ده بـ«${PMSHORT[c.price_mode]}»` : 'رجعت للسعر العادي', 'warn'); } } });
-  const setMode = async m => { pm = m; $('#pm').value = m;
+    onPick: c => { $('#cu').value = custLabel(c); custInfo(); $('#ps').focus(); const want = c.id === TAREK_ID ? 'tarek' : (c.price_mode || ''), cur = tk ? 'tarek' : pm;
+      if (want !== cur) { setMode(want); toast(want === 'tarek' ? 'د طارق جاد: أسعاره ظاهرة في الجنب، اكتب السعر بإيدك' : c.price_mode ? `العميل ده بـ«${PMSHORT[c.price_mode]}»` : 'رجعت للسعر العادي', 'warn'); } } });
+  const setMode = async m => { if (m === 'tarek') { tk = true; m = ''; } else tk = false; pm = m; $('#pm').value = tk ? 'tarek' : m; showTk();
     try { SP = await spMap(m); } catch (e) { pm = ''; $('#pm').value = ''; SP = null; toast('مقدرتش أحسب الأسعار الخاصة: ' + (e.message || ''), 'err'); }
     cart.forEach(l => { const p = prod(l.product_id); if (p) l.price = wPrice(p); }); draw(); };
   $('#pm').onchange = e => setMode(e.target.value);
@@ -1213,7 +1235,7 @@ SCREENS.invoice = async (el) => {
       if (await ask('حذف صنف', `تحذف «${esc(prod(cart[sel].product_id).name)}» من الفاتورة؟`, { ok: 'حذف', danger: true })) { cart.splice(sel, 1); sel = -1; draw(); } },
   };
   list(); draw(); custInfo(); ps.focus();
-  if (pm) setMode(pm);
+  if (pm) setMode(pm); else if (tk) setMode('tarek');
   if (!cart.length && !editId) orphanDrafts().then(os => { const box = $('#orph'); if (!box || !os.length || !el.contains(box)) return;
     box.innerHTML = `<div class="alert alert-warn" style="margin-bottom:10px">في ${os.length === 1 ? 'فاتورة متحفظتش' : os.length + ' فواتير متحفظتش'} من تاب اتقفل:
       ${os.map((o, i) => `<div style="margin-top:6px">${o.d.editId ? 'تعديل #' + o.d.editId + ' · ' : ''}<b>${esc(o.d.customer || 'من غير عميل')}</b> · ${o.d.cart.length} صنف <button class="btn btn-secondary btn-sm" data-ot="${i}">افتحها هنا</button> <button class="btn btn-ghost btn-sm" data-ox="${i}">امسحها</button></div>`).join('')}</div>`;
