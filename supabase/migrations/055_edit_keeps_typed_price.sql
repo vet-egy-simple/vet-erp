@@ -2,7 +2,7 @@
 -- السبب: edit_sale_invoice2 كانت بتنادي apply_price_mode بعد التعديل، وهي بتدوّر على آخر سطر قديم لنفس الصنف
 -- في نفس الفاتورة وتحط سعره، فالسعر اللي المحاسب كتبه كان بيتمسح ويرجع زي ما كان (والسجل بيقول اتعدل).
 -- الحل: في التعديل السعر اللي اتكتب هو اللي بيتحفظ؛ بنسجّل نوع السعر وسعر الطباعة (قبلي) بس.
--- وكمان الطيور مبتتسعّرش أوتوماتيك (زي الشاشة): سعرها اللي اتكتب بيفضل.
+-- وكمان الطيور والكتاكيت مبتتسعّرش أوتوماتيك (+75% والتكلفة وقبلي للمستلزمات والأدوية بس): سعرها اللي اتكتب بيفضل.
 
 create or replace function public.apply_price_mode(p_invoice bigint, p_mode text) returns void
 language plpgsql security definer set search_path = public as $$
@@ -15,7 +15,7 @@ begin
       update invoice_lines set price_mode = null, print_price = null where id = l.id;
       continue;
     end if;
-    if (select kind from products where id = l.product_id) = 'طيور' then
+    if (select kind from products where id = l.product_id) in ('طيور', 'كتاكيت') then
       update invoice_lines set price_mode = m where id = l.id;
       continue;
     end if;
