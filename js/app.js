@@ -1859,6 +1859,7 @@ SCREENS.drivers = async (el) => {
       <div class="muted" id="mleft"></div></div>`;
   const cellCss = 'style="width:58px;min-width:58px;padding:4px;text-align:center"';
   const msRow = (r, k, msShut = false) => `<tr class="mir"><td style="padding:2px"><input class="mil" data-r="${k}" value="${esc(r.label || '')}" placeholder="المورد / المزرعة" ${msShut ? 'disabled' : ''} style="width:130px;padding:4px"></td>${birds.map(p => `<td style="padding:2px"><input class="mi" type="number" min="0" inputmode="numeric" data-r="${k}" data-p="${p.id}" value="${+(r.q || {})[p.id] || ''}" ${msShut ? 'disabled' : ''} style="width:56px;padding:4px;text-align:center"></td>`).join('')}<td class="n num" data-irt="${k}"></td></tr>`;
+  let drvRowHTML = null;
   // صفوف الوارد زي ما هي مكتوبة دلوقتي (الصف الفاضي بيتشال)
   const msInputs = () => $$('.mir', el).map(tr => { const lb = $('.mil', tr)?.value.trim() || '', qq = {};
     $$('.mi', tr).forEach(i => { const v = Number(i.value) || 0; if (v) qq[i.dataset.p] = v; }); return { label: lb, q: qq }; }).filter(r => r.label || Object.keys(r.q).length);
@@ -1869,21 +1870,29 @@ SCREENS.drivers = async (el) => {
     // فوق: الوارد بالإيد (مورد/مزرعة + عدد كل نوع). تحت: تحميل المناديب. آخر صف: المتبقي = الوارد − التحميل
     const ms = (await q(sb.from('main_sheet').select('*').eq('biz_date', d)).catch(() => []))[0] || { inputs: [], status: 'open' };
     const msShut = ms.status === 'closed', ins = Array.isArray(ms.inputs) && ms.inputs.length ? ms.inputs : [{ label: '', q: {} }];
+    // تحت: المناديب اللي عليهم تحميل أو اللي اخترتهم من القايمة بس. المخزن مبيتحمّلش، مبيعاته بتنزل من الفواتير
+    const wh = S.people.find(x => x.kind === 'driver' && String(x.name || '').trim() === 'المخزن');
+    const picked = JSON.parse(sessionStorage['drvShow:' + d] || '[]');
+    const shownDrv = drivers.filter(x => x !== wh && (picked.includes(x.id) || birds.some(p => +R(x.id, p.id).loaded)));
+    drvRowHTML = dr => `<tr><td><b>${esc(dr.name)}</b>${closed(dr.id) ? ' ' + badge('approved', 'مقفول') : ''}</td>${birds.map(p => `<td style="padding:2px"><input class="sg" type="number" min="0" inputmode="numeric" data-d="${dr.id}" data-p="${p.id}" value="${n0(R(dr.id, p.id).loaded).replace(/,/g, '')}" ${closed(dr.id) || msShut ? 'disabled' : ''} style="width:56px;padding:4px;text-align:center"></td>`).join('')}<td class="n num" data-rt="${dr.id}"></td></tr>`;
+    const drvRow = drvRowHTML;
     const sep = t => `<tr><th colspan="${birds.length + 2}" style="text-align:right;background:#164A5B;color:#fff;padding:6px 10px">${t}</th></tr>`;
     body = `<div class="page-section"><div class="section-title">ورقة التوزيع (ورقة المخزن) يوم ${d} ${msShut ? badge('approved', 'مقفولة') : badge('pending', 'مفتوحة')}<small>الوارد فوق والتحميل تحت، والمتبقي بيتحسب وإنت بتكتب. دوس حفظ</small><span class="sp"></span>
         <button class="btn btn-ghost btn-sm" id="mngd">المناديب في الورقة</button><button class="btn btn-ghost btn-sm" id="addb">${ico('plus')} إضافة صنف طيور</button><button class="btn btn-ghost btn-sm" id="shp">${ico('print')} طباعة</button>
         ${msShut ? '<button class="btn btn-ghost btn-sm" id="msreo">فتح الورقة</button>' : `<button class="btn btn-primary btn-sm" id="shs">${ico('check')} حفظ الورقة</button><button class="btn btn-success btn-sm" id="mscls">تقفيل الورقة</button>`}</div>
       ${msShut ? `<div class="alert alert-success" style="margin-bottom:10px">اتقفلت ${tm(ms.closed_at)} بواسطة ${esc(uname(ms.closed_by))}${ms.close_notes ? ' — ' + esc(ms.close_notes) : ''}. علشان تعدّل دوس «فتح الورقة».</div>` : ''}
       <div class="tbl-wrap" style="overflow-x:auto"><table class="tbl sheet-grid" id="shg"><thead><tr><th style="min-width:130px">الاسم</th>${birds.map(p => `<th ${cellCss}><small>${esc(p.name)}</small></th>`).join('')}<th class="n">الإجمالي</th></tr></thead>
-        <tbody id="msin">${sep('الوارد (المشتريات)')}${ins.map((r, k) => msRow(r, k, msShut)).join('')}</tbody>
+        <tbody id="msin">${sep('الوارد: اللي دخل المخزن (المشتريات) — اكتب اسم المورد والأعداد')}${ins.map((r, k) => msRow(r, k, msShut)).join('')}</tbody>
         <tbody>${msShut ? '' : `<tr><td colspan="${birds.length + 2}" style="padding:4px"><button class="btn btn-ghost btn-sm" id="msadd">${ico('plus')} صف وارد</button></td></tr>`}
         <tr class="tot"><td><b>إجمالي الوارد</b></td>${birds.map(p => `<td class="num" data-it="${p.id}"></td>`).join('')}<td class="num" data-it="all"></td></tr>
-        ${sep('التحميل والبيع (المناديب)')}
-        ${drivers.map(dr => `<tr><td><b>${esc(dr.name)}</b>${closed(dr.id) ? ' ' + badge('approved', 'مقفول') : ''}</td>${birds.map(p => `<td style="padding:2px"><input class="sg" type="number" min="0" inputmode="numeric" data-d="${dr.id}" data-p="${p.id}" value="${n0(R(dr.id, p.id).loaded).replace(/,/g, '')}" ${closed(dr.id) || msShut ? 'disabled' : ''} style="width:56px;padding:4px;text-align:center"></td>`).join('')}<td class="n num" data-rt="${dr.id}"></td></tr>`).join('')}
-        <tr class="tot"><td><b>إجمالي التحميل</b></td>${birds.map(p => `<td class="num" data-ct="${p.id}"></td>`).join('')}<td class="num" data-ct="all"></td></tr>
-        <tr class="tot" style="border-top:2px solid #164A5B"><td><b>المتبقي</b><br><small class="muted">الوارد − التحميل</small></td>${birds.map(p => `<td class="num" data-rm="${p.id}"></td>`).join('')}<td class="num" data-rm="all"></td></tr></tbody></table></div>
+        ${sep('الخارج: تحميل المناديب — اختار المندوب من القايمة واكتب تحميله، بيروح ورقته على طول')}
+        ${shownDrv.map(drvRow).join('')}
+        ${msShut ? '' : `<tr class="addrow"><td colspan="${birds.length + 2}" style="padding:4px"><select id="msdrv" style="width:240px"><option value="">+ اختار مندوب وحطله تحميله</option>${drivers.filter(x => !shownDrv.includes(x)).map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join('')}</select></td></tr>`}
+        ${wh ? `<tr style="background:#f0f7ff"><td><b>مبيعات المخزن</b><br><small class="muted">من فواتير البيع اللي عليها «المخزن»</small></td>${birds.map(p => `<td class="num" style="text-align:center" data-ws="${p.id}">${n0(R(wh.id, p.id).sold)}</td>`).join('')}<td class="n num">${fmt(birds.reduce((t, p) => t + +R(wh.id, p.id).sold, 0))}</td></tr>` : ''}
+        <tr class="tot"><td><b>إجمالي الخارج</b><br><small class="muted">التحميل + مبيعات المخزن</small></td>${birds.map(p => `<td class="num" data-ct="${p.id}"></td>`).join('')}<td class="num" data-ct="all"></td></tr>
+        <tr class="tot" style="border-top:2px solid #164A5B"><td><b>المتبقي</b><br><small class="muted">الوارد − الخارج</small></td>${birds.map(p => `<td class="num" data-rm="${p.id}"></td>`).join('')}<td class="num" data-rm="all"></td></tr></tbody></table></div>
       ${drivers.length ? '' : '<div class="alert alert-warning">مفيش سواقين. المدير يضيفهم من البيانات الأساسية ← السواقين والمناديب.</div>'}
-      <div class="muted" style="margin-top:6px;font-size:13px">المتبقي بالموجب = لسه في المخزن أو عجز، وبالسالب (أحمر) = اتحمّل أكتر من الوارد. الوارد هنا بالإيد ومش مربوط بفواتير الشراء.</div></div>` + moveForm;
+      <div class="muted" style="margin-top:6px;font-size:13px">المتبقي بالموجب = لسه في المخزن أو عجز، وبالسالب (أحمر) = خرج أكتر من الوارد. الوارد هنا بالإيد ومش مربوط بفواتير الشراء.</div></div>` + moveForm;
     S._ms = { ins, shut: msShut };
   } else if (view === 'report') {
     const act = S.people.filter(p => p.kind === 'driver').filter(dr => rows.some(r => r.driver_id === dr.id)), used = birds.filter(p => rows.some(r => r.product_id === p.id));
@@ -1957,17 +1966,22 @@ SCREENS.drivers = async (el) => {
   $('#dd').onchange = e => { sessionStorage.drvDate = e.target.value; route(); };
   // المجاميع في ورقة التوزيع بتتحسب وإنت بتكتب
   const sums = () => { let all = 0;
-    birds.forEach(p => { const v = $$(`.sg[data-p="${p.id}"]`, el).reduce((t, i) => t + (Number(i.value) || 0), 0); all += v; const c = $(`[data-ct="${p.id}"]`, el); if (c) c.textContent = v ? fmt(v) : '0'; });
+    const ws = p => Number(String($(`[data-ws="${p.id}"]`, el)?.textContent || '').replace(/,/g, '')) || 0;
+    birds.forEach(p => { const v = $$(`.sg[data-p="${p.id}"]`, el).reduce((t, i) => t + (Number(i.value) || 0), 0) + ws(p); all += v; const c = $(`[data-ct="${p.id}"]`, el); if (c) c.textContent = v ? fmt(v) : '0'; });
     drivers.forEach(dr => { const c = $(`[data-rt="${dr.id}"]`, el); if (c) c.textContent = fmt($$(`.sg[data-d="${dr.id}"]`, el).reduce((t, i) => t + (Number(i.value) || 0), 0)); });
     const a = $('[data-ct="all"]', el); if (a) a.textContent = fmt(all);
     // الوارد والمتبقي (ورقة المخزن)
     if (!$('#msin', el)) return; let ia = 0, ra = 0;
-    birds.forEach(p => { const iv = $$(`.mi[data-p="${p.id}"]`, el).reduce((t, i) => t + (Number(i.value) || 0), 0), lv = $$(`.sg[data-p="${p.id}"]`, el).reduce((t, i) => t + (Number(i.value) || 0), 0);
+    birds.forEach(p => { const iv = $$(`.mi[data-p="${p.id}"]`, el).reduce((t, i) => t + (Number(i.value) || 0), 0), lv = $$(`.sg[data-p="${p.id}"]`, el).reduce((t, i) => t + (Number(i.value) || 0), 0) + ws(p);
       ia += iv; ra += iv - lv; const c = $(`[data-it="${p.id}"]`, el); if (c) c.textContent = iv ? fmt(iv) : '0';
       const r = $(`[data-rm="${p.id}"]`, el); if (r) r.innerHTML = iv - lv ? `<b class="${iv - lv < 0 ? 'text-danger' : 'text-warning'}">${fmt(iv - lv)}</b>` : (iv || lv ? '<span class="text-success">0</span>' : ''); });
     $$('[data-irt]', el).forEach(c => { c.textContent = fmt($$(`.mi[data-r="${c.dataset.irt}"]`, el).reduce((t, i) => t + (Number(i.value) || 0), 0)); });
     const ic = $('[data-it="all"]', el); if (ic) ic.textContent = fmt(ia);
     const rc = $('[data-rm="all"]', el); if (rc) rc.innerHTML = `<b class="${ra < 0 ? 'text-danger' : ''}">${fmt(ra)}</b>`; };
+  $('#msdrv', el) && ($('#msdrv', el).onchange = e => { const id = +e.target.value; if (!id || !drvRowHTML) return; const dr = byId(S.people, id); if (!dr) return;
+    const k = 'drvShow:' + d, l = JSON.parse(sessionStorage[k] || '[]'); if (!l.includes(id)) sessionStorage[k] = JSON.stringify([...l, id]);
+    const t = document.createElement('tbody'); t.innerHTML = drvRowHTML(dr); const tr = t.firstElementChild; e.target.closest('tr').before(tr);
+    e.target.selectedOptions[0].remove(); e.target.value = ''; sums(); $('.sg', tr)?.focus(); });
   if ($('#shg')) { sums(); el.addEventListener('input', e => { if (e.target.matches('.sg,.mi,.mil')) { S.dirty = true; sums(); } });
     // Enter ينزل للخانة اللي تحتها زي الإكسل
     el.addEventListener('keydown', e => { if (e.key !== 'Enter' || !e.target.matches('.sg,.mi')) return; e.preventDefault();
