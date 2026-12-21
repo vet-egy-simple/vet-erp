@@ -765,8 +765,8 @@ function showShortcuts() {
 
 // ---------- مكونات مشتركة ----------
 const custLabel = c => c.name + (c.phone ? ' | ' + c.phone : '');
-const customerOptions = () => S.customers.filter(c => c.active).map(c => `<option value="${esc(custLabel(c))}">`).join('');
-const findCustomer = v => { v = (v || '').trim(); return S.customers.find(c => custLabel(c) === v) || S.customers.find(c => c.name === v) || S.customers.find(c => c.phone && c.phone === v); };
+const customerOptions = () => S.customers.filter(c => c.active && !c.person_id).map(c => `<option value="${esc(custLabel(c))}">`).join('');
+const findCustomer = v => { v = (v || '').trim(); const C = S.customers.filter(c => !c.person_id); return C.find(c => custLabel(c) === v) || C.find(c => c.name === v) || C.find(c => c.phone && c.phone === v); };
 // البيع لمورد والشراء من عميل (19/12): نفس الشخص بيتربط عميل ↔ مورد (customers.supplier_id، من 007)،
 // والأرصدة وكشف الحساب بيحسبوه بالصافي، فالبيع له بينزل من اللي علينا له، والشراء منه بينزل من اللي عليه.
 // لو مالوش وش تاني بيتعمل تلقائي بنفس الاسم والتليفون (أو بيتربط بنفس الاسم لو موجود ومش مربوط).
@@ -782,17 +782,15 @@ async function asCustomer(s) {
   if (error) { if (/duplicate key|unique/i.test(error.message || '') && (c = await linked())) return c; throw error; }
   c = keep(data[0]); toast(`«${s.name}» اتضاف كعميل ومربوط بحسابه كمورد`); return c;
 }
-// البيع لموظف/سواق (059): الشخص بيتربط بعميل (customers.person_id) بيتعمل تلقائي أول مرة، أو بيتربط بعميل بنفس الاسم مش مربوط
+// البيع لموظف/سواق (059/060): الفاتورة محتاجة customer_id، فبيتعمل للشخص سجل عميل مخفي مربوط بيه (customers.person_id)
+// والفلوس كلها بتتحسب على حساب السلف بتاعه (v_person_balance + كشف حسابه)، ومش بيظهر في العملاء ولا أرصدتهم.
 async function personAsCustomer(pe) {
   const keep = c => { const o = byId(S.customers, c.id); if (o) { Object.assign(o, c); return o; } S.customers.push(c); return c; };
   const linked = async () => { const { data } = await sb.from('customers').select('*').eq('person_id', pe.id).limit(1); return data?.[0] && keep(data[0]); };
   let c = S.customers.find(x => x.person_id === pe.id) || await linked(); if (c) return c;
-  const { data: same } = await sb.from('customers').select('*').is('person_id', null).eq('name', pe.name.trim()).limit(1);
-  c = same?.[0] ? keep(same[0]) : null;
-  if (c) { await q(sb.from('customers').update({ person_id: pe.id }).eq('id', c.id).is('person_id', null)); c.person_id = pe.id; return c; }
-  const { data, error } = await sb.from('customers').insert({ name: pe.name, phone: pe.phone || null, person_id: pe.id }).select('*');
+  const { data, error } = await sb.from('customers').insert({ name: pe.name, person_id: pe.id }).select('*');
   if (error) { if (/duplicate key|unique/i.test(error.message || '') && (c = await linked())) return c; throw error; }
-  c = keep(data[0]); toast(`«${pe.name}» اتضاف كعميل عشان تبيعله`); return c;
+  return keep(data[0]);
 }
 async function asSupplier(c) {
   if (c.supplier_id) { const s = byId(S.suppliers || [], c.supplier_id); if (s) return s; }
@@ -884,6 +882,9 @@ async function balanceOf(customerId) {
   if (r.error && isNetErr(r.error)) return local();
   if (!r.data) return null;
   // عميل ومورد في نفس الوقت: الرصيد بالصافي (عليه لينا − علينا له)
+  // موظف/سواق (060): الحساب هو حساب السلف بتاعه
+  const pid = byId(S.customers, customerId)?.person_id;
+  if (pid) { const x = await sb.from('v_person_balance').select('balance').eq('person_id', pid).maybeSingle(); if (x.data) return Number(x.data.balance); }
   const sid = byId(S.customers, customerId)?.supplier_id;
   if (sid) { const x = await sb.from('v_supplier_balance').select('balance').eq('supplier_id', sid).maybeSingle(); if (x.data) return Number(r.data.balance) - Number(x.data.balance); }
   return Number(r.data.balance);
@@ -1200,7 +1201,7 @@ SCREENS.invoice = async (el) => {
   $('#disc').oninput = totals; $('#notes').oninput = persist;
   $('#cu').oninput = custInfo;
   $('#cu').addEventListener('blur', () => setTimeout(custInfo, 200));
-  picker($('#cu'), { items: () => S.customers.filter(c => c.active), text: c => c.name + ' ' + (c.phone || '') + ' ' + (c.address || ''), label: c => c.name, sub: c => esc([c.phone, c.address].filter(Boolean).join(' · ')), max: 30,
+  picker($('#cu'), { items: () => S.customers.filter(c => c.active && !c.person_id), text: c => c.name + ' ' + (c.phone || '') + ' ' + (c.address || ''), label: c => c.name, sub: c => esc([c.phone, c.address].filter(Boolean).join(' · ')), max: 30,
     onPick: c => { $('#cu').value = custLabel(c); custInfo(); $('#ps').focus(); const want = c.id === TAREK_ID ? 'tarek' : (c.price_mode || ''), cur = tk ? 'tarek' : pm;
       if (want !== cur) { setMode(want); toast(want === 'tarek' ? 'د طارق جاد: أسعاره ظاهرة في الجنب، اكتب السعر بإيدك' : c.price_mode ? `العميل ده بـ«${PMSHORT[c.price_mode]}»` : 'رجعت للسعر العادي', 'warn'); } } });
   const setMode = async m => { if (m === 'tarek') { tk = true; m = ''; } else tk = false; pm = m; $('#pm').value = tk ? 'tarek' : m; showTk();
@@ -2242,7 +2243,7 @@ SCREENS.dcash = async (el) => {
         <td>${s.status === 'posted' && !s.delivery_id ? `<button class="btn btn-ghost btn-sm text-danger" data-cxs="${s.id}">إلغاء</button>` : ''}</td></tr>`).join(''), { max: false })}</div>` : empty('لسه مفيش نقديات اليوم ده')}</div>`;
   setTab();
   $$('.pc', el).forEach(attachCust);
-  function attachCust(inp) { picker(inp, { items: () => S.customers.filter(c => c.active), text: c => c.name + ' ' + (c.phone || ''), label: c => c.name, sub: c => esc(c.phone || ''), onPick: c => { inp.value = custLabel(c); inp.closest('tr').querySelector('.pa').focus(); } }); }
+  function attachCust(inp) { picker(inp, { items: () => S.customers.filter(c => c.active && !c.person_id), text: c => c.name + ' ' + (c.phone || ''), label: c => c.name, sub: c => esc(c.phone || ''), onPick: c => { inp.value = custLabel(c); inp.closest('tr').querySelector('.pa').focus(); } }); }
   const tot = () => { const c = $$('.pa', el).reduce((t, i) => t + (Number(i.value) || 0), 0), s = $$('.ea', el).reduce((t, i) => t + (Number(i.value) || 0), 0);
     const r = $$('.ir', el).reduce((t, tr) => t + Math.max(0, +tr.dataset.rem - (Number($('.pa', tr).value) || 0)), 0);
     $('#sc').textContent = money(c); $('#ss').textContent = money(s); $('#sn').textContent = money(c - s); $('#sr').textContent = money(r); };
@@ -2887,7 +2888,7 @@ SCREENS.approve = async (el) => {
     const src = [E.id, ...E.merge_ids].map(x => invs.find(i => i.id === x)).find(x => x?.customer_text);
     if (e.target.closest('#ftfind') && src) { const i = $('#ec'); i.value = src.customer_text.split(' ').slice(0, 2).join(' '); i.focus(); i.dispatchEvent(new Event('input')); return; }
     if (e.target.closest('#ftnew') && src) {
-      const same = S.customers.filter(c => matchAr(c.name, src.customer_text) || (src.customer_phone_text && c.phone && c.phone.replace(/\D/g, '').endsWith(src.customer_phone_text.replace(/\D/g, '').slice(-9))));
+      const same = S.customers.filter(c => !c.person_id).filter(c => matchAr(c.name, src.customer_text) || (src.customer_phone_text && c.phone && c.phone.replace(/\D/g, '').endsWith(src.customer_phone_text.replace(/\D/g, '').slice(-9))));
       if (same.length && !(await ask('فيه عملاء شبهه', `لقيت ${same.length} عميل شبه الاسم أو الرقم ده: <b>${same.slice(0, 5).map(c => esc(c.name)).join('، ')}</b>. متأكد إنه جديد؟`, { ok: 'أيوه، جديد' }))) return;
       const [c] = await q(sb.from('customers').insert({ name: src.customer_text, phone: src.customer_phone_text, address: src.customer_address_text, rep_id: src.rep_id || null }).select());
       S.customers.push(c); E.customer_id = c.id; toast(`اتضاف العميل ${c.name}`); drawE(); loadBal(); loadLast(); } };
@@ -2911,15 +2912,15 @@ SCREENS.approve = async (el) => {
   drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); };
   drop.ondragleave = () => drop.classList.remove('over');
   drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); const [t, id] = e.dataTransfer.getData('text').split(':'); if (t && t !== 'back') take(t, +id); };
-  $('#ec').onchange = e => { const c = findCustomer(e.target.value); if (c?.id === E.customer_id && c) return; E.customer_id = c?.id || null; if (!c && e.target.value) toast('العميل مش موجود، ضيفه من البيانات الأساسية الأول', 'err'); loadBal(); loadLast(); };
+  $('#ec').onchange = e => { const cur = byId(S.customers, E.customer_id); if (cur?.person_id && cur.name === e.target.value.trim()) return; const c = findCustomer(e.target.value); if (c?.id === E.customer_id && c) return; E.customer_id = c?.id || null; if (!c && e.target.value) toast('العميل مش موجود، ضيفه من البيانات الأساسية الأول', 'err'); loadBal(); loadLast(); };
   // العملاء + الموردين اللي مش مربوطين بعميل (البيع لمورد بينزل من حسابه)
-  // + كل الموظفين والسواقين (من حسابات الأشخاص) اللي لسه مالهمش حساب عميل: أول بيع بيعملهم حساب عميل بنفس الاسم
-  picker($('#ec'), { items: () => [...S.customers.filter(c => c.active), ...(S.suppliers || []).filter(x => x.active && !S.customers.some(c => c.supplier_id === x.id)).map(x => ({ ...x, _s: true })),
-      ...(S.people || []).filter(x => x.active && (x.kind !== 'partner' || isMgr()) && !S.customers.some(c => c.person_id === x.id)).map(x => ({ ...x, _p: true }))],
-    text: c => c.name + ' ' + (c.phone || '') + ' ' + (c.address || ''), label: c => c.name, sub: c => (c._s ? '<b>مورد</b> · البيع ينزل من حسابه' : c._p ? `<b>${esc(KIND_AR[c.kind] || 'موظف')}</b> · هيتعمله حساب عميل` : (c.supplier_id ? '<b>عميل ومورد</b> · ' : c.person_id ? `<b>${esc(KIND_AR[byId(S.people, c.person_id)?.kind] || 'موظف')}</b> · ` : '')) + esc([c.phone, c.address].filter(Boolean).join(' · ')),
+  // + كل الموظفين والسواقين (من حسابات الأشخاص): البيع ليهم بينزل على حساب السلف بتاعهم
+  picker($('#ec'), { items: () => [...S.customers.filter(c => c.active && !c.person_id), ...(S.suppliers || []).filter(x => x.active && !S.customers.some(c => c.supplier_id === x.id)).map(x => ({ ...x, _s: true })),
+      ...(S.people || []).filter(x => x.active && (x.kind !== 'partner' || isMgr())).map(x => ({ ...x, _p: true }))],
+    text: c => c.name + ' ' + (c._p ? '' : (c.phone || '') + ' ' + (c.address || '')), label: c => c.name, sub: c => (c._s ? '<b>مورد</b> · البيع ينزل من حسابه' : c._p ? `<b>${esc(KIND_AR[c.kind] || 'موظف')}</b> · على حساب السلف بتاعه` : (c.supplier_id ? '<b>عميل ومورد</b> · ' : '')) + esc(c._p ? '' : [c.phone, c.address].filter(Boolean).join(' · ')),
     onPick: async c => { if (c._s) { try { c = await asCustomer(byId(S.suppliers, c.id)); } catch (e) { return toast('مقدرتش أربط المورد كعميل: ' + (e.message || ''), 'err'); } }
       if (c._p) { try { c = await personAsCustomer(byId(S.people, c.id)); } catch (e) { return toast('مقدرتش أعمل حساب عميل للموظف: ' + (e.message || ''), 'err'); } }
-      $('#ec').value = custLabel(c); E.customer_id = c.id; loadBal(); loadLast(); $('#ep').focus(); if (c.price_mode && c.price_mode !== E.price_mode) { setModeA(c.price_mode); toast(`العميل ده بـ«${PMSHORT[c.price_mode]}»`, 'warn'); } } });
+      $('#ec').value = c.person_id ? c.name : custLabel(c); E.customer_id = c.id; loadBal(); loadLast(); $('#ep').focus(); if (c.price_mode && c.price_mode !== E.price_mode) { setModeA(c.price_mode); toast(`العميل ده بـ«${PMSHORT[c.price_mode]}»`, 'warn'); } } });
   const setModeA = async m => { try { SPA = await spMap(m); } catch (e) { $('#epmd').value = E.price_mode; return toast('مقدرتش أحسب الأسعار الخاصة: ' + (e.message || ''), 'err'); }
     E.price_mode = m; E.lines.filter(l => !isBird(l)).forEach(l => { const p = prod(l.product_id); if (p) l.price = priceFor(p); }); drawE(); };
   $('#epmd').onchange = e => setModeA(e.target.value);
@@ -3542,11 +3543,19 @@ const PM = {
 const pmKinds = pk => Object.keys(PM).filter(k => pk === 'partner' ? ['withdrawal', 'profit_share', 'repay', 'pay_out', 'due'].includes(k) : !['withdrawal', 'profit_share'].includes(k));
 async function personMoves(id) {
   const pe = byId(S.people, id);
-  const [ms, vs] = await Promise.all([q(sb.from('person_moves').select('*').eq('person_id', id).eq('status', 'posted')),
-    sb.from('cash_vouchers').select('*').eq('person_id', id).eq('status', 'posted').then(r => r.data || [])]);
+  const [ms, vs, cu] = await Promise.all([q(sb.from('person_moves').select('*').eq('person_id', id).eq('status', 'posted')),
+    sb.from('cash_vouchers').select('*').eq('person_id', id).eq('status', 'posted').then(r => r.data || []),
+    sb.from('customers').select('id').eq('person_id', id).then(r => r.data?.[0]?.id)]);
+  // اللي اتباع له من اعتماد الفواتير (060) واللي اتدفع على الفواتير دي
+  let iv = [], ip = [];
+  if (cu) { const [a, b] = await Promise.all([q(sb.from('invoices').select('id,invoice_no,biz_date,approved_at,discount,approver_name').eq('customer_id', cu).eq('status', 'approved')),
+      q(sb.from('customer_payments').select('*').eq('customer_id', cu).eq('status', 'posted'))]);
+    const ls = a.length ? await q(sb.from('invoice_lines').select('invoice_id,qty,price').in('invoice_id', a.map(i => i.id)).eq('active', true)) : [];
+    iv = a.map(i => ({ d: i.biz_date, at: i.approved_at, k: 'فاتورة بيع', no: String(i.invoice_no || '#' + i.id), dr: ls.filter(l => l.invoice_id === i.id).reduce((x, l) => x + l.qty * l.price, 0) - Number(i.discount || 0), cr: 0, u: i.approver_name, inv: i.id }));
+    ip = b.map(p => ({ d: p.pay_date, at: p.created_at, k: 'دفع على فاتورة' + (p.account_id ? ` <small class="faint">(${esc(accName(p.account_id))})</small>` : ''), no: 'ق-' + p.id, dr: 0, cr: +p.amount, n: p.notes, u: uname(p.created_by) })); }
   return { open: Number(pe?.opening_balance || 0), rows: [
     ...ms.map(m => { const [lb, sd] = PM[m.kind] || [m.kind, 1]; return { d: m.m_date, at: m.created_at, k: lb + (m.statement ? ' - ' + esc(m.statement) : '') + (m.account_id ? ` <small class="faint">(${esc(accName(m.account_id))})</small>` : ''), no: 'ش-' + m.id, dr: sd > 0 ? +m.amount : 0, cr: sd < 0 ? +m.amount : 0, n: m.notes, u: uname(m.created_by), pm: m.id }; }),
-    ...vs.map(v => ({ d: v.v_date, at: v.created_at, k: (v.kind === 'out' ? 'إشعار صرف' : 'إشعار استلام') + (v.statement ? ' - ' + esc(v.statement) : ''), no: (v.kind === 'in' ? 'إ.س-' : 'إ.ص-') + v.id, dr: v.kind === 'out' ? +v.amount : 0, cr: v.kind === 'in' ? +v.amount : 0, n: v.notes, u: uname(v.created_by) }))] };
+    ...vs.map(v => ({ d: v.v_date, at: v.created_at, k: (v.kind === 'out' ? 'إشعار صرف' : 'إشعار استلام') + (v.statement ? ' - ' + esc(v.statement) : ''), no: (v.kind === 'in' ? 'إ.س-' : 'إ.ص-') + v.id, dr: v.kind === 'out' ? +v.amount : 0, cr: v.kind === 'in' ? +v.amount : 0, n: v.notes, u: uname(v.created_by) })), ...iv, ...ip] };
 }
 // حركة جديدة على شخص
 function personMove(id, kind, after) {
@@ -3594,7 +3603,7 @@ async function personStatement(id, after) {
       html = table('<th style="width:92px">التاريخ</th><th>البيان</th><th>رقم المستند</th><th class="n">مدين (عليه)</th><th class="n">دائن (له)</th><th class="n">الرصيد</th><th>المحاسب</th><th>ملاحظات</th><th class="no-print"></th>',
         `<tr class="tot"><td class="num">${a}</td><td><b>رصيد سابق</b></td><td></td><td></td><td></td><td class="n"><b>${bl(bal)}</b></td><td></td><td></td><td class="no-print"></td></tr>` + rs.map(r => { bal += r.dr - r.cr; tdr += r.dr; tcr += r.cr;
           xl.push([r.d, String(r.k).replace(/<[^>]+>/g, ''), r.no, r.dr || '', r.cr || '', bal, r.u || '', r.n || '']);
-          return `<tr><td class="num">${r.d}</td><td>${r.k}</td><td class="num">${esc(r.no)}</td><td class="n">${r.dr ? money(r.dr) : ''}</td><td class="n">${r.cr ? money(r.cr) : ''}</td><td class="n"><b>${bl(bal)}</b></td><td><small>${esc(r.u || '')}</small></td><td><small>${esc(r.n || '')}</small></td><td class="no-print" style="white-space:nowrap">${r.pm ? attBtn('person', r.pm, PAC.get('person:' + r.pm)) : ''}${r.pm ? `<button class="btn btn-ghost btn-sm" data-pmx="${r.pm}" title="إلغاء الحركة">✕</button>` : ''}</td></tr>`; }).join('')
+          return `<tr ${r.inv ? `class="click" data-inv="${r.inv}" title="دوس تفتح الفاتورة"` : ''}><td class="num">${r.d}</td><td>${r.k}</td><td class="num">${esc(r.no)}</td><td class="n">${r.dr ? money(r.dr) : ''}</td><td class="n">${r.cr ? money(r.cr) : ''}</td><td class="n"><b>${bl(bal)}</b></td><td><small>${esc(r.u || '')}</small></td><td><small>${esc(r.n || '')}</small></td><td class="no-print" style="white-space:nowrap">${r.pm ? attBtn('person', r.pm, PAC.get('person:' + r.pm)) : ''}${r.pm ? `<button class="btn btn-ghost btn-sm" data-pmx="${r.pm}" title="إلغاء الحركة">✕</button>` : ''}</td></tr>`; }).join('')
         + `<tr class="tot"><td></td><td><b>الإجمالي (${rs.length} حركة)</b></td><td></td><td class="n"><b>${money(tdr)}</b></td><td class="n"><b>${money(tcr)}</b></td><td class="n"><b>${bl(bal)}</b></td><td></td><td></td><td class="no-print"></td></tr>`, { max: false, cls: 'xl' });
       xl.push(['', 'الإجمالي', '', tdr, tcr, bal, '', '']);
       $('#st', md).innerHTML = html;
@@ -3602,6 +3611,7 @@ async function personStatement(id, after) {
     $('#s1', md).onchange = $('#s2', md).onchange = draw; draw();
     const again = () => { close(); after?.(); personStatement(id, after); };
     md.addEventListener('click', async e => {
+      const iv = e.target.closest('[data-inv]'); if (iv) return showInvoice(+iv.dataset.inv);
       const c = e.target.closest('[data-rg]'); if (c) { $('#s1', md).value = c.dataset.rg === 'all' ? (m.rows[0]?.d || today()) : today().slice(0, 8) + '01'; $('#s2', md).value = today(); return draw(); }
       const k = e.target.closest('[data-pmk]'); if (k) return personMove(id, k.dataset.pmk, again);
       const x = e.target.closest('[data-pmx]'); if (x) { const rsn = await ask('إلغاء حركة', 'الحركة هتتلغي (مش هتتمسح) وأثرها على الحساب والخزنة هيرجع. اكتب السبب:', { ok: 'إلغاء الحركة', danger: true, input: 'السبب' });
@@ -3657,7 +3667,7 @@ function supplierPay(id, after) {
 // بحث الحسابات (F10 أو زرار «الحسابات» فوق): أي جزء من الاسم أو التليفون ← حساب الشخص وحركاته
 function accountSearch() {
   if (!canMoney() || $('.modal-bg')) return;
-  const all = [...S.customers.map(c => ({ t: 'c', id: c.id, name: c.name, phone: c.phone, lb: 'عميل' })), ...(S.suppliers || []).map(x => ({ t: 's', id: x.id, name: x.name, phone: x.phone, lb: 'مورد' })),
+  const all = [...S.customers.filter(c => !c.person_id).map(c => ({ t: 'c', id: c.id, name: c.name, phone: c.phone, lb: 'عميل' })), ...(S.suppliers || []).map(x => ({ t: 's', id: x.id, name: x.name, phone: x.phone, lb: 'مورد' })),
     ...S.people.filter(p => p.kind !== 'partner' || isMgr()).map(p => ({ t: 'p', id: p.id, name: p.name, phone: p.phone, lb: KIND_AR[p.kind] || 'شخص', off: !p.active }))];
   modal({ wide: true, title: 'افتح حساب أي حد', body: `<div class="search-box">${ico('search')}<input class="search-lg" id="asq" placeholder="اكتب أي جزء من الاسم أو التليفون: عميل، مورد، موظف، سواق، شريك" autocomplete="off" style="padding-inline-start:40px"></div><div id="asr" style="margin-top:10px"></div>` },
   (m, close) => {
@@ -3710,7 +3720,7 @@ const CAT_K = ['pub_main', 'pub_sub'], CAT_AR = { pub_main: 'قسم الليست
 const KIND_AR = { driver: 'سواق', rep: 'مندوب', accountant: 'محاسب', employee: 'موظف', partner: 'شريك', other: 'أخرى', k75: 'سعر خاص (شراء + 75%)', cost: 'بسعر الشراء', qebli: 'الصعيد (قائمة قبلي)' };
 SCREENS.master = async (el, arg) => {
   const tab = MASTER[arg] ? arg : 'products', M = MASTER[tab];
-  const rows = await q(sb.from(tab).select('*').order('id'));
+  const rows = (await q(sb.from(tab).select('*').order('id'))).filter(r => !(tab === 'customers' && r.person_id));
   const canEdit = !M.mgr || isMgr();
   let term = '', showOff = false, fMain = '', fSub = '';
   const isP = tab === 'products', extra = { pub_main: new Set(), pub_sub: new Set() };
@@ -4744,7 +4754,7 @@ SCREENS.crm = async (el) => {
   calls.forEach(c => { if (!lastCall.has(c.customer_id)) { lastCall.set(c.customer_id, c); if (c.next_follow_up) nextF.set(c.customer_id, c.next_follow_up); } });
   const t = today(), daysAgo = d => d ? Math.round((new Date(t) - new Date(String(d).slice(0, 10))) / 864e5) : null;
   const staff = S.profiles.filter(p => p.active && ['crm', 'manager'].includes(p.role));
-  const all = S.customers.filter(c => c.active).map(c => ({ c, last: last.get(c.id), n: cnt.get(c.id) || 0, gap: daysAgo(last.get(c.id)), call: lastCall.get(c.id), next: nextF.get(c.id), debt: debt.get(c.id) }));
+  const all = S.customers.filter(c => c.active && !c.person_id).map(c => ({ c, last: last.get(c.id), n: cnt.get(c.id) || 0, gap: daysAgo(last.get(c.id)), call: lastCall.get(c.id), next: nextF.get(c.id), debt: debt.get(c.id) }));
   let mode = sessionStorage.crmMode || 'due', term = '', owner = '';
   const due = x => x.next && x.next <= t;
   const noContact = x => !x.call || daysAgo(x.call.call_at) >= 7;
