@@ -2946,12 +2946,12 @@ SCREENS.approve = async (el) => {
       SCREENS.approve(el); indicators();
     });
   };
-  $('#esv').onclick = async e => {
+  $('#esv').onclick = async e => { const bt = e.currentTarget;
     if (!E.customer_id) { $('#ec').focus(); return toast('اختار العميل', 'err'); }
     if (E.held.length) return toast('التفكيك بيتسجل مع الاعتماد بس: اعتمد الفاتورة، أو رجّع الأصناف المتفككة للفاتورة الأول', 'err');
     if (!E.lines.length || E.lines.some(l => !(l.qty > 0))) return toast('راجع الكميات', 'err');
     if (needDrv()) return;
-    await busy(e.currentTarget, async () => {
+    await busy(bt, async () => {
       const r = await q(sb.rpc('save_pending_invoice2', { p: E }));
       toast(`اتحفظت فاتورة #${r.id} وفاضلة مستنية اعتماد`); S.dirty = false; localStorage.removeItem(DK);
       SCREENS.approve(el); indicators();
@@ -3202,9 +3202,9 @@ SCREENS.prices = async (el) => {
   $('#pson') && ($('#pson').onclick = async () => {
     if (!await ask('رجّع مزامنة الشيت', 'أسعار الأدوية والمستلزمات هترجع تتغير من شيت Master كل 5 دقايق، وأي سعر حطيته هنا ممكن يتغير. متأكد؟', { ok: 'رجّعها', danger: true })) return;
     await q(sb.from('app_settings').upsert({ key: 'sheet_price_sync', value: true })); toast('المزامنة رجعت'); SCREENS.prices(el); });
-  $('#sv').onclick = async e => {
+  $('#sv').onclick = async e => { const bt = e.currentTarget;
     const ch = chg(); if (!ch.length) return toast('مفيش أسعار اتغيرت', 'warn');
-    await busy(e.currentTarget, async () => {
+    await busy(bt, async () => {
       for (const i of ch) await q(sb.from('products').update({ sale_price: Number(i.value) }).eq('id', +i.dataset.id));
       toast(`اتحفظ ${ch.length} سعر`); S.dirty = false; await loadRefs(); SCREENS.prices(el);
     });
@@ -3249,10 +3249,10 @@ SCREENS.payments = async (el) => {
   $('#pa').oninput = showBal;
   const getAttP = bindAttach(el, 'attp'), getAttS = bindAttach(el, 'atts');
   $('#pco').onchange = e => { $('#pm').value = custodyOf(+e.target.value) || defAccount() || ''; };
-  $('#psv').onclick = async e => {
+  $('#psv').onclick = async e => { const bt = e.currentTarget;
     const c = findCustomer($('#pc').value); const a = Number($('#pa').value);
     if (!c || !(a > 0)) return toast('اختار العميل واكتب المبلغ', 'err');
-    await busy(e.currentTarget, async () => {
+    await busy(bt, async () => {
       const pq = $('#pk').value === 'payment' && partyOf($('#pm').value);
       if (pq) { const x = await q(sb.rpc('post_party_transfer', { p: { cr: { t: 'customer', id: c.id }, dr: pq, amount: a, date: $('#pd').value, notes: $('#pn').value } })); await uploadAttachments('customer', x.cr_row, getAttP()); toast('اتسجل التحويل'); return SCREENS.payments(el); }
       const r = await submitOrQueue({ type: 'insert', table: 'customer_payments', row: { customer_id: c.id, amount: a, kind: $('#pk').value, collector_id: $('#pco').value || null, pay_date: $('#pd').value, notes: $('#pn').value, account_id: $('#pk').value === 'payment' ? +$('#pm').value || null : null } }, `${$('#pk').value === 'discount' ? 'خصم' : 'تحصيل'} ${money(a)} ج من ${c.name}`);
@@ -3260,9 +3260,9 @@ SCREENS.payments = async (el) => {
       await uploadAttachments('customer', r.data?.[0]?.id, getAttP()); toast('اتسجل'); SCREENS.payments(el);
     });
   };
-  $('#ssv').onclick = async e => {
+  $('#ssv').onclick = async e => { const bt = e.currentTarget;
     const a = Number($('#sa').value); if (!$('#ss2').value || !(a > 0)) return toast('اختار المورد واكتب المبلغ', 'err');
-    await busy(e.currentTarget, async () => { const pq = partyOf($('#sm2').value);
+    await busy(bt, async () => { const pq = partyOf($('#sm2').value);
       if (pq) { const x = await q(sb.rpc('post_party_transfer', { p: { cr: pq, dr: { t: 'supplier', id: +$('#ss2').value }, amount: a, date: $('#sdd').value, notes: $('#sn2').value } })); await uploadAttachments('supplier', x.dr_row, getAttS()); toast('اتسجل التحويل'); return SCREENS.payments(el); }
       const [sp] = await q(sb.from('supplier_payments').insert({ supplier_id: +$('#ss2').value, amount: a, pay_date: $('#sdd').value, notes: $('#sn2').value, account_id: +$('#sm2').value || null }).select()); await uploadAttachments('supplier', sp?.id, getAttS()); toast('اتسجل'); SCREENS.payments(el); });
   };
@@ -3304,8 +3304,8 @@ SCREENS.balances = async (el) => {
       foot: `${live ? `<button class="btn btn-primary" id="blc">نسخ</button><a class="btn btn-success" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent('أرصدة العملاء (لايف): ' + url(cur))}">واتساب</a><button class="btn btn-danger" id="blx">إلغاء اللينك</button>` : ''}<button class="btn btn-secondary" id="bln">${live ? 'لينك جديد (القديم يقف)' : 'اعمل لينك'}</button>` },
     (m, close) => {
       $('#blc', m) && ($('#blc', m).onclick = () => { navigator.clipboard?.writeText(url(cur)); toast('اتنسخ'); });
-      $('#bln', m).onclick = async e => { if (live && !await ask('لينك جديد', 'اللينك القديم هيقف عند كل اللي معاهم. تكمل؟', { ok: 'أيوه' })) return; await busy(e.currentTarget, async () => { await q(sb.rpc('renew_balances_link')); close(); toast('اتعمل لينك جديد'); $('#blink').click(); }); };
-      $('#blx', m) && ($('#blx', m).onclick = async e => { if (!await ask('إلغاء اللينك', 'اللينك هيقف عند كل اللي معاهم. تكمل؟', { ok: 'إلغاء', danger: true })) return; await busy(e.currentTarget, async () => { await q(sb.rpc('revoke_balances_link')); close(); toast('اللينك اتلغى'); }); });
+      $('#bln', m).onclick = async e => { const bt = e.currentTarget; if (live && !await ask('لينك جديد', 'اللينك القديم هيقف عند كل اللي معاهم. تكمل؟', { ok: 'أيوه' })) return; await busy(bt, async () => { await q(sb.rpc('renew_balances_link')); close(); toast('اتعمل لينك جديد'); $('#blink').click(); }); };
+      $('#blx', m) && ($('#blx', m).onclick = async e => { const bt = e.currentTarget; if (!await ask('إلغاء اللينك', 'اللينك هيقف عند كل اللي معاهم. تكمل؟', { ok: 'إلغاء', danger: true })) return; await busy(bt, async () => { await q(sb.rpc('revoke_balances_link')); close(); toast('اللينك اتلغى'); }); });
     });
   };
   const allList = (rows, nameKey, title, who) => { const r = [...rows].sort((a, b) => b.balance - a.balance);
@@ -4016,16 +4016,16 @@ SCREENS.expenses = async (el) => {
       const tot = [...g.values()].reduce((t, o) => t + o.a, 0);
       $('#fpv', m).innerHTML = g.size ? table('<th>العربية</th><th class="n">تفويلات</th><th class="n">لتر</th><th class="n">المبلغ</th>', [...g].map(([v, o]) => `<tr><td>${esc(vehicles.find(x => x.id === v)?.name || '')}</td><td class="n">${o.n}</td><td class="n">${fmt(o.l)}</td><td class="n">${money(o.a)}</td></tr>`).join('') + `<tr class="tot"><td colspan="3"><b>الإجمالي (طابقه مع حساب البنزينة)</b></td><td class="n"><b>${money(tot)}</b></td></tr>`, { max: false }) : empty('مفيش تفويلات مفتوحة في الفترة دي'); };
     ['#fps', '#fp1', '#fp2'].forEach(k => $(k, m).onchange = prev); prev();
-    $('#fpgo', m).onclick = async e => { await busy(e.currentTarget, async () => { const n = await q(sb.rpc('post_fuel_month', { p_supplier: +$('#fps', m).value, p_from: $('#fp1', m).value, p_to: $('#fp2', m).value, p_date: $('#fpd', m).value })); toast(`اتعمل ${n} مصروف (واحد لكل عربية)`); close(); load(); }); };
+    $('#fpgo', m).onclick = async e => { const bt = e.currentTarget; await busy(bt, async () => { const n = await q(sb.rpc('post_fuel_month', { p_supplier: +$('#fps', m).value, p_from: $('#fp1', m).value, p_to: $('#fp2', m).value, p_date: $('#fpd', m).value })); toast(`اتعمل ${n} مصروف (واحد لكل عربية)`); close(); load(); }); };
   });
   ['#x1', '#x2', '#xfi', '#xfv'].forEach(k => $(k).onchange = load);
   $('#xpr').onclick = () => printReport('المصروفات', `من ${$('#x1').value} إلى ${$('#x2').value}`, html);
-  $('#xs').onclick = async e => {
+  $('#xs').onclick = async e => { const bt = e.currentTarget;
     if (fuelOn()) return saveFuel(e.currentTarget);
     const a = Number($('#xa').value);
     if (!$('#xi').value || !(a > 0)) return toast('اختار البند واكتب المبلغ', 'err');
     if (needV() && !$('#xv').value) { $('#xv').focus(); return toast('المصروف ده لازم يتسجل على عربية', 'err'); }
-    await busy(e.currentTarget, async () => {
+    await busy(bt, async () => {
       const pq = !$('#xsu').value && partyOf($('#xm').value);
       if (pq) { const x = await q(sb.rpc('post_party_transfer', { p: { cr: pq, dr: { t: 'expense' }, amount: a, date: $('#xd').value, notes: $('#xn').value, expense: { item_id: +$('#xi').value, vehicle_id: $('#xv').value || null, person_id: $('#xp').value || null } } }));
         await uploadAttachments('expense', x.dr_row, getAtt()); toast('اتسجل المصروف'); $('#xa').value = ''; $('#xn').value = ''; return load(); }
@@ -4075,10 +4075,10 @@ SCREENS.treasury = async (el) => {
       <div class="form-group"><label>ملاحظات</label><input id="anote" value="${esc(a?.notes || '')}"></div>
       ${a ? `<label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="aact" ${a.active ? 'checked' : ''}> شغال</label>` : ''}`,
     foot: `<button class="btn btn-primary" id="asv">حفظ</button>` },
-  (m, close) => { $('#asv', m).onclick = async e => {
+  (m, close) => { $('#asv', m).onclick = async e => { const bt = e.currentTarget;
     const o = { name: $('#an', m).value.trim(), kind: $('#ak', m).value, holder_id: +$('#ah', m).value || null, number: $('#anum', m).value || null, opening_balance: Number($('#aop', m).value) || 0, notes: $('#anote', m).value || null };
     if (!o.name) return toast('اكتب اسم الحساب', 'err'); if (a) o.active = $('#aact', m).checked;
-    await busy(e.currentTarget, async () => { await q(a ? sb.from('accounts').update(o).eq('id', a.id) : sb.from('accounts').insert(o)); toast('اتحفظ'); close(); reload(); }); }; });
+    await busy(bt, async () => { await q(a ? sb.from('accounts').update(o).eq('id', a.id) : sb.from('accounts').insert(o)); toast('اتحفظ'); close(); reload(); }); }; });
   // تحويل بين حسابين (ومنه استلام العهدة)
   const transfer = (from, amt) => modal({ title: from && accById(from)?.kind === 'custody' ? 'استلام العهدة' : 'تحويل بين حسابين', body: `<div class="row"><div class="form-group"><label class="req">من</label><select id="tf">${partyAccOptions(from)}</select></div><div class="form-group"><label class="req">إلى</label><select id="tt">${partyAccOptions(from ? defAccount() : null)}</select></div></div>
       <div class="row"><div class="form-group"><label class="req">المبلغ</label><input id="ta" type="number" min="0" value="${amt || ''}"></div><div class="form-group"><label>التاريخ</label><input type="date" id="td" value="${today()}"></div></div><div class="form-group"><label>ملاحظات</label><input id="tn"></div>${attachZone()}`,
@@ -4099,9 +4099,9 @@ SCREENS.treasury = async (el) => {
       <div class="row"><div class="form-group"><label class="req">المبلغ</label><input type="number" min="0" id="va"></div><div class="form-group"><label>${kind === 'in' ? 'استلمت في' : 'اتدفع من'}</label><select id="vac">${accountOptions()}</select></div><div class="form-group"><label>التاريخ</label><input type="date" id="vd" value="${today()}"></div></div><div class="form-group"><label>ملاحظات</label><input id="vn"></div>${attachZone()}`,
     foot: `<button class="btn ${kind === 'in' ? 'btn-success' : 'btn-danger'}" id="vsv">${ico('print')} حفظ وطباعة</button>` },
   (m, close) => { const getAtt = bindAttach(m); $('#vpp', m).onchange = e => { if (e.target.value && !$('#vp', m).value) $('#vp', m).value = byId(S.people, +e.target.value)?.name || ''; };
-    $('#vsv', m).onclick = async e => {
+    $('#vsv', m).onclick = async e => { const bt = e.currentTarget;
     const a = Number($('#va', m).value), party = $('#vp', m).value.trim(); if (!party || !(a > 0)) return toast('اكتب الاسم والمبلغ', 'err');
-    await busy(e.currentTarget, async () => {
+    await busy(bt, async () => {
       const [r] = await q(sb.from('cash_vouchers').insert({ kind, party, statement: $('#vs', m).value || null, amount: a, v_date: $('#vd', m).value, notes: $('#vn', m).value || null, account_id: +$('#vac', m).value || null, ...(+$('#vpp', m).value ? { person_id: +$('#vpp', m).value } : {}) }).select());
       await uploadAttachments('voucher', r.id, getAtt()); close(); toast('اتسجل'); reload();
       printVoucher({ kind, no: (kind === 'in' ? 'إ.س-' : 'إ.ص-') + r.id, date: r.v_date, party, amount: a, statement: (r.statement || (kind === 'in' ? 'استلام نقدية' : 'صرف نقدية')) + ' · ' + accName(r.account_id), notes: r.notes });
@@ -4376,9 +4376,9 @@ SCREENS.close = async (el) => {
   $('#cm').onchange = e => { sessionStorage.closeMonth = e.target.value + '-01'; SCREENS.close(el); };
   $('#cpr').onclick = () => printReport('التصفية الشهرية: ' + monthName(m), `من ${D.from} إلى ${D.to}`, $('#cbody').innerHTML);
   $('#cxl').onclick = () => exportExcel('تصفية ' + m.slice(0, 7), monthSheets(D));
-  if ($('#cclose')) $('#cclose').onclick = async e => {
+  if ($('#cclose')) $('#cclose').onclick = async e => { const bt = e.currentTarget;
     if (!(await ask('قفل الشهر', `هيتحفظ ${monthName(m)} في مكتبة الشهور بالأرقام دي، و<b>أي حركة أو إلغاء بتاريخ في الشهر ده هيتمنع</b> لحد ما تفتحه تاني. صافي الربح <b class="num">${money(D.totals.net)}</b>.`, { ok: 'اقفل الشهر' }))) return;
-    await busy(e.currentTarget, async () => { await q(sb.rpc('close_month', { p_month: m, p_data: D, p_notes: null })); sessionStorage.removeItem('adj_' + m); sessionStorage.removeItem('sal_' + m); toast('اتقفل الشهر واتحفظ في المكتبة'); SCREENS.close(el); });
+    await busy(bt, async () => { await q(sb.rpc('close_month', { p_month: m, p_data: D, p_notes: null })); sessionStorage.removeItem('adj_' + m); sessionStorage.removeItem('sal_' + m); toast('اتقفل الشهر واتحفظ في المكتبة'); SCREENS.close(el); });
   };
   if ($('#creo')) $('#creo').onclick = async () => { const r = await ask('إعادة فتح الشهر', 'الشهر هيتفتح للتعديل. لما تخلص اقفله تاني عشان النسخة في المكتبة تتحدث. اكتب السبب:', { ok: 'افتح الشهر', danger: true, input: 'السبب' }); if (!r) return;
     await q(sb.rpc('reopen_month', { p_month: m, p_reason: r })); toast('اتفتح الشهر'); SCREENS.close(el); };
@@ -4416,9 +4416,9 @@ SCREENS.backup = async (el) => {
     <p>كل ليلة الساعة 12 (على سيرفرات جوجل، مش محتاج اللاب يبقى مفتوح) بيتعمل على درايف بتاعك فولدر «برنامج الحسابات»، وجواه فولدر بتاريخ اليوم فيه <b>نسخة احتياطية كاملة</b> و<b>فواتير اليوم PDF</b>. ولو مساحة درايف عدّت 70% بيجيلك إيميل.</p>
     <div class="alert ${at ? 'alert-info' : 'alert-warn'}">${at ? 'مفتاح النسخ الاحتياطي متعمل ' + dt(at) : 'لسه مفيش مفتاح نسخ احتياطي'}</div>
     <button class="btn btn-primary" id="bk">${at ? 'عمل مفتاح جديد (القديم هيبطل)' : 'عمل مفتاح النسخ الاحتياطي'}</button><div id="bkout" style="margin-top:12px"></div></div>`;
-  $('#bk').onclick = async e => {
+  $('#bk').onclick = async e => { const bt = e.currentTarget;
     if (at && !(await ask('مفتاح جديد', 'السكربت اللي على درايف هيقف لحد ما تحط المفتاح الجديد فيه. تكمل؟', { ok: 'كمل', danger: true }))) return;
-    await busy(e.currentTarget, async () => {
+    await busy(bt, async () => {
       const key = [...crypto.getRandomValues(new Uint8Array(24))].map(b => b.toString(16).padStart(2, '0')).join('');
       const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key)))].map(b => b.toString(16).padStart(2, '0')).join('');
       await q(sb.rpc('set_backup_key_hash', { p_hash: hash }));
@@ -4597,12 +4597,12 @@ SCREENS.users = async (el) => {
       <div class="form-group"><label class="req">كلمة السر (8 حروف على الأقل)</label><input id="up" type="password" autocomplete="new-password"></div>
       <button class="btn btn-primary btn-block" id="uadd">إضافة</button></div></div>`;
   const call = async body => { const { data, error } = await sb.functions.invoke('admin-users', { body }); if (error || data?.error) { toast(data?.error || error.message, 'err'); throw error || data; } return data; };
-  $('#uadd').onclick = async e => {
+  $('#uadd').onclick = async e => { const bt = e.currentTarget;
     const u = $('#uu').value.trim().toLowerCase();
     if (!$('#un').value.trim()) return toast('اكتب الاسم', 'err');
     if (!/^[a-z0-9._-]{3,}$/.test(u)) return toast('اسم الدخول لازم يكون إنجليزي (3 حروف على الأقل)', 'err');
     if ($('#up').value.length < 8) return toast('كلمة السر قصيرة', 'err');
-    await busy(e.currentTarget, async () => { await call({ action: 'create', username: u, full_name: $('#un').value.trim(), role: $('#ur').value, password: $('#up').value }); toast('اتعمل المستخدم'); await loadRefs(); SCREENS.users(el); });
+    await busy(bt, async () => { await call({ action: 'create', username: u, full_name: $('#un').value.trim(), role: $('#ur').value, password: $('#up').value }); toast('اتعمل المستخدم'); await loadRefs(); SCREENS.users(el); });
   };
   el.onclick = async e => {
     const tg = e.target.closest('[data-tg]')?.dataset.tg, pw = e.target.closest('[data-pw]')?.dataset.pw;
@@ -4721,9 +4721,9 @@ async function crmCustomer(id, calls, after) {
           <div class="grow"><div>${badge(OUT_BADGE[x.outcome], OUTCOME[x.outcome])} <small>${CHANNEL[x.channel]} · ${esc(uname(x.user_id))} · ${dt(x.call_at)}</small></div><div>${esc(x.summary || '')}</div>${x.next_follow_up ? `<small>المتابعة: ${x.next_follow_up}</small>` : ''}</div></div>`).join('') : empty('لسه محدش كلمه', '', 'phone')}</div></div>` },
   (m, close) => {
     if (!canWrite) return;
-    $('#csave', m).onclick = async e => {
+    $('#csave', m).onclick = async e => { const bt = e.currentTarget;
       const summary = $('#csum', m).value.trim(); if (!summary) { $('#csum', m).focus(); return toast('اكتب ملخص المكالمة', 'err'); }
-      await busy(e.currentTarget, async () => {
+      await busy(bt, async () => {
         await q(sb.from('crm_calls').insert({ customer_id: id, channel: $('#cch', m).value, outcome: $('#cout', m).value, summary, next_follow_up: $('#cnext', m).value || null, user_id: S.me.id }));
         const own = $('#cown', m).value || null;
         if (own !== (c.crm_owner || null)) { await q(sb.rpc('set_crm_owner', { p_customer: id, p_user: own })); c.crm_owner = own; }
