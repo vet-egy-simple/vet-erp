@@ -1766,6 +1766,8 @@ async function driverLeftText(drv, d = today()) {
   if (!rows.length) return 'مفيش تحميل عليه النهارده';
   return 'معاه دلوقتي: ' + rows.map(r => `${prod(r.product_id)?.name || ''} ${fmt(r.remaining)}`).join('، ') + (rows[0].closed ? ' (اليوم مقفول)' : '');
 }
+// المخزن متسجل كسواق اسمه «المخزن»: ورقته هي ورقة التوزيع الرئيسية
+const isWh = p => !!p && String(p.name || '').trim() === 'المخزن';
 // أصناف ورقة التوزيع: الطيور + أي صنف متعلّم «في ورقة التوزيع» (on_sheet، زي بديل النشارة) بعدهم — 040
 const sheetList = () => [...birdList(), ...S.products.filter(p => p.kind !== 'طيور' && p.on_sheet && p.active !== false).sort((a, b) => a.name.localeCompare(b.name, 'ar'))];
 const birdList = () => S.products.filter(p => p.kind === 'طيور' && p.active !== false).sort((a, b) => (a.sort_order ?? 999) - (b.sort_order ?? 999) || a.name.localeCompare(b.name, 'ar'));
@@ -1865,7 +1867,7 @@ SCREENS.drivers = async (el) => {
         <button class="btn btn-ghost btn-sm" id="mngd">المناديب في الورقة</button><button class="btn btn-ghost btn-sm" id="addb">${ico('plus')} إضافة صنف طيور</button><button class="btn btn-ghost btn-sm" id="shp">${ico('print')} طباعة</button><button class="btn btn-primary btn-sm" id="shs">${ico('check')} حفظ ورقة التوزيع</button></div>
       <div class="tbl-wrap" style="overflow-x:auto"><table class="tbl sheet-grid" id="shg"><thead><tr><th style="min-width:110px">المندوب</th>${birds.map(p => `<th ${cellCss}><small>${esc(p.name)}</small></th>`).join('')}<th class="n">الإجمالي</th></tr>
         <tr class="tot"><th>المجموع</th>${birds.map(p => `<th class="num" data-ct="${p.id}"></th>`).join('')}<th class="num" data-ct="all"></th></tr></thead>
-        <tbody>${drivers.map(dr => `<tr><td><b>${esc(dr.name)}</b>${closed(dr.id) ? ' ' + badge('approved', 'مقفول') : ''}</td>${birds.map(p => `<td style="padding:2px"><input class="sg" type="number" min="0" inputmode="numeric" data-d="${dr.id}" data-p="${p.id}" value="${n0(R(dr.id, p.id).loaded).replace(/,/g, '')}" ${closed(dr.id) ? 'disabled' : ''} style="width:56px;padding:4px;text-align:center"></td>`).join('')}<td class="n num" data-rt="${dr.id}"></td></tr>`).join('')}</tbody></table></div>
+        <tbody>${drivers.map(dr => isWh(dr) ? `<tr style="background:#eef6ff"><td><b class="click" data-v="${dr.id}">${esc(dr.name)}</b><br><small class="muted">بيتحسب لوحده (الوارد − التوزيع). دوس تفتح ورقته</small></td>${birds.map(p => `<td class="num muted" style="text-align:center">${n0(R(dr.id, p.id).loaded)}</td>`).join('')}<td class="n num muted">${fmt(birds.reduce((t, p) => t + +R(dr.id, p.id).loaded, 0))}</td></tr>` : `<tr><td><b>${esc(dr.name)}</b>${closed(dr.id) ? ' ' + badge('approved', 'مقفول') : ''}</td>${birds.map(p => `<td style="padding:2px"><input class="sg" type="number" min="0" inputmode="numeric" data-d="${dr.id}" data-p="${p.id}" value="${n0(R(dr.id, p.id).loaded).replace(/,/g, '')}" ${closed(dr.id) ? 'disabled' : ''} style="width:56px;padding:4px;text-align:center"></td>`).join('')}<td class="n num" data-rt="${dr.id}"></td></tr>`).join('')}</tbody></table></div>
       ${drivers.length ? '' : '<div class="alert alert-warning">مفيش سواقين. المدير يضيفهم من البيانات الأساسية ← السواقين والمناديب.</div>'}</div>` + moveForm;
   } else if (view === 'report') {
     const act = S.people.filter(p => p.kind === 'driver').filter(dr => rows.some(r => r.driver_id === dr.id)), used = birds.filter(p => rows.some(r => r.product_id === p.id));
@@ -1912,6 +1914,26 @@ SCREENS.drivers = async (el) => {
   } else if (drvView) {
     // ورقة المندوب زي الورقة الورق: المجموع، وتحته التوزيع على العملاء، وتحت خالص الراجع والنافق والباقي
     const dr = byId(S.people, drvView) || { name: '' }, mine = invs.filter(i => i.driver_id === drvView), cl = closed(drvView);
+    // ورقة المخزن = ورقة التوزيع الرئيسية: الوارد (بايت + شراء) بيتلم فيها، واللي اتوزع على العربيات بيطلع منها،
+    // والصافي هو «تحميله». بعد كده زيه زي أي مندوب: باع (فواتيره) / راجع / نافق / الباقي = عجز أو زيادة، ويتقفل عادي
+    let whRows = '', whNote = '';
+    if (isWh(dr)) {
+      const sm = await q(sb.rpc('day_summary', { d })).catch(() => []), inQ = pid => { const x = sm.find(r => r.product_id === pid); return x ? +x.carry + +x.bought : 0; };
+      const others = S.people.filter(p => p.kind === 'driver' && p.id !== drvView && rows.some(r => r.driver_id === p.id && +r.loaded));
+      const outQ = pid => rows.filter(r => r.driver_id !== drvView && r.product_id === pid).reduce((t, r) => t + +r.loaded, 0);
+      const fix = [];
+      birds.forEach(p => { const net = inQ(p.id) - outQ(p.id); let r = rows.find(x => x.driver_id === drvView && x.product_id === p.id);
+        if (!cl && p.kind === 'طيور' && Math.max(0, net) !== +(r?.loaded || 0)) fix.push({ driver_id: drvView, product_id: p.id, qty: Math.max(0, net) });
+        if (!r && (net || inQ(p.id))) rows.push(r = { driver_id: drvView, product_id: p.id, loaded: 0, sold: 0, dead: 0, ret: 0, remaining: 0 });
+        if (r && !cl) { r.loaded = net; r.remaining = net - +r.sold - +r.dead - +r.ret; } });
+      if (fix.length) try { await q(sb.rpc('set_driver_loads', { p_date: d, p: fix })); } catch (er) { toast('محسبتش تحميل المخزن: ' + er.message, 'err'); }
+      const neg = v => v < 0 ? `<b class="text-danger">${fmt(v)}</b>` : n0(v);
+      whRows = `<tr style="background:#eef6ff"><td><b>الوارد</b><br><small class="muted">بايت + شراء اليوم</small></td>${birds.map(p => `<td class="n"><b>${n0(inQ(p.id))}</b></td>`).join('')}<td class="muted"><small>البايت بيتكتب في «تقفيل اليوم»</small></td></tr>
+        ${others.map(o => `<tr><td>اتوزع على ${esc(o.name)}</td>${birds.map(p => `<td class="n muted">${n0(+R(o.id, p.id).loaded)}</td>`).join('')}<td></td></tr>`).join('')}
+        <tr style="background:#f8fafc"><td><b>إجمالي اللي اتوزع على العربيات</b></td>${birds.map(p => `<td class="n">${neg(outQ(p.id))}</td>`).join('')}<td></td></tr>`;
+      whNote = '<br><b>ورقة المخزن:</b> «المجموع» هنا = الوارد (بايت + شراء) − اللي اتوزع على العربيات، وبيتحسب لوحده. بعد كده البيع والراجع والنافق زي أي مندوب، والباقي = العجز أو الزيادة.'
+        + (birds.some(p => inQ(p.id) - outQ(p.id) < 0) ? ' <b class="text-danger">في أصناف اتوزع منها أكتر من الوارد (بالأحمر): راجع البايت أو فواتير الشراء.</b>' : '');
+    }
     const custs = [...new Set(mine.map(i => i.customer_id))].map(c => { const ids = mine.filter(i => i.customer_id === c).map(i => i.id);
       return { c, q: pid => ls.filter(l => l.product_id === pid && ids.includes(l.invoice_id)).reduce((t, l) => t + +l.qty, 0), nos: mine.filter(i => i.customer_id === c).map(i => i.invoice_no || '#' + i.id).join('، ') }; })
       .filter(x => birds.some(p => x.q(p.id)));
@@ -1921,9 +1943,9 @@ SCREENS.drivers = async (el) => {
     body = `<div class="page-section"><div class="section-title">ورقة توزيع ${esc(dr.name)} يوم ${d} ${cl ? badge('approved', 'مقفول') : badge('pending', 'مفتوح')}<span class="sp"></span>
         <button class="btn btn-ghost btn-sm" id="dsp">${ico('print')} طباعة</button>
         ${cl ? `<button class="btn btn-ghost btn-sm" data-reo="${drvView}">فتح التقفيل</button>` : `<button class="btn btn-primary btn-sm" id="dcalc">${ico('check')} حساب الورقة</button><button class="btn btn-success btn-sm" data-cls="${drvView}">تقفيل اليوم</button>`}</div>
-      <div class="muted" style="margin-bottom:8px">صف «المجموع» = اللي حمّله الصبح، والصفوف تحته = اللي باعه لكل عميل من الفواتير. الراجع والنافق بيتحفظوا لوحدهم أول ما تكتب الرقم وتسيب الخانة. <span id="dsave"></span>${cl ? '<br><b class="text-danger">اليوم ده مقفول، فخانات الراجع والنافق مقفولة. علشان تكتبهم دوس «فتح التقفيل»، اكتبهم، وبعدين قفّل تاني.</b>' : ''}</div>
+      <div class="muted" style="margin-bottom:8px">صف «المجموع» = اللي حمّله الصبح، والصفوف تحته = اللي باعه لكل عميل من الفواتير. الراجع والنافق بيتحفظوا لوحدهم أول ما تكتب الرقم وتسيب الخانة. <span id="dsave"></span>${whNote}${cl ? '<br><b class="text-danger">اليوم ده مقفول، فخانات الراجع والنافق مقفولة. علشان تكتبهم دوس «فتح التقفيل»، اكتبهم، وبعدين قفّل تاني.</b>' : ''}</div>
       <div id="dsh" class="tbl-wrap" style="overflow-x:auto"><table class="tbl sheet-grid"><thead><tr>${th}</tr></thead><tbody>
-        <tr class="tot"><td><b>المجموع</b></td>${birds.map(p => `<td class="n">${n0(R(drvView, p.id).loaded) || '0'}</td>`).join('')}<td></td></tr>
+        ${whRows}<tr class="tot"><td><b>المجموع</b>${whRows ? '<br><small class="muted">صافي المخزن</small>' : ''}</td>${birds.map(p => { const v = +R(drvView, p.id).loaded; return `<td class="n">${v < 0 ? `<b class="text-danger">${fmt(v)}</b>` : n0(v) || '0'}</td>`; }).join('')}<td></td></tr>
         ${custs.map(x => `<tr><td>${esc(cname(x.c))}</td>${birds.map(p => `<td class="n">${n0(x.q(p.id))}</td>`).join('')}<td class="muted"><small>فاتورة ${esc(x.nos)}</small></td></tr>`).join('')}
         ${custs.length ? '' : `<tr><td colspan="${birds.length + 2}" class="muted" style="text-align:center">لسه مفيش فواتير بيع باسمه اليوم ده</td></tr>`}
         <tr class="tot"><td><b>إجمالي التوزيع</b></td>${birds.map(p => `<td class="n">${n0(R(drvView, p.id).sold)}</td>`).join('')}<td></td></tr>
@@ -1966,10 +1988,20 @@ SCREENS.drivers = async (el) => {
         S.dirty = $$('.ds', el).some(i => (Number(i.value) || 0) !== +R(drvView, +i.dataset.p)[i.dataset.f]);
         if (st) st.innerHTML = `<b class="text-success">✓ اتحفظ ${esc(prod(pid)?.name || '')}</b>`; } catch (er) { if (st) st.innerHTML = '<b class="text-danger">محفظش، دوس «حساب الورقة»</b>'; } }); };
     el.addEventListener('change', e => { if (e.target.classList.contains('ds')) saveCell(+e.target.dataset.p); }); }
+  // تحديث خانات «تقفيل اليوم» في مكانها: الخلية اللي اتغيرت بس هي اللي بتتبدّل، والخانة اللي إنت واقف فيها متتلمسش
+  const patchDay = async () => {
+    const fresh = await q(sb.rpc('day_summary', { d })), tmp = document.createElement('div'); tmp.innerHTML = dayCloseHTML(fresh, false, birds);
+    const sel = '.dayc-stats b, .dayc td', oc = $$(sel, $('#dcp', el) || el), nc = $$(sel, tmp);
+    if (!oc.length || oc.length !== nc.length) { if (!document.activeElement?.matches('input,textarea,select') && !$('.modal-bg')) route(); return; }
+    oc.forEach((o, k) => { const n = nc[k], oi = $('input', o), ni = $('input', n);
+      if (oi && ni) { if (oi !== document.activeElement && oi.value !== ni.value) oi.value = ni.value; }
+      else if (o.innerHTML !== n.innerHTML) o.innerHTML = n.innerHTML; });
+  };
   if (view === 'day') {
     $$('.dc,.dl', el).forEach(i => i.onchange = async () => { const st = $('#dcsave', el); if (st) st.innerHTML = '<span class="text-warning">بيتحفظ…</span>';
       const k = i.classList.contains('dl') ? 'left' : 'qty';
-      try { await q(sb.rpc('set_day_carry', { p_date: d, p: [{ product_id: +i.dataset.p, [k]: Number(i.value) || 0 }] })); route(); } catch { if (st) st.innerHTML = '<b class="text-danger">محفظش</b>'; } });
+      try { await q(sb.rpc('set_day_carry', { p_date: d, p: [{ product_id: +i.dataset.p, [k]: Number(i.value) || 0 }] })); await patchDay();
+        if (st) st.innerHTML = `<b class="text-success">✓ اتحفظ ${esc(prod(+i.dataset.p)?.name || '')}</b>`; } catch { if (st) st.innerHTML = '<b class="text-danger">محفظش</b>'; } });
     $('#dpp').onclick = () => printSheet('تقفيل يوم ' + d, $('#dcp').innerHTML);
     $('#dcls') && ($('#dcls').onclick = async () => { const r = await ask('تقفيل يوم ' + d, 'الأرقام هتتثبّت زي ما هي دلوقتي (من غير حركة مخزن). المحاسب يقدر يفتحه تاني. اكتب ملاحظة لو حابب:', { ok: 'تقفيل', input: 'ملاحظة' }); if (r === null || r === false) return;
       await q(sb.rpc('close_day', { p_date: d, p_notes: r || null })); toast('اتقفل يوم ' + d); route(); });
@@ -1979,8 +2011,9 @@ SCREENS.drivers = async (el) => {
       m => { m.addEventListener('change', async ev => { const id = +ev.target.dataset.g; if (!id) return; await q(sb.rpc('set_sheet_group', { p_id: id, p_group: ev.target.value })); const pp = prod(id); if (pp) pp.sheet_group = ev.target.value.trim() || null; toast('اتحفظ'); });
         m.addEventListener('click', ev => { if (ev.target.closest('[data-x]')) setTimeout(route, 50); }); }));
     // لايف: يتحدّث كل 20 ثانية طول ما اليوم مفتوح ومحدش بيكتب
-    if (!$('#dreo')) { const iv = setInterval(() => { if (!el.isConnected || sessionStorage.drvView !== 'day') return clearInterval(iv);
-      if (!$('.modal-bg') && !document.activeElement?.matches('input,textarea,select')) { clearInterval(iv); route(); } }, 20000); }
+    // لايف: كل 20 ثانية الأرقام بس بتتحدّث في مكانها (من غير ما الصفحة تترسم تاني ولا اللي بتكتبه يضيع)
+    if (!$('#dreo')) { const iv = setInterval(() => { if (!el.isConnected || sessionStorage.drvView !== 'day' || sessionStorage.drvDate && sessionStorage.drvDate !== d) return clearInterval(iv);
+      if (!document.hidden) patchDay().catch(() => {}); }, 20000); }
   }
   if ($('#hf')) { $('#hf').onchange = e => { sessionStorage.drvHF = e.target.value; route(); }; $('#ht').onchange = e => { sessionStorage.drvHT = e.target.value; route(); };
     $('#hd').onchange = e => { sessionStorage.drvHD = e.target.value; route(); };
@@ -4243,12 +4276,18 @@ SCREENS.reports = async (el) => {
         const dd = o.byDay.get(i.biz_date) || []; dd.push({ c: i.customer_id, items: il.map(l => `${prod(l.product_id)?.name} ${fmt(l.qty)}`).join('، ') }); o.byDay.set(i.biz_date, dd); D.set(i.driver_id, o); });
       pays.forEach(p => { const o = D.get(p.collector_id); if (o) o.coll += Number(p.amount); else D.set(p.collector_id, { days: new Set(), cust: new Set(), n: 0, v: 0, birds: 0, coll: Number(p.amount), byDay: new Map() }); });
       const rows = [...D].sort((x, y) => y[1].v - x[1].v);
-      html = `<div class="alert alert-info">حمّل / نافق / رجّع / الباقي لكل مندوب يوم بيوم في شاشة «تحميل المناديب».</div>` + table('<th>السواق</th><th class="n">أيام الشغل</th><th class="n">المكاتب</th><th class="n">الفواتير</th><th class="n">طيور اتباعت</th><th class="n">قيمة المبيعات</th><th class="n">حصّل</th><th class="n">معاه دلوقتي (عهدة)</th>',
+      html = `<div class="alert alert-info">دوس على أي سواق تشوف فواتيره. حمّل / نافق / رجّع / الباقي لكل مندوب يوم بيوم في شاشة «تحميل المناديب».</div>` + table('<th>السواق</th><th class="n">أيام الشغل</th><th class="n">المكاتب</th><th class="n">الفواتير</th><th class="n">طيور اتباعت</th><th class="n">قيمة المبيعات</th><th class="n">حصّل</th><th class="n">معاه دلوقتي (عهدة)</th>',
         rows.map(([k, o]) => `<tr class="click" data-drv="${k}"><td><b>${esc(pname(k))}</b></td><td class="n">${o.days.size}</td><td class="n">${o.cust.size}</td><td class="n">${o.n}</td><td class="n">${fmt(o.birds)}</td><td class="n">${money(o.v)}</td><td class="n">${money(o.coll)}</td><td class="n">${custody.has(+k) ? money(custody.get(+k)) : '—'}</td></tr>`).join(''), { max: false })
-        + `<div id="drvd" style="margin-top:12px"></div>`;
+        ;
       $('#rr').innerHTML = html;
-      $('#rr').onclick = e => { const tr = e.target.closest('[data-drv]'); if (!tr) return; const o = D.get(+tr.dataset.drv);
-        $('#drvd').innerHTML = `<div class="section-title">راح فين يوم إيه: ${esc(pname(+tr.dataset.drv))}</div>` + table('<th>اليوم</th><th>العميل</th><th>الأصناف</th>', [...o.byDay].sort().flatMap(([d, xs]) => xs.map(x => `<tr><td class="num">${d}</td><td>${esc(cname(x.c))}</td><td><small>${esc(x.items)}</small></td></tr>`)).join(''), { max: false }); };
+      // دوس على السواق: فواتيره في الفترة (كل فاتورة تتفتح بدوسة)
+      $('#rr').onclick = e => { const tr = e.target.closest('[data-drv]'); if (!tr) return; const id = +tr.dataset.drv, o = D.get(id);
+        const mine = invs.filter(i => i.driver_id === id).sort((x, y) => String(y.biz_date).localeCompare(String(x.biz_date)) || (y.invoice_no || 0) - (x.invoice_no || 0));
+        const net = i => linesTotal(ls.filter(l => l.invoice_id === i.id)) - Number(i.discount || 0), items = i => ls.filter(l => l.invoice_id === i.id).map(l => `${prod(l.product_id)?.name || ''} ${fmt(l.qty)}`).join('، ');
+        modal({ title: `فواتير ${pname(id)} من ${a} لحد ${b}`, wide: true, body: mine.length ? `<p class="muted" style="margin-top:0">${mine.length} فاتورة بـ <b class="num">${money(o.v)}</b>. دوس على أي فاتورة تفتحها.</p>`
+            + table('<th>رقم</th><th>اليوم</th><th>العميل</th><th>الأصناف</th><th class="n">الصافي</th>', mine.map(i => `<tr class="click" data-inv="${i.id}"><td class="num">${i.invoice_no || '#' + i.id}</td><td class="num">${i.biz_date}</td><td>${esc(icname(i))}</td><td><small>${esc(items(i))}</small></td><td class="n">${money(net(i))}</td></tr>`).join(''), { max: false })
+            : empty('مفيش فواتير باسمه في المدة دي', o.coll ? 'ليه تحصيلات بس' : '', 'list') },
+          m => m.addEventListener('click', ev => { const r = ev.target.closest('[data-inv]'); if (r) showInvoice(+r.dataset.inv); })); };
       return;
     } else if (tab === 'profit') {
       const [{ invs, ls }, { ps, ls: pl }, ex, adv] = await Promise.all([sales(a, b), purch(a, b), q(sb.from('expenses').select('amount,item_id').eq('status', 'posted').gte('exp_date', a).lte('exp_date', b)), q(sb.from('expense_items').select('id').eq('name', 'سلف'))]);
