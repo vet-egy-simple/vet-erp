@@ -1,5 +1,5 @@
 -- 058: زيت العربيات على حساب «غيار زيت» بنفس نظام الجاز (047)
---   نفس جدول fuel_logs (البند item_id = زيت، المورد = غيار زيت). التغيير الوحيد هنا:
+--   نفس جدول fuel_logs (البند item_id = زيت، المورد = غيار زيت). الزيت بالمبلغ: liters = 1 و price = المبلغ. التغيير الوحيد هنا:
 --   ملحوظة المصروف الشهري بتاخد اسم البند (جاز/زيت) بدل «جاز» ثابتة. التجميع أصلا لكل عربية ولكل بند.
 create or replace function public.post_fuel_month(p_supplier int, p_from date, p_to date, p_date date) returns int
 language plpgsql security definer set search_path = public as $$
@@ -14,8 +14,8 @@ begin
   loop
     insert into expenses(exp_date, item_id, amount, vehicle_id, supplier_id, notes)
     values (p_date, r.item_id, r.amt, r.vehicle_id, p_supplier,
-            format('%s من %s إلى %s: %s لتر (%s مرة)', coalesce((select name from expense_items where id = r.item_id), 'جاز'),
-                   p_from, p_to, trim(to_char(r.lit, 'FM999999990.##')), r.cnt))
+            format('%s من %s إلى %s: %s(%s مرة)', coalesce((select name from expense_items where id = r.item_id), 'جاز'), p_from, p_to,
+                   case when (select name from expense_items where id = r.item_id) ~ 'زيت' then '' else trim(to_char(r.lit, 'FM999999990.##')) || ' لتر ' end, r.cnt))
     returning id into eid;
     update fuel_logs set status = 'posted', expense_id = eid, posted_at = now(), posted_by = auth.uid() where id = any(r.ids);
     n := n + 1;
