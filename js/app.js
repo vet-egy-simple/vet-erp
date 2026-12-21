@@ -4306,8 +4306,12 @@ SCREENS.reports = async (el) => {
       sq.forEach(g => { if (g.c && Math.abs(g.s) < 1e-9) g.ms.forEach(m => hid.add(m.id)); });
       mv.forEach((m, i) => { const rep = m.ref_type === 'cancel' && m.ref_id == null && (m.note || '').match(/^فتح تقفيل المندوب (.+?):/); if (!rep) return;
         for (let j = i - 1; j >= 0; j--) { const x = mv[j]; if (!hid.has(x.id) && x.ref_type === 'adjust' && Number(x.qty) === -Number(m.qty) && (x.note || '').includes('المندوب ' + rep[1] + ' (تقفيل')) { hid.add(x.id); hid.add(m.id); break; } } });
-      const vis = mv.filter(m => !hid.has(m.id)), nHid = mv.filter(m => hid.has(m.id) && m.move_date >= a && m.move_date <= b).length;
-      let bal = vis.filter(m => m.move_date < a).reduce((x, m) => x + Number(m.qty), 0); const rs = vis.filter(m => m.move_date >= a && m.move_date <= b);
+      // 21/12: حركة تعديل الفاتورة (بنفس تاريخها) بتتجمع مع سطر الفاتورة الأصلي، فالسطر يبين الكمية بعد التعديل
+      const grp = new Map(), vis = [];
+      mv.filter(m => !hid.has(m.id)).forEach(m => { const k = ['sale', 'purchase'].includes(m.ref_type) && m.ref_id != null ? m.ref_type + ':' + m.ref_id + ':' + m.move_date : null;
+        const g = k && grp.get(k); if (g) { g.qty = Number(g.qty) + Number(m.qty); return; } const c = { ...m }; if (k) grp.set(k, c); vis.push(c); });
+      const nHid = mv.filter(m => hid.has(m.id) && m.move_date >= a && m.move_date <= b).length;
+      let bal = vis.filter(m => m.move_date < a).reduce((x, m) => x + Number(m.qty), 0); const rs = vis.filter(m => m.move_date >= a && m.move_date <= b && Math.abs(Number(m.qty)) > 1e-9);
       let tin = 0, tout = 0;
       // ملخص الصنف خلال الفترة: إجمالي الشراء والبيع وعددهم (15/12)
       const [sl, pl] = await Promise.all([
