@@ -4295,11 +4295,11 @@ SCREENS.reports = async (el) => {
     if (tab === 'sales') {
       const { invs, ls } = await sales(a, b); const tot = id => linesTotal(ls.filter(l => l.invoice_id === id));
       const sum = invs.reduce((x, i) => x + tot(i.id) - i.discount, 0);
-      html = table('<th>رقم الفاتورة</th><th>التاريخ</th><th>العميل</th><th>النوع</th><th>السواق</th><th class="n">الصافي</th><th>المحاسب</th>', invs.map(i => `<tr><td class="num">${i.invoice_no}</td><td class="num">${i.biz_date}</td><td>${esc(icname(i))}</td><td>${esc(i.sale_type || 'جملة')}</td><td>${esc(pname(i.driver_id))}</td><td class="n">${money(tot(i.id) - i.discount)}</td><td>${esc(i.approver_name || '')}</td></tr>`).join(''),
+      html = table('<th>رقم الفاتورة</th><th>التاريخ</th><th>العميل</th><th>النوع</th><th>السواق</th><th class="n">الصافي</th><th>المحاسب</th>', invs.map(i => `<tr class="click" data-inv="${i.id}"><td class="num">${i.invoice_no}</td><td class="num">${i.biz_date}</td><td>${esc(icname(i))}</td><td>${esc(i.sale_type || 'جملة')}</td><td>${esc(pname(i.driver_id))}</td><td class="n">${money(tot(i.id) - i.discount)}</td><td>${esc(i.approver_name || '')}</td></tr>`).join(''),
         { max: false, foot: `<div class="tbl-foot"><span>${invs.length} فاتورة</span><span>الإجمالي <b class="num">${money(sum)}</b></span></div>` });
     } else if (tab === 'purch') {
       const { ps, ls } = await purch(a, b); const tot = p => pSign(p) * ls.filter(l => l.purchase_id === p.id).reduce((x, l) => x + l.qty * l.cost, 0) - Number(p.discount || 0);
-      html = table('<th>#</th><th>التاريخ</th><th>المورد</th><th>رقم فاتورة المورد</th><th class="n">الصافي</th>', ps.map(p => `<tr><td class="num">${p.id}</td><td class="num">${p.purchase_date}</td><td>${esc(byId(S.suppliers || [], p.supplier_id)?.name || '')}</td><td>${esc(p.supplier_invoice_no || '')}</td><td class="n">${money(tot(p))}</td></tr>`).join(''),
+      html = table('<th>#</th><th>التاريخ</th><th>المورد</th><th>رقم فاتورة المورد</th><th class="n">الصافي</th>', ps.map(p => `<tr class="click" data-pur="${p.id}"><td class="num">${p.id}</td><td class="num">${p.purchase_date}</td><td>${esc(byId(S.suppliers || [], p.supplier_id)?.name || '')}</td><td>${esc(p.supplier_invoice_no || '')}</td><td class="n">${money(tot(p))}</td></tr>`).join(''),
         { max: false, foot: `<div class="tbl-foot"><span>${ps.length} فاتورة</span><span>الإجمالي <b class="num">${money(ps.reduce((x, p) => x + tot(p), 0))}</b></span></div>` });
     } else if (tab === 'item') {
       const p = S.products.find(x => x.name.trim() === $('#rp').value.trim()); if (!p) { $('#rr').innerHTML = empty('اختار الصنف الأول'); return; }
@@ -4333,7 +4333,8 @@ SCREENS.reports = async (el) => {
         ${card('متوسط سعر البيع', S1.q ? money(S1.v / S1.q) : '—', canMoney() && P1.q ? 'متوسط الشراء ' + money(P1.v / P1.q) : '')}</div>`;
       html = sumHtml + table('<th>التاريخ</th><th>نوع الحركة</th><th>رقم الفاتورة</th><th>العميل</th><th class="n">وارد</th><th class="n">صادر</th><th class="n">الرصيد</th>', `<tr><td class="num">${a}</td><td colspan="5"><b>رصيد أول المدة</b></td><td class="n"><b>${fmt(bal)}</b></td></tr>` +
         rs.map(m => { bal += Number(m.qty); m.qty > 0 ? tin += Number(m.qty) : tout -= Number(m.qty); const iv = invNo.get(m.ref_id);
-          return `<tr><td class="num">${m.move_date}</td><td>${RT[m.ref_type] || m.ref_type}</td><td class="num">${['sale', 'cancel'].includes(m.ref_type) && m.ref_id != null ? (iv?.invoice_no || '#' + m.ref_id) : m.ref_type === 'purchase' ? 'ش-' + m.ref_id : esc(m.note || '')}</td><td>${['sale', 'cancel'].includes(m.ref_type) ? esc(cname(iv?.customer_id)) : ''}</td><td class="n">${m.qty > 0 ? fmt(m.qty) : ''}</td><td class="n">${m.qty < 0 ? fmt(-m.qty) : ''}</td><td class="n"><b>${fmt(bal)}</b></td></tr>`; }).join(''),
+          const ck = ['sale', 'cancel'].includes(m.ref_type) && m.ref_id != null ? `class="click" data-inv="${m.ref_id}" title="دوس تفتح الفاتورة"` : m.ref_type === 'purchase' && m.ref_id != null ? `class="click" data-pur="${m.ref_id}" title="دوس تفتح فاتورة الشراء"` : '';
+          return `<tr ${ck}><td class="num">${m.move_date}</td><td>${RT[m.ref_type] || m.ref_type}</td><td class="num">${['sale', 'cancel'].includes(m.ref_type) && m.ref_id != null ? (iv?.invoice_no || '#' + m.ref_id) : m.ref_type === 'purchase' ? 'ش-' + m.ref_id : esc(m.note || '')}</td><td>${['sale', 'cancel'].includes(m.ref_type) ? esc(cname(iv?.customer_id)) : ''}</td><td class="n">${m.qty > 0 ? fmt(m.qty) : ''}</td><td class="n">${m.qty < 0 ? fmt(-m.qty) : ''}</td><td class="n"><b>${fmt(bal)}</b></td></tr>`; }).join(''),
         { max: false, foot: `<div class="tbl-foot"><span>${rs.length} حركة${nHid ? ` · اتشال ${nHid} حركة ملغية (فواتير ملغية وفتح تقفيل مندوب) مش محسوبين في الوارد ولا الصادر` : ''}</span><span>وارد <b class="num">${fmt(tin)}</b> · صادر <b class="num">${fmt(tout)}</b> · الرصيد <b class="num">${fmt(bal)}</b></span></div>` });
     } else if (tab === 'cust') {
       const c = findCustomer($('#rc').value); if (!c) { $('#rr').innerHTML = empty('اختار العميل الأول'); return; }
@@ -4401,6 +4402,8 @@ SCREENS.reports = async (el) => {
   const sync = () => { $$('#rt .chip').forEach(c => c.classList.toggle('on', c.dataset.t === tab)); $('#rpw').hidden = tab !== 'item'; $('#rcw').hidden = tab !== 'cust'; };
   $('#rt').onclick = e => { const t = e.target.closest('[data-t]')?.dataset.t; if (!t) return; tab = sessionStorage.repTab = t; sync(); $('#rr').innerHTML = ''; if (!['item', 'cust'].includes(t)) run(); };
   $('#rgo').onclick = run;
+  // دوسة على أي سطر فاتورة في التقارير تفتحها
+  $('#rr').addEventListener('click', e => { const r = e.target.closest('[data-inv],[data-pur]'); if (!r) return; r.dataset.inv ? showInvoice(+r.dataset.inv) : showPurchase(+r.dataset.pur); });
   $('#rpr').onclick = () => html && printReport(title, `من ${$('#r1').value} إلى ${$('#r2').value}`, $('#rr').innerHTML);
   sync(); if (!['item', 'cust'].includes(tab)) run(); else $('#rr').innerHTML = empty(tab === 'item' ? 'اختار الصنف واضغط عرض' : 'اختار العميل واضغط عرض');
 };
