@@ -720,6 +720,10 @@ function live() {
     sb.channel('invoices-live').on('postgres_changes', { event: '*', schema: 'public', table: 'invoices' }, () => {
       clearTimeout(t); t = setTimeout(() => {
         indicators();
+        // سجل الفواتير بيتراجع فيه: مبيترسمش تاني لوحده، بيظهر زرار «تحديث» والمستخدم يدوس عليه لما يحب
+        if (S.route === 'history') { if (!$('#livebar')) { const b = document.createElement('button'); b.id = 'livebar'; b.className = 'btn btn-primary btn-sm';
+          b.style.cssText = 'position:fixed;bottom:18px;left:18px;z-index:50;box-shadow:0 4px 14px rgba(0,0,0,.2)'; b.textContent = 'فيه فواتير اتعدلت أو اتعتمدت، دوس للتحديث';
+          b.onclick = () => { b.remove(); route(); }; document.body.append(b); } return; }
         if (LIVE.includes(S.route) && !S.dirty && !$('.modal-bg') && !document.activeElement?.matches('input,textarea,select')) route();
       }, 800);
     }).subscribe();
@@ -734,7 +738,7 @@ async function route() {
   if (S.dirty && S.route !== r && !(await ask('فيه شغل مش متحفظ', 'الفاتورة المفتوحة فيها تعديلات مش متحفظة. تسيبها وتمشي؟', { ok: 'أيوه، سيبها', danger: true }))) {
     history.replaceState(null, '', '#' + S.route); return;
   }
-  S.dirty = false; S.route = r;
+  S.dirty = false; S.route = r; $('#livebar')?.remove();
   const full = arg ? `${r}/${arg}` : r;
   const cur = routes.find(x => x[0] === full) || routes.find(x => x[0].split('/')[0] === r);
   $$('.sb-item[data-r]').forEach(a => a.classList.toggle('on', a.dataset.r === cur?.[0]));
