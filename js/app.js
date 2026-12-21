@@ -715,7 +715,8 @@ async function undoDialog() {
 function live() {
   if (!sb.channel) return;
   let t = null;
-  const LIVE = ['bookings', 'today', 'approve', 'history', 'back', 'dash'];
+  // سجل الفواتير مش هنا: المستخدم بيراجع فيه وعايزه يتحدّث بس لما يعمل ريفرش بنفسه
+  const LIVE = ['bookings', 'today', 'approve', 'back', 'dash'];
   try {
     sb.channel('invoices-live').on('postgres_changes', { event: '*', schema: 'public', table: 'invoices' }, () => {
       clearTimeout(t); t = setTimeout(() => {
