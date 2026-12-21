@@ -1941,11 +1941,17 @@ SCREENS.drivers = async (el) => {
   } else if (view === 'day') {
     // تقفيل اليوم (052): بايت بإيدك + شراء + بيع من الفواتير + راجع ونافق من ورق المناديب. صوري، مبيحرّكش المخزن
     const [live, dcl] = await Promise.all([q(sb.rpc('day_summary', { d })), q(sb.from('day_closes').select('*').eq('biz_date', d).eq('status', 'closed').limit(1))]);
-    const shut = dcl[0], src = shut ? shut.summary : live;
+    // 21/12: حتى لو اليوم مقفول الأرقام بتتعرض لايف (تعديل فاتورة بعد التقفيل بيبان على طول)، واللقطة المتثبّتة بتتقارن بيها
+    const shut = dcl[0], src = shut && !live.length ? shut.summary : live;
+    const DF = [['carry', 'البايت'], ['bought', 'الشراء'], ['sold', 'البيع'], ['ret', 'الراجع'], ['dead', 'النافق'], ['left_qty', 'الباقي في المخزن']];
+    const chg = shut && live.length ? (() => { const old = new Map((shut.summary || []).map(r => [r.product_id, r])), o = [];
+      live.forEach(r => { const x = old.get(r.product_id) || {}; DF.forEach(([f, t]) => { if (Math.abs((+x[f] || 0) - (+r[f] || 0)) > 1e-9) o.push(`${t} ${esc(prod(r.product_id)?.name || '')}: ${fmt(+x[f] || 0)} ← ${fmt(+r[f] || 0)}`); }); });
+      return o; })() : [];
     body = `<div class="page-section"><div class="section-title">تقفيل يوم ${d} ${shut ? badge('approved', 'مقفول') : badge('pending', 'مفتوح، الأرقام لايف')}<span class="sp"></span>
         ${isMgr() ? '<button class="btn btn-ghost btn-sm" id="dgrp">المجموعات</button>' : ''}<button class="btn btn-ghost btn-sm" id="dpp">${ico('print')} طباعة</button>
         ${shut ? '<button class="btn btn-ghost btn-sm" id="dreo">فتح التقفيل</button>' : '<button class="btn btn-success btn-sm" id="dcls">تقفيل اليوم</button>'}</div>
-      ${shut ? `<div class="alert alert-success" style="margin-bottom:10px">اتقفل ${tm(shut.closed_at)} بواسطة ${esc(uname(shut.closed_by))}. الأرقام متثبّتة وقت التقفيل.</div>` : ''}
+      ${shut ? `<div class="alert alert-success" style="margin-bottom:10px">اتقفل ${tm(shut.closed_at)} بواسطة ${esc(uname(shut.closed_by))}. الأرقام اللي قدامك لايف من الفواتير والورق دلوقتي.</div>
+        ${chg.length ? `<div class="alert alert-warn" style="margin-bottom:10px"><b>اتعدّل بعد التقفيل:</b> ${chg.join(' · ')}<br><small>(الرقم القديم وقت التقفيل ← الرقم دلوقتي)</small></div>` : ''}` : ''}
       ${dayCloseHTML(src, !!shut, birds)}
       <div class="muted" style="margin-top:8px;font-size:13px">البايت بتكتبه بإيدك وبيتحفظ أول ما تسيب الخانة. الشراء والبيع من كل الفواتير، والراجع والنافق من ورق المناديب. «باقي في المخزن» بتكتبه بإيدك برضه. العجز = بايت + شراء − بيع − راجع − نافق − باقي في المخزن. التقفيل صوري ومبيحرّكش المخزن. <span id="dcsave"></span></div></div>`;
   } else if (view === 'hist') {
