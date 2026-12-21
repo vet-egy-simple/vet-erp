@@ -444,7 +444,7 @@ async function publicInvoice(tokens) {
       ${x.lines.map((l, i) => `<tr><td class="c">${i + 1}</td><td>${esc(l.name)}</td><td class="n">${fmt(l.qty)}</td><td class="n">${money(l.price)}</td><td class="n">${money(l.qty * l.price)}</td></tr>`).join('')}</tbody></table>
       <div class="i2-bottom">${x.notes ? `<div class="i2-n"><b>ملاحظات:</b> ${esc(x.notes)}</div>` : '<div class="i2-sp"></div>'}
       <div class="i2-t">${row('عدد الأصناف', x.lines.length)}${Number(x.discount) ? row('الإجمالي', money(sub)) + row('الخصم', money(x.discount)) : ''}${row('صافي الفاتورة', money(net) + ' ج', 'net')}
-        ${Number(x.paid) ? row('المدفوع', money(x.paid)) + row('المتبقي', money(net - x.paid)) : ''}</div></div>
+        ${invAcct(net, x.paid, x.prev_balance).map(([k, v, c]) => row(k, money(v) + (c === 'bal' ? ' ج' : ''), c === 'bal' ? 'bal' : '')).join('')}</div></div>
       <div class="i2-sp"></div>
       <div class="i2-f"><div class="i2-acc">المحاسب: <b>${esc(x.approver_name || '')}</b>${x.approver_phone ? ` · <b dir="ltr">${esc(x.approver_phone)}</b>` : ''}</div><div class="i2-cm">${esc(C.COMPLAINTS || '')}</div></div></div>`; });
   const bal = ok[ok.length - 1].balance;
@@ -805,6 +805,22 @@ const isBird = p => ['طيور', 'كتاكيت'].includes(p?.kind);
 // أمين المخزن مش بيشوف الكتاكيت والطيور خالص (أدوية ومستلزمات بس)
 const whHide = p => S.me?.role === 'warehouse' && isBird(p);
 const linesTotal = lines => lines.reduce((s, l) => s + Number(l.qty) * Number(l.price), 0);
+// حساب الفاتورة زي كشف الحساب: الرصيد السابق ← المدفوع ← (لو المدفوع أكتر من الفاتورة: سدد من السابق) ← الرصيد بعدها. من غير أرقام بالسالب.
+// بيرجع صفوف [العنوان، المبلغ، كلاس] — عرض بس، مفيش تغيير في الحسابات
+function invAcct(net, paid, prev) {
+  paid = Number(paid) || 0; net = Number(net) || 0; const R = [], extra = paid - net;
+  if (prev != null) {
+    prev = Number(prev) || 0; const after = prev + net - paid;
+    R.push(['الرصيد السابق', prev]);
+    if (paid) R.push(['المدفوع', paid]);
+    if (extra > 0.009) R.push([prev > 0.009 ? 'منه سداد من الرصيد السابق' : 'زيادة عن الفاتورة', prev > 0.009 ? Math.min(extra, prev) : extra, 'sub']);
+    R.push([after < -0.009 ? 'الرصيد الحالي (ليه عندنا)' : 'الرصيد الحالي', Math.abs(after) < 0.009 ? 0 : Math.abs(after), 'bal']);
+  } else if (paid) {
+    R.push(['المدفوع', paid]);
+    R.push(extra > 0.009 ? ['زيادة عن الفاتورة (سداد من حسابه)', extra] : ['المتبقي من الفاتورة', -extra]);
+  }
+  return R;
+}
 const table = (head, rows, { cls = '', foot = '', max = true } = {}) => `<div class="table-wrap" ${max ? '' : 'style="max-height:none"'}><table class="data-table ${cls}"><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>${foot}`;
 
 function printInvoices(list, { compact = false, onlyHtml = false } = {}) {
@@ -835,8 +851,7 @@ function printInvoices(list, { compact = false, onlyHtml = false } = {}) {
       ${lines.map((l, i) => `<tr><td class="c">${i + 1}</td><td>${esc(prod(l.product_id)?.name)}</td><td class="n">${fmt(l.qty)}</td><td class="n">${money(l.price)}</td><td class="n">${money(l.qty * l.price)}</td></tr>`).join('')}</tbody></table>
       <div class="i2-bottom">${inv.notes ? `<div class="i2-n"><b>ملاحظات:</b> ${esc(inv.notes)}</div>` : '<div class="i2-sp"></div>'}
       <div class="i2-t">${row('عدد الأصناف', lines.length)}${inv.discount ? row('الإجمالي', money(sub)) + row('الخصم', money(inv.discount)) : ''}${row('صافي الفاتورة', money(net) + ' ج', 'net')}
-        ${paid ? row('المدفوع', money(paid)) + row('المتبقي', money(net - paid)) : ''}
-        ${prevBalance != null ? row('رصيد سابق', money(prevBalance)) + row('الرصيد الحالي', money(prevBalance + net - paid) + ' ج', 'bal') : ''}</div></div>
+        ${invAcct(net, paid, prevBalance).map(([k, v, c]) => row(k, money(v) + (c === 'bal' ? ' ج' : ''), c === 'bal' ? 'bal' : '')).join('')}</div></div>
       <div class="i2-sp"></div>
       <div class="i2-f"><div class="i2-acc">${accT}: <b>${esc(acc)}</b>${accPhone(acc) ? ` · <b dir="ltr">${esc(accPhone(acc))}</b>` : ''}</div><div class="i2-cm">${esc(C.COMPLAINTS || '')}</div></div></div>`;
   });
@@ -1373,18 +1388,21 @@ async function showInvoice(id, after) {
   const prevId = pv.data?.[0]?.id, nextId = nx.data?.[0]?.id;
   const canCancel = canMoney() && ['pending', 'approved'].includes(inv.status);
   const sub = linesTotal(lines);
+  // الرصيد السابق زي كشف الحساب (للفاتورة المعتمدة اللي على عميل)
+  const pb = inv.customer_id && inv.status === 'approved' ? await prevBalanceAt(inv).catch(() => null) : null;
+  const acct = invAcct(sub - inv.discount, paid, pb ? pb.prev : null);
   modal({
     wide: true, title: `فاتورة ${inv.invoice_no ? 'رقم ' + inv.invoice_no : '#' + inv.id} ${stBadge(inv.status)}`,
     body: `<div class="cust-card" style="margin:0 0 12px"><span>العميل: <b>${esc(icname(inv))}</b></span><span>السواق: ${esc(pname(inv.driver_id) || '—')}</span><span>أمين المخزن: ${esc(uname(inv.created_by) || '—')}</span></div>
       ${table('<th>م</th><th>الصنف</th><th class="n">الكمية</th><th class="n">السعر</th><th class="n">الإجمالي</th>', lines.map((l, i) => `<tr><td class="idx">${i + 1}</td><td>${esc(prod(l.product_id)?.name)}</td><td class="n">${fmt(l.qty)}</td><td class="n">${money(l.price)}</td><td class="n">${money(l.qty * l.price)}</td></tr>`).join(''), { max: false })}
-      <div class="summary"><div class="r"><span class="muted">الإجمالي</span><span class="num">${money(sub)}</span></div><div class="r"><span class="muted">الخصم</span><span class="num">${money(inv.discount)}</span></div><div class="r net"><span>الصافي</span><b>${money(sub - inv.discount)}</b></div>${paid ? `<div class="r"><span class="muted">المدفوع</span><span class="num">${money(paid)}</span></div><div class="r"><span class="muted">المتبقي</span><span class="num">${money(sub - inv.discount - paid)}</span></div>` : ''}</div>
+      <div class="summary"><div class="r"><span class="muted">الإجمالي</span><span class="num">${money(sub)}</span></div><div class="r"><span class="muted">الخصم</span><span class="num">${money(inv.discount)}</span></div><div class="r net"><span>الصافي</span><b>${money(sub - inv.discount)}</b></div>${acct.map(([k, v, c]) => c === 'bal' ? `<div class="r net"><span>${k}</span><b>${money(v)}</b></div>` : `<div class="r"><span class="muted">${k}</span><span class="num">${money(v)}</span></div>`).join('')}</div>
       ${inv.notes ? `<p><b>ملاحظات:</b> ${esc(inv.notes)}</p>` : ''}
       ${inv.cancel_reason ? `<div class="alert alert-danger">سبب الإلغاء: ${esc(inv.cancel_reason)}</div>` : ''}
       ${inv.merged_into ? `<div class="alert alert-info">الفاتورة دي اتسحبت في فاتورة #${inv.merged_into}</div>` : ''}
       <p class="muted" style="font-size:13px">اتعملت ${dt(inv.created_at)}${inv.approved_at ? ' · اعتمدها ' + esc(inv.approver_name) + ' ' + dt(inv.approved_at) : ''}</p>`,
     foot: `<button class="btn btn-outline" id="nv-p" ${prevId ? '' : 'disabled'}>→ السابق</button><button class="btn btn-outline" id="nv-n" ${nextId ? '' : 'disabled'}>التالي ←</button><span style="flex:1"></span><button class="btn btn-info" id="pr">${ico('print')} طباعة</button>${canMoney() && inv.status === 'approved' ? `<button class="btn btn-warning" id="ied">تعديل الفاتورة</button>` : ''}${canCancel ? `<button class="btn btn-danger" id="cx">إلغاء الفاتورة</button>` : ''}`,
   }, (m, close) => {
-    $('#pr', m).onclick = () => printInvoices([{ inv, lines, paid }]);
+    $('#pr', m).onclick = () => printInvoices([{ inv, lines, paid, prevBalance: pb ? pb.prev : null }]);
     $('#ied', m) && ($('#ied', m).onclick = () => { close(); editSaleInvoice(inv.id, () => { after?.(); showInvoice(inv.id, after); }); });
     $('#nv-p', m).onclick = () => { close(); showInvoice(prevId, after); };
     $('#nv-n', m).onclick = () => { close(); showInvoice(nextId, after); };
@@ -2555,7 +2573,7 @@ async function reviewInvoices({ date = today(), driver = '', startId = null, onD
           <div class="r"><span class="muted">صافي الفاتورة</span><b class="num">${money(t)}</b></div>
           ${pb ? `<div class="r"><span class="muted">الإجمالي مع السابق</span>${sg(pb.prev + t)}</div>` : ''}
           <div class="r"><span class="muted">المدفوع على الفاتورة</span><b class="num">${money(x.paid)}</b></div>
-          <div class="r"><span class="muted">الباقي آجل من الفاتورة</span><b class="num">${money(Math.max(0, rem))}</b></div>
+          <div class="r"><span class="muted">الباقي آجل من الفاتورة</span><b class="num">${money(Math.max(0, rem))}</b></div>${rem < -0.009 ? `<div class="r"><span class="muted">${pb && pb.prev > 0.009 ? 'منه سداد من الرصيد السابق' : 'زيادة عن الفاتورة'}</span><b class="num">${money(pb && pb.prev > 0.009 ? Math.min(-rem, pb.prev) : -rem)}</b></div>` : ''}
           ${pb ? `<div class="r net"><span>الرصيد بعد الفاتورة</span><b>${money(pb.prev + t - x.paid)}</b></div>${Math.abs(pb.now - (pb.prev + t - x.paid)) > 0.009 ? `<div class="r"><span class="muted">رصيد العميل دلوقتي (بعد اللي جه بعدها)</span>${sg(pb.now)}</div>` : ''}` : ''}
           ${x.inv.status === 'approved' ? `<div class="r"><span></span><button class="btn btn-warning btn-sm" id="rve">تعديل الأسعار / الكميات</button></div>` : ''}</div>`;
       const inp = $('#rvi', b); if (inp) { setTimeout(() => inp.select(), 30);
