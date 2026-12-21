@@ -1766,8 +1766,6 @@ async function driverLeftText(drv, d = today()) {
   if (!rows.length) return 'مفيش تحميل عليه النهارده';
   return 'معاه دلوقتي: ' + rows.map(r => `${prod(r.product_id)?.name || ''} ${fmt(r.remaining)}`).join('، ') + (rows[0].closed ? ' (اليوم مقفول)' : '');
 }
-// المخزن متسجل كسواق اسمه «المخزن»: ورقته هي ورقة التوزيع الرئيسية
-const isWh = p => !!p && String(p.name || '').trim() === 'المخزن';
 // أصناف ورقة التوزيع: الطيور + أي صنف متعلّم «في ورقة التوزيع» (on_sheet، زي بديل النشارة) بعدهم — 040
 const sheetList = () => [...birdList(), ...S.products.filter(p => p.kind !== 'طيور' && p.on_sheet && p.active !== false).sort((a, b) => a.name.localeCompare(b.name, 'ar'))];
 const birdList = () => S.products.filter(p => p.kind === 'طيور' && p.active !== false).sort((a, b) => (a.sort_order ?? 999) - (b.sort_order ?? 999) || a.name.localeCompare(b.name, 'ar'));
@@ -1860,15 +1858,42 @@ SCREENS.drivers = async (el) => {
         <div class="btn-row" style="margin-bottom:14px;flex:0 0 auto;display:flex;flex-direction:row;flex-wrap:nowrap;gap:8px"><button class="btn btn-danger" data-k="dead">نافق</button><button class="btn btn-secondary" data-k="return">رجوع للشركة</button><button class="btn btn-ghost" data-k="load">${ico('plus')} تحميل زيادة</button></div></div>
       <div class="muted" id="mleft"></div></div>`;
   const cellCss = 'style="width:58px;min-width:58px;padding:4px;text-align:center"';
+  const msRow = (r, k, msShut = false) => `<tr class="mir"><td style="padding:2px"><input class="mil" data-r="${k}" value="${esc(r.label || '')}" placeholder="المورد / المزرعة" ${msShut ? 'disabled' : ''} style="width:130px;padding:4px"></td>${birds.map(p => `<td style="padding:2px"><input class="mi" type="number" min="0" inputmode="numeric" data-r="${k}" data-p="${p.id}" value="${+(r.q || {})[p.id] || ''}" ${msShut ? 'disabled' : ''} style="width:56px;padding:4px;text-align:center"></td>`).join('')}<td class="n num" data-irt="${k}"></td></tr>`;
+  let drvRowHTML = null;
+  // صفوف الوارد زي ما هي مكتوبة دلوقتي (الصف الفاضي بيتشال)
+  const msInputs = () => $$('.mir', el).map(tr => { const lb = $('.mil', tr)?.value.trim() || '', qq = {};
+    $$('.mi', tr).forEach(i => { const v = Number(i.value) || 0; if (v) qq[i.dataset.p] = v; }); return { label: lb, q: qq }; }).filter(r => r.label || Object.keys(r.q).length);
   let body = '';
   if (!birds.length) body = `<div class="alert alert-warning">مفيش أصناف طيور. دوس «إضافة صنف طيور».</div>`;
   else if (view === 'sheet') {
-    body = `<div class="page-section"><div class="section-title">ورقة تسليم الكتاكيت للمناديب <small>اكتب اللي اتحمّل لكل مندوب من كل صنف ودوس حفظ</small><span class="sp"></span>
-        <button class="btn btn-ghost btn-sm" id="mngd">المناديب في الورقة</button><button class="btn btn-ghost btn-sm" id="addb">${ico('plus')} إضافة صنف طيور</button><button class="btn btn-ghost btn-sm" id="shp">${ico('print')} طباعة</button><button class="btn btn-primary btn-sm" id="shs">${ico('check')} حفظ ورقة التوزيع</button></div>
-      <div class="tbl-wrap" style="overflow-x:auto"><table class="tbl sheet-grid" id="shg"><thead><tr><th style="min-width:110px">المندوب</th>${birds.map(p => `<th ${cellCss}><small>${esc(p.name)}</small></th>`).join('')}<th class="n">الإجمالي</th></tr>
-        <tr class="tot"><th>المجموع</th>${birds.map(p => `<th class="num" data-ct="${p.id}"></th>`).join('')}<th class="num" data-ct="all"></th></tr></thead>
-        <tbody>${drivers.map(dr => isWh(dr) ? `<tr style="background:#eef6ff"><td><b class="click" data-v="${dr.id}">${esc(dr.name)}</b><br><small class="muted">بيتحسب لوحده (الوارد − التوزيع). دوس تفتح ورقته</small></td>${birds.map(p => `<td class="num muted" style="text-align:center">${n0(R(dr.id, p.id).loaded)}</td>`).join('')}<td class="n num muted">${fmt(birds.reduce((t, p) => t + +R(dr.id, p.id).loaded, 0))}</td></tr>` : `<tr><td><b>${esc(dr.name)}</b>${closed(dr.id) ? ' ' + badge('approved', 'مقفول') : ''}</td>${birds.map(p => `<td style="padding:2px"><input class="sg" type="number" min="0" inputmode="numeric" data-d="${dr.id}" data-p="${p.id}" value="${n0(R(dr.id, p.id).loaded).replace(/,/g, '')}" ${closed(dr.id) ? 'disabled' : ''} style="width:56px;padding:4px;text-align:center"></td>`).join('')}<td class="n num" data-rt="${dr.id}"></td></tr>`).join('')}</tbody></table></div>
-      ${drivers.length ? '' : '<div class="alert alert-warning">مفيش سواقين. المدير يضيفهم من البيانات الأساسية ← السواقين والمناديب.</div>'}</div>` + moveForm;
+    // ورقة التوزيع = ورقة المخزن الرئيسية (زي «مجمل حركة البيع والشراء» القديمة) — 057
+    // فوق: الوارد بالإيد (مورد/مزرعة + عدد كل نوع). تحت: تحميل المناديب. آخر صف: المتبقي = الوارد − التحميل
+    const ms = (await q(sb.from('main_sheet').select('*').eq('biz_date', d)).catch(() => []))[0] || { inputs: [], status: 'open' };
+    const msShut = ms.status === 'closed', ins = Array.isArray(ms.inputs) && ms.inputs.length ? ms.inputs : [{ label: '', q: {} }];
+    // تحت: المناديب اللي عليهم تحميل أو اللي اخترتهم من القايمة بس. المخزن مبيتحمّلش، مبيعاته بتنزل من الفواتير
+    const wh = S.people.find(x => x.kind === 'driver' && String(x.name || '').trim() === 'المخزن');
+    const picked = JSON.parse(sessionStorage['drvShow:' + d] || '[]');
+    const shownDrv = drivers.filter(x => x !== wh && (picked.includes(x.id) || birds.some(p => +R(x.id, p.id).loaded)));
+    drvRowHTML = dr => `<tr><td><b>${esc(dr.name)}</b>${closed(dr.id) ? ' ' + badge('approved', 'مقفول') : ''}</td>${birds.map(p => `<td style="padding:2px"><input class="sg" type="number" min="0" inputmode="numeric" data-d="${dr.id}" data-p="${p.id}" value="${n0(R(dr.id, p.id).loaded).replace(/,/g, '')}" ${closed(dr.id) || msShut ? 'disabled' : ''} style="width:56px;padding:4px;text-align:center"></td>`).join('')}<td class="n num" data-rt="${dr.id}"></td></tr>`;
+    const drvRow = drvRowHTML;
+    const sep = t => `<tr><th colspan="${birds.length + 2}" style="text-align:right;background:#164A5B;color:#fff;padding:6px 10px">${t}</th></tr>`;
+    body = `<div class="page-section"><div class="section-title">ورقة التوزيع (ورقة المخزن) يوم ${d} ${msShut ? badge('approved', 'مقفولة') : badge('pending', 'مفتوحة')}<small>الوارد فوق والتحميل تحت، والمتبقي بيتحسب وإنت بتكتب. دوس حفظ</small><span class="sp"></span>
+        <button class="btn btn-ghost btn-sm" id="mngd">المناديب في الورقة</button><button class="btn btn-ghost btn-sm" id="addb">${ico('plus')} إضافة صنف طيور</button><button class="btn btn-ghost btn-sm" id="shp">${ico('print')} طباعة</button>
+        ${msShut ? '<button class="btn btn-ghost btn-sm" id="msreo">فتح الورقة</button>' : `<button class="btn btn-primary btn-sm" id="shs">${ico('check')} حفظ الورقة</button><button class="btn btn-success btn-sm" id="mscls">تقفيل الورقة</button>`}</div>
+      ${msShut ? `<div class="alert alert-success" style="margin-bottom:10px">اتقفلت ${tm(ms.closed_at)} بواسطة ${esc(uname(ms.closed_by))}${ms.close_notes ? ' — ' + esc(ms.close_notes) : ''}. علشان تعدّل دوس «فتح الورقة».</div>` : ''}
+      <div class="tbl-wrap" style="overflow-x:auto"><table class="tbl sheet-grid" id="shg"><thead><tr><th style="min-width:130px">الاسم</th>${birds.map(p => `<th ${cellCss}><small>${esc(p.name)}</small></th>`).join('')}<th class="n">الإجمالي</th></tr></thead>
+        <tbody id="msin">${sep('الوارد: اللي دخل المخزن (المشتريات) — اكتب اسم المورد والأعداد')}${ins.map((r, k) => msRow(r, k, msShut)).join('')}</tbody>
+        <tbody>${msShut ? '' : `<tr><td colspan="${birds.length + 2}" style="padding:4px"><button class="btn btn-ghost btn-sm" id="msadd">${ico('plus')} صف وارد</button></td></tr>`}
+        <tr class="tot"><td><b>إجمالي الوارد</b></td>${birds.map(p => `<td class="num" data-it="${p.id}"></td>`).join('')}<td class="num" data-it="all"></td></tr>
+        ${sep('الخارج: تحميل المناديب — اختار المندوب من القايمة واكتب تحميله، بيروح ورقته على طول')}
+        ${shownDrv.map(drvRow).join('')}
+        ${msShut ? '' : `<tr class="addrow"><td colspan="${birds.length + 2}" style="padding:4px"><select id="msdrv" style="width:240px"><option value="">+ اختار مندوب وحطله تحميله</option>${drivers.filter(x => !shownDrv.includes(x)).map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join('')}</select></td></tr>`}
+        ${wh ? `<tr style="background:#f0f7ff"><td><b>مبيعات المخزن</b><br><small class="muted">من فواتير البيع اللي عليها «المخزن»</small></td>${birds.map(p => `<td class="num" style="text-align:center" data-ws="${p.id}">${n0(R(wh.id, p.id).sold)}</td>`).join('')}<td class="n num">${fmt(birds.reduce((t, p) => t + +R(wh.id, p.id).sold, 0))}</td></tr>` : ''}
+        <tr class="tot"><td><b>إجمالي الخارج</b><br><small class="muted">التحميل + مبيعات المخزن</small></td>${birds.map(p => `<td class="num" data-ct="${p.id}"></td>`).join('')}<td class="num" data-ct="all"></td></tr>
+        <tr class="tot" style="border-top:2px solid #164A5B"><td><b>المتبقي</b><br><small class="muted">الوارد − الخارج</small></td>${birds.map(p => `<td class="num" data-rm="${p.id}"></td>`).join('')}<td class="num" data-rm="all"></td></tr></tbody></table></div>
+      ${drivers.length ? '' : '<div class="alert alert-warning">مفيش سواقين. المدير يضيفهم من البيانات الأساسية ← السواقين والمناديب.</div>'}
+      <div class="muted" style="margin-top:6px;font-size:13px">المتبقي بالموجب = لسه في المخزن أو عجز، وبالسالب (أحمر) = خرج أكتر من الوارد. الوارد هنا بالإيد ومش مربوط بفواتير الشراء.</div></div>` + moveForm;
+    S._ms = { ins, shut: msShut };
   } else if (view === 'report') {
     const act = S.people.filter(p => p.kind === 'driver').filter(dr => rows.some(r => r.driver_id === dr.id)), used = birds.filter(p => rows.some(r => r.product_id === p.id));
     body = `<div class="page-section"><div class="section-title">الكشف التفصيلي للمناديب يوم ${d}<span class="sp"></span><button class="btn btn-ghost btn-sm" id="rpp">${ico('print')} طباعة</button></div>
@@ -1914,26 +1939,6 @@ SCREENS.drivers = async (el) => {
   } else if (drvView) {
     // ورقة المندوب زي الورقة الورق: المجموع، وتحته التوزيع على العملاء، وتحت خالص الراجع والنافق والباقي
     const dr = byId(S.people, drvView) || { name: '' }, mine = invs.filter(i => i.driver_id === drvView), cl = closed(drvView);
-    // ورقة المخزن = ورقة التوزيع الرئيسية: الوارد (بايت + شراء) بيتلم فيها، واللي اتوزع على العربيات بيطلع منها،
-    // والصافي هو «تحميله». بعد كده زيه زي أي مندوب: باع (فواتيره) / راجع / نافق / الباقي = عجز أو زيادة، ويتقفل عادي
-    let whRows = '', whNote = '';
-    if (isWh(dr)) {
-      const sm = await q(sb.rpc('day_summary', { d })).catch(() => []), inQ = pid => { const x = sm.find(r => r.product_id === pid); return x ? +x.carry + +x.bought : 0; };
-      const others = S.people.filter(p => p.kind === 'driver' && p.id !== drvView && rows.some(r => r.driver_id === p.id && +r.loaded));
-      const outQ = pid => rows.filter(r => r.driver_id !== drvView && r.product_id === pid).reduce((t, r) => t + +r.loaded, 0);
-      const fix = [];
-      birds.forEach(p => { const net = inQ(p.id) - outQ(p.id); let r = rows.find(x => x.driver_id === drvView && x.product_id === p.id);
-        if (!cl && p.kind === 'طيور' && Math.max(0, net) !== +(r?.loaded || 0)) fix.push({ driver_id: drvView, product_id: p.id, qty: Math.max(0, net) });
-        if (!r && (net || inQ(p.id))) rows.push(r = { driver_id: drvView, product_id: p.id, loaded: 0, sold: 0, dead: 0, ret: 0, remaining: 0 });
-        if (r && !cl) { r.loaded = net; r.remaining = net - +r.sold - +r.dead - +r.ret; } });
-      if (fix.length) try { await q(sb.rpc('set_driver_loads', { p_date: d, p: fix })); } catch (er) { toast('محسبتش تحميل المخزن: ' + er.message, 'err'); }
-      const neg = v => v < 0 ? `<b class="text-danger">${fmt(v)}</b>` : n0(v);
-      whRows = `<tr style="background:#eef6ff"><td><b>الوارد</b><br><small class="muted">بايت + شراء اليوم</small></td>${birds.map(p => `<td class="n"><b>${n0(inQ(p.id))}</b></td>`).join('')}<td class="muted"><small>البايت بيتكتب في «تقفيل اليوم»</small></td></tr>
-        ${others.map(o => `<tr><td>اتوزع على ${esc(o.name)}</td>${birds.map(p => `<td class="n muted">${n0(+R(o.id, p.id).loaded)}</td>`).join('')}<td></td></tr>`).join('')}
-        <tr style="background:#f8fafc"><td><b>إجمالي اللي اتوزع على العربيات</b></td>${birds.map(p => `<td class="n">${neg(outQ(p.id))}</td>`).join('')}<td></td></tr>`;
-      whNote = '<br><b>ورقة المخزن:</b> «المجموع» هنا = الوارد (بايت + شراء) − اللي اتوزع على العربيات، وبيتحسب لوحده. بعد كده البيع والراجع والنافق زي أي مندوب، والباقي = العجز أو الزيادة.'
-        + (birds.some(p => inQ(p.id) - outQ(p.id) < 0) ? ' <b class="text-danger">في أصناف اتوزع منها أكتر من الوارد (بالأحمر): راجع البايت أو فواتير الشراء.</b>' : '');
-    }
     const custs = [...new Set(mine.map(i => i.customer_id))].map(c => { const ids = mine.filter(i => i.customer_id === c).map(i => i.id);
       return { c, q: pid => ls.filter(l => l.product_id === pid && ids.includes(l.invoice_id)).reduce((t, l) => t + +l.qty, 0), nos: mine.filter(i => i.customer_id === c).map(i => i.invoice_no || '#' + i.id).join('، ') }; })
       .filter(x => birds.some(p => x.q(p.id)));
@@ -1943,9 +1948,9 @@ SCREENS.drivers = async (el) => {
     body = `<div class="page-section"><div class="section-title">ورقة توزيع ${esc(dr.name)} يوم ${d} ${cl ? badge('approved', 'مقفول') : badge('pending', 'مفتوح')}<span class="sp"></span>
         <button class="btn btn-ghost btn-sm" id="dsp">${ico('print')} طباعة</button>
         ${cl ? `<button class="btn btn-ghost btn-sm" data-reo="${drvView}">فتح التقفيل</button>` : `<button class="btn btn-primary btn-sm" id="dcalc">${ico('check')} حساب الورقة</button><button class="btn btn-success btn-sm" data-cls="${drvView}">تقفيل اليوم</button>`}</div>
-      <div class="muted" style="margin-bottom:8px">صف «المجموع» = اللي حمّله الصبح، والصفوف تحته = اللي باعه لكل عميل من الفواتير. الراجع والنافق بيتحفظوا لوحدهم أول ما تكتب الرقم وتسيب الخانة. <span id="dsave"></span>${whNote}${cl ? '<br><b class="text-danger">اليوم ده مقفول، فخانات الراجع والنافق مقفولة. علشان تكتبهم دوس «فتح التقفيل»، اكتبهم، وبعدين قفّل تاني.</b>' : ''}</div>
+      <div class="muted" style="margin-bottom:8px">صف «المجموع» = اللي حمّله الصبح، والصفوف تحته = اللي باعه لكل عميل من الفواتير. الراجع والنافق بيتحفظوا لوحدهم أول ما تكتب الرقم وتسيب الخانة. <span id="dsave"></span>${cl ? '<br><b class="text-danger">اليوم ده مقفول، فخانات الراجع والنافق مقفولة. علشان تكتبهم دوس «فتح التقفيل»، اكتبهم، وبعدين قفّل تاني.</b>' : ''}</div>
       <div id="dsh" class="tbl-wrap" style="overflow-x:auto"><table class="tbl sheet-grid"><thead><tr>${th}</tr></thead><tbody>
-        ${whRows}<tr class="tot"><td><b>المجموع</b>${whRows ? '<br><small class="muted">صافي المخزن</small>' : ''}</td>${birds.map(p => { const v = +R(drvView, p.id).loaded; return `<td class="n">${v < 0 ? `<b class="text-danger">${fmt(v)}</b>` : n0(v) || '0'}</td>`; }).join('')}<td></td></tr>
+        <tr class="tot"><td><b>المجموع</b></td>${birds.map(p => { const v = +R(drvView, p.id).loaded; return `<td class="n">${v < 0 ? `<b class="text-danger">${fmt(v)}</b>` : n0(v) || '0'}</td>`; }).join('')}<td></td></tr>
         ${custs.map(x => `<tr><td>${esc(cname(x.c))}</td>${birds.map(p => `<td class="n">${n0(x.q(p.id))}</td>`).join('')}<td class="muted"><small>فاتورة ${esc(x.nos)}</small></td></tr>`).join('')}
         ${custs.length ? '' : `<tr><td colspan="${birds.length + 2}" class="muted" style="text-align:center">لسه مفيش فواتير بيع باسمه اليوم ده</td></tr>`}
         <tr class="tot"><td><b>إجمالي التوزيع</b></td>${birds.map(p => `<td class="n">${n0(R(drvView, p.id).sold)}</td>`).join('')}<td></td></tr>
@@ -1961,13 +1966,26 @@ SCREENS.drivers = async (el) => {
   $('#dd').onchange = e => { sessionStorage.drvDate = e.target.value; route(); };
   // المجاميع في ورقة التوزيع بتتحسب وإنت بتكتب
   const sums = () => { let all = 0;
-    birds.forEach(p => { const v = $$(`.sg[data-p="${p.id}"]`, el).reduce((t, i) => t + (Number(i.value) || 0), 0); all += v; const c = $(`[data-ct="${p.id}"]`, el); if (c) c.textContent = v ? fmt(v) : '0'; });
+    const ws = p => Number(String($(`[data-ws="${p.id}"]`, el)?.textContent || '').replace(/,/g, '')) || 0;
+    birds.forEach(p => { const v = $$(`.sg[data-p="${p.id}"]`, el).reduce((t, i) => t + (Number(i.value) || 0), 0) + ws(p); all += v; const c = $(`[data-ct="${p.id}"]`, el); if (c) c.textContent = v ? fmt(v) : '0'; });
     drivers.forEach(dr => { const c = $(`[data-rt="${dr.id}"]`, el); if (c) c.textContent = fmt($$(`.sg[data-d="${dr.id}"]`, el).reduce((t, i) => t + (Number(i.value) || 0), 0)); });
-    const a = $('[data-ct="all"]', el); if (a) a.textContent = fmt(all); };
-  if ($('#shg')) { sums(); el.addEventListener('input', e => { if (e.target.classList.contains('sg')) { S.dirty = true; sums(); } });
+    const a = $('[data-ct="all"]', el); if (a) a.textContent = fmt(all);
+    // الوارد والمتبقي (ورقة المخزن)
+    if (!$('#msin', el)) return; let ia = 0, ra = 0;
+    birds.forEach(p => { const iv = $$(`.mi[data-p="${p.id}"]`, el).reduce((t, i) => t + (Number(i.value) || 0), 0), lv = $$(`.sg[data-p="${p.id}"]`, el).reduce((t, i) => t + (Number(i.value) || 0), 0) + ws(p);
+      ia += iv; ra += iv - lv; const c = $(`[data-it="${p.id}"]`, el); if (c) c.textContent = iv ? fmt(iv) : '0';
+      const r = $(`[data-rm="${p.id}"]`, el); if (r) r.innerHTML = iv - lv ? `<b class="${iv - lv < 0 ? 'text-danger' : 'text-warning'}">${fmt(iv - lv)}</b>` : (iv || lv ? '<span class="text-success">0</span>' : ''); });
+    $$('[data-irt]', el).forEach(c => { c.textContent = fmt($$(`.mi[data-r="${c.dataset.irt}"]`, el).reduce((t, i) => t + (Number(i.value) || 0), 0)); });
+    const ic = $('[data-it="all"]', el); if (ic) ic.textContent = fmt(ia);
+    const rc = $('[data-rm="all"]', el); if (rc) rc.innerHTML = `<b class="${ra < 0 ? 'text-danger' : ''}">${fmt(ra)}</b>`; };
+  $('#msdrv', el) && ($('#msdrv', el).onchange = e => { const id = +e.target.value; if (!id || !drvRowHTML) return; const dr = byId(S.people, id); if (!dr) return;
+    const k = 'drvShow:' + d, l = JSON.parse(sessionStorage[k] || '[]'); if (!l.includes(id)) sessionStorage[k] = JSON.stringify([...l, id]);
+    const t = document.createElement('tbody'); t.innerHTML = drvRowHTML(dr); const tr = t.firstElementChild; e.target.closest('tr').before(tr);
+    e.target.selectedOptions[0].remove(); e.target.value = ''; sums(); $('.sg', tr)?.focus(); });
+  if ($('#shg')) { sums(); el.addEventListener('input', e => { if (e.target.matches('.sg,.mi,.mil')) { S.dirty = true; sums(); } });
     // Enter ينزل للخانة اللي تحتها زي الإكسل
-    el.addEventListener('keydown', e => { if (e.key !== 'Enter' || !e.target.classList.contains('sg')) return; e.preventDefault();
-      const all = $$('.sg', el), i = all.indexOf(e.target), nx = all[i + birds.length]; (nx || all[(i % birds.length) + 1])?.focus(); }); }
+    el.addEventListener('keydown', e => { if (e.key !== 'Enter' || !e.target.matches('.sg,.mi')) return; e.preventDefault();
+      const all = $$(e.target.classList.contains('mi') ? '.mi' : '.sg', el), i = all.indexOf(e.target), nx = all[i + birds.length]; (nx || all[(i % birds.length) + 1])?.focus(); }); }
   const remCell = (v, any) => v ? `<b class="${v < 0 ? 'text-danger' : 'text-warning'}">${fmt(v)}</b>` : (any ? '<span class="text-success">0</span>' : '');
   const calcGrp = () => $$('[data-grem]', el).forEach(c => { const ids = c.dataset.grem.split(',').map(Number);
     const v = ids.reduce((t, id) => t + +R(drvView, id).loaded - +R(drvView, id).sold - (Number($(`.ds[data-f="dead"][data-p="${id}"]`, el)?.value) || 0) - (Number($(`.ds[data-f="ret"][data-p="${id}"]`, el)?.value) || 0), 0);
@@ -2032,9 +2050,18 @@ SCREENS.drivers = async (el) => {
     if (e.target.closest('#shs')) return busy(e.target.closest('#shs'), async () => {
       const cells = $$('.sg:not([disabled])', el).filter(i => (Number(i.value) || 0) !== (Number(R(+i.dataset.d, +i.dataset.p).loaded) || 0))
         .map(i => ({ driver_id: +i.dataset.d, product_id: +i.dataset.p, qty: Number(i.value) || 0 }));
-      if (!cells.length) return toast('مفيش تغيير', 'warn');
-      if (cells.some(c => c.qty < 0)) return toast('مفيش أعداد بالسالب', 'err');
-      await q(sb.rpc('set_driver_loads', { p_date: d, p: cells })); S.dirty = false; toast(`اتحفظت ورقة التوزيع (${cells.length} خانة)`); route(); });
+      const insNow = msInputs(), insChanged = JSON.stringify(insNow) !== JSON.stringify((S._ms?.ins || []).filter(r => (r.label || '').trim() || Object.keys(r.q || {}).length));
+      if (!cells.length && !insChanged) return toast('مفيش تغيير', 'warn');
+      if (cells.some(c => c.qty < 0) || insNow.some(r => Object.values(r.q).some(v => v < 0))) return toast('مفيش أعداد بالسالب', 'err');
+      if (insChanged) await q(sb.rpc('set_main_sheet_inputs', { p_date: d, p: insNow }));
+      if (cells.length) await q(sb.rpc('set_driver_loads', { p_date: d, p: cells }));
+      S.dirty = false; toast('اتحفظت الورقة'); route(); });
+    if (e.target.closest('#msadd')) { const k = $$('.mir', el).length, tb = $('#msin', el), t = document.createElement('tbody'); t.innerHTML = msRow({ label: '', q: {} }, k); tb.append(t.firstElementChild); $(`.mil[data-r="${k}"]`, el)?.focus(); return; }
+    if (e.target.closest('#mscls')) { if (S.dirty) return toast('احفظ الورقة الأول', 'warn');
+      const r = await ask('تقفيل ورقة ' + d, `المتبقي (الوارد − التحميل): <b>${esc($('[data-rm="all"]', el)?.textContent || '0')}</b><br>اكتب ملاحظة لو حابب:`, { ok: 'تقفيل', input: 'ملاحظة' }); if (r === null || r === false) return;
+      await q(sb.rpc('close_main_sheet', { p_date: d, p_notes: r || null })); toast('اتقفلت الورقة'); return route(); }
+    if (e.target.closest('#msreo')) { const r = await ask('فتح ورقة ' + d, 'اكتب السبب:', { ok: 'فتح', input: 'السبب' }); if (!r) return;
+      await q(sb.rpc('reopen_main_sheet', { p_date: d, p_reason: r })); toast('اتفتحت الورقة'); return route(); }
     if (e.target.closest('#dcalc')) return busy(e.target.closest('#dcalc'), async () => {
       const cells = birds.map(p => { const g = k => Number($(`.ds[data-f="${k}"][data-p="${p.id}"]`, el)?.value) || 0; return { product_id: p.id, dead: g('dead'), ret: g('ret') }; })
         .filter(c => c.dead !== +R(drvView, c.product_id).dead || c.ret !== +R(drvView, c.product_id).ret);
