@@ -1939,6 +1939,22 @@ SCREENS.drivers = async (el) => {
           return `<tr${k === 4 ? ' style="border-bottom:2px solid #164A5B"' : ''}>${k ? '' : `<td rowspan="5" style="vertical-align:top"><b class="click" data-v="${dr.id}">${esc(dr.name)}</b><br>${closed(dr.id) ? badge('approved', 'مقفول') : badge('pending', 'مفتوح')}</td>`}<td class="${c === 'b' ? '' : 'muted'}">${t}</td>
             ${used.map(p => { const v = +R(dr.id, p.id)[f]; return `<td class="n ${c === 'b' ? (v < 0 ? 'text-danger' : v > 0 ? 'text-warning' : '') : c}">${c === 'b' ? `<b>${n0(v)}</b>` : n0(v)}</td>`; }).join('')}<td class="n"><b>${fmt(tot)}</b></td></tr>`; }).join('')).join(''), { max: false })}</div>`
       : empty('مفيش تحميل اليوم ده', 'اكتب التحميل في «ورقة التوزيع»', 'box')}</div>`;
+  } else if (view === 'day' && (sessionStorage.dayTo || '') > d) {
+    // تقفيل كذا يوم على بعض: بايت أول يوم + شراء وبيع ونافق كل الأيام − راجع وباقي مخزن آخر يوم
+    // (الراجع بتاع كل يوم بيرجع المخزن ويتباع تاني، فهو داخل في بيع اليوم اللي بعده)
+    const to = sessionStorage.dayTo, days = []; for (let x = d; x <= to && days.length < 31; x = addDays(x, 1)) days.push(x);
+    const all = await Promise.all(days.map(x => q(sb.rpc('day_summary', { d: x }))));
+    const M = new Map();
+    all.forEach((rs, k) => rs.forEach(r => { const m = M.get(r.product_id) || { product_id: r.product_id, grp: r.grp, carry: 0, bought: 0, sold: 0, ret: 0, dead: 0, left_qty: 0 };
+      if (k === 0) m.carry = +r.carry; m.bought += +r.bought; m.sold += +r.sold; m.dead += +r.dead;
+      if (k === days.length - 1) { m.ret = +r.ret; m.left_qty = +r.left_qty || 0; } m.grp = r.grp; M.set(r.product_id, m); }));
+    const src = [...M.values()].map(m => ({ ...m, short: m.carry + m.bought - m.sold - m.dead - m.ret - m.left_qty }));
+    body = `<div class="page-section" id="drange"><div class="section-title">تقفيل من ${d} لحد ${to} <small>(${days.length} أيام على بعض)</small><span class="sp"></span>
+        <label class="muted" style="font-size:13px">لحد <input type="date" id="dto" value="${to}" style="width:160px"></label><button class="btn btn-ghost btn-sm" id="dto0">يوم واحد بس</button>
+        <button class="btn btn-ghost btn-sm" id="dpp">${ico('print')} طباعة</button></div>
+      <div class="alert alert-info" style="margin-bottom:10px">البايت = بايت ${d} بس. الشراء والبيع والنافق = مجموع الأيام كلها. الراجع وباقي المخزن = بتوع ${to} بس، لأن راجع كل يوم بيرجع المخزن ويتباع تاني في اليوم اللي بعده.<br>
+        العجز = بايت أول يوم + الشراء − البيع − النافق − راجع آخر يوم − باقي مخزن آخر يوم. علشان تعدّل بايت أو باقي مخزن، افتح اليوم ده لوحده.</div>
+      ${dayCloseHTML(src, true, birds)}</div>`;
   } else if (view === 'day') {
     // تقفيل اليوم (052): بايت بإيدك + شراء + بيع من الفواتير + راجع ونافق من ورق المناديب. صوري، مبيحرّكش المخزن
     const [live, dcl] = await Promise.all([q(sb.rpc('day_summary', { d })), q(sb.from('day_closes').select('*').eq('biz_date', d).eq('status', 'closed').limit(1))]);
@@ -1949,6 +1965,7 @@ SCREENS.drivers = async (el) => {
       live.forEach(r => { const x = old.get(r.product_id) || {}; DF.forEach(([f, t]) => { if (Math.abs((+x[f] || 0) - (+r[f] || 0)) > 1e-9) o.push(`${t} ${esc(prod(r.product_id)?.name || '')}: ${fmt(+x[f] || 0)} ← ${fmt(+r[f] || 0)}`); }); });
       return o; })() : [];
     body = `<div class="page-section"><div class="section-title">تقفيل يوم ${d} ${shut ? badge('approved', 'مقفول') : badge('pending', 'مفتوح، الأرقام لايف')}<span class="sp"></span>
+        <label class="muted" style="font-size:13px" title="لتقفيل كذا يوم على بعض">لحد <input type="date" id="dto" value="${d}" min="${d}" style="width:160px"></label>
         ${isMgr() ? '<button class="btn btn-ghost btn-sm" id="dgrp">المجموعات</button>' : ''}<button class="btn btn-ghost btn-sm" id="dpp">${ico('print')} طباعة</button>
         ${shut ? '<button class="btn btn-ghost btn-sm" id="dreo">فتح التقفيل</button>' : '<button class="btn btn-success btn-sm" id="dcls">تقفيل اليوم</button>'}</div>
       ${shut ? `<div class="alert alert-success" style="margin-bottom:10px">اتقفل ${tm(shut.closed_at)} بواسطة ${esc(uname(shut.closed_by))}. الأرقام اللي قدامك لايف من الفواتير والورق دلوقتي.</div>
@@ -2062,7 +2079,9 @@ SCREENS.drivers = async (el) => {
       const k = i.classList.contains('dl') ? 'left' : 'qty';
       try { await q(sb.rpc('set_day_carry', { p_date: d, p: [{ product_id: +i.dataset.p, [k]: Number(i.value) || 0 }] })); await patchDay();
         if (st) st.innerHTML = `<b class="text-success">✓ اتحفظ ${esc(prod(+i.dataset.p)?.name || '')}</b>`; } catch { if (st) st.innerHTML = '<b class="text-danger">محفظش</b>'; } });
-    $('#dpp').onclick = () => printSheet('تقفيل يوم ' + d, $('#dcp').innerHTML);
+    $('#dpp').onclick = () => printSheet($('#drange') ? `تقفيل من ${d} لحد ${sessionStorage.dayTo}` : 'تقفيل يوم ' + d, $('#dcp').innerHTML);
+    $('#dto') && ($('#dto').onchange = e => { const v = e.target.value; if (v && v > d) sessionStorage.dayTo = v; else delete sessionStorage.dayTo; route(); });
+    $('#dto0') && ($('#dto0').onclick = () => { delete sessionStorage.dayTo; route(); });
     $('#dcls') && ($('#dcls').onclick = async () => { const r = await ask('تقفيل يوم ' + d, 'الأرقام هتتثبّت زي ما هي دلوقتي (من غير حركة مخزن). المحاسب يقدر يفتحه تاني. اكتب ملاحظة لو حابب:', { ok: 'تقفيل', input: 'ملاحظة' }); if (r === null || r === false) return;
       await q(sb.rpc('close_day', { p_date: d, p_notes: r || null })); toast('اتقفل يوم ' + d); route(); });
     $('#dreo') && ($('#dreo').onclick = async () => { const r = await ask('فتح تقفيل يوم ' + d, 'الأرقام هترجع لايف. اكتب السبب:', { ok: 'فتح', input: 'السبب' }); if (!r) return;
@@ -2072,7 +2091,7 @@ SCREENS.drivers = async (el) => {
         m.addEventListener('click', ev => { if (ev.target.closest('[data-x]')) setTimeout(route, 50); }); }));
     // لايف: يتحدّث كل 20 ثانية طول ما اليوم مفتوح ومحدش بيكتب
     // لايف: كل 20 ثانية الأرقام بس بتتحدّث في مكانها (من غير ما الصفحة تترسم تاني ولا اللي بتكتبه يضيع)
-    if (!$('#dreo')) { const iv = setInterval(() => { if (!el.isConnected || sessionStorage.drvView !== 'day' || sessionStorage.drvDate && sessionStorage.drvDate !== d) return clearInterval(iv);
+    if (!$('#dreo') && !$('#drange')) { const iv = setInterval(() => { if (!el.isConnected || sessionStorage.drvView !== 'day' || sessionStorage.drvDate && sessionStorage.drvDate !== d) return clearInterval(iv);
       if (!document.hidden) patchDay().catch(() => {}); }, 20000); }
   }
   if ($('#hf')) { $('#hf').onchange = e => { sessionStorage.drvHF = e.target.value; route(); }; $('#ht').onchange = e => { sessionStorage.drvHT = e.target.value; route(); };
