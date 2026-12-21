@@ -814,7 +814,7 @@ function invAcct(net, paid, prev) {
     R.push(['الرصيد السابق', prev]);
     if (paid) R.push(['المدفوع', paid]);
     if (extra > 0.009) R.push([prev > 0.009 ? 'منه سداد من الرصيد السابق' : 'زيادة عن الفاتورة', prev > 0.009 ? Math.min(extra, prev) : extra, 'sub']);
-    R.push([after < -0.009 ? 'الرصيد الحالي (ليه عندنا)' : 'الرصيد الحالي', Math.abs(after) < 0.009 ? 0 : Math.abs(after), 'bal']);
+    R.push([after < -0.009 ? 'رصيد ليه عندنا' : 'الباقي عليه', Math.abs(after) < 0.009 ? 0 : Math.abs(after), 'bal']);
   } else if (paid) {
     R.push(['المدفوع', paid]);
     R.push(extra > 0.009 ? ['زيادة عن الفاتورة (سداد من حسابه)', extra] : ['المتبقي من الفاتورة', -extra]);
@@ -885,9 +885,13 @@ async function fetchInvoices(ids) {
     q(sb.from('invoice_lines').select('*').in('invoice_id', ids).eq('active', true).order('id')),
   ]);
   await ensureCustomers(invs.map(i => i.customer_id));
-  const pays = canMoney() ? ((await sb.from('customer_payments').select('invoice_id,amount').in('invoice_id', ids).eq('status', 'posted')).data || []) : [];
-  return ids.map(id => invs.find(i => i.id === id)).filter(Boolean).map(inv => ({ inv, lines: lines.filter(l => l.invoice_id === inv.id),
-    paid: pays.filter(p => p.invoice_id === inv.id).reduce((a, p) => a + Number(p.amount), 0) }));
+  // المدفوع + الرصيد السابق لكل فاتورة معتمدة (061، نفس حساب لينك الفاتورة) عشان الطباعة والـPDF يكتبوا الباقي عليه
+  const [pays, pv] = canMoney() ? await Promise.all([
+    sb.from('customer_payments').select('invoice_id,amount').in('invoice_id', ids).eq('status', 'posted').then(r => r.data || []),
+    sb.rpc('invoice_prev_balances', { p_ids: ids }).then(r => r.data || []).catch(() => [])]) : [[], []];
+  return ids.map(id => invs.find(i => i.id === id)).filter(Boolean).map(inv => { const b = pv.find(x => x.id === inv.id);
+    return { inv, lines: lines.filter(l => l.invoice_id === inv.id), paid: pays.filter(p => p.invoice_id === inv.id).reduce((a, p) => a + Number(p.amount), 0),
+      ...(b && b.prev != null ? { prevBalance: Number(b.prev) } : {}) }; });
 }
 async function balanceOf(customerId) {
   if (!canMoney()) return null;
@@ -1382,14 +1386,14 @@ async function showPurchase(id, after) {
 }
 
 async function showInvoice(id, after) {
-  const [{ inv, lines, paid }] = await fetchInvoices([id]);
+  const [{ inv, lines, paid, prevBalance }] = await fetchInvoices([id]);
   // السابق / التالي زي البرنامج القديم
   const [pv, nx] = await Promise.all([sb.from('invoices').select('id').lt('id', id).order('id', { ascending: false }).limit(1), sb.from('invoices').select('id').gt('id', id).order('id').limit(1)]);
   const prevId = pv.data?.[0]?.id, nextId = nx.data?.[0]?.id;
   const canCancel = canMoney() && ['pending', 'approved'].includes(inv.status);
   const sub = linesTotal(lines);
   // الرصيد السابق زي كشف الحساب (للفاتورة المعتمدة اللي على عميل)
-  const pb = inv.customer_id && inv.status === 'approved' ? await prevBalanceAt(inv).catch(() => null) : null;
+  const pb = prevBalance != null ? { prev: prevBalance } : null;
   const acct = invAcct(sub - inv.discount, paid, pb ? pb.prev : null);
   modal({
     wide: true, title: `فاتورة ${inv.invoice_no ? 'رقم ' + inv.invoice_no : '#' + inv.id} ${stBadge(inv.status)}`,
