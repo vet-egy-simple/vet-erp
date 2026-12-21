@@ -782,6 +782,18 @@ async function asCustomer(s) {
   if (error) { if (/duplicate key|unique/i.test(error.message || '') && (c = await linked())) return c; throw error; }
   c = keep(data[0]); toast(`«${s.name}» اتضاف كعميل ومربوط بحسابه كمورد`); return c;
 }
+// البيع لموظف/سواق (059): الشخص بيتربط بعميل (customers.person_id) بيتعمل تلقائي أول مرة، أو بيتربط بعميل بنفس الاسم مش مربوط
+async function personAsCustomer(pe) {
+  const keep = c => { const o = byId(S.customers, c.id); if (o) { Object.assign(o, c); return o; } S.customers.push(c); return c; };
+  const linked = async () => { const { data } = await sb.from('customers').select('*').eq('person_id', pe.id).limit(1); return data?.[0] && keep(data[0]); };
+  let c = S.customers.find(x => x.person_id === pe.id) || await linked(); if (c) return c;
+  const { data: same } = await sb.from('customers').select('*').is('person_id', null).eq('name', pe.name.trim()).limit(1);
+  c = same?.[0] ? keep(same[0]) : null;
+  if (c) { await q(sb.from('customers').update({ person_id: pe.id }).eq('id', c.id).is('person_id', null)); c.person_id = pe.id; return c; }
+  const { data, error } = await sb.from('customers').insert({ name: pe.name, phone: pe.phone || null, person_id: pe.id }).select('*');
+  if (error) { if (/duplicate key|unique/i.test(error.message || '') && (c = await linked())) return c; throw error; }
+  c = keep(data[0]); toast(`«${pe.name}» اتضاف كعميل عشان تبيعله`); return c;
+}
 async function asSupplier(c) {
   if (c.supplier_id) { const s = byId(S.suppliers || [], c.supplier_id); if (s) return s; }
   let s = (S.suppliers || []).find(x => x.name.trim() === c.name.trim() && !S.customers.some(y => y.supplier_id === x.id));
@@ -2901,9 +2913,12 @@ SCREENS.approve = async (el) => {
   drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); const [t, id] = e.dataTransfer.getData('text').split(':'); if (t && t !== 'back') take(t, +id); };
   $('#ec').onchange = e => { const c = findCustomer(e.target.value); if (c?.id === E.customer_id && c) return; E.customer_id = c?.id || null; if (!c && e.target.value) toast('العميل مش موجود، ضيفه من البيانات الأساسية الأول', 'err'); loadBal(); loadLast(); };
   // العملاء + الموردين اللي مش مربوطين بعميل (البيع لمورد بينزل من حسابه)
-  picker($('#ec'), { items: () => [...S.customers.filter(c => c.active), ...(S.suppliers || []).filter(x => x.active && !S.customers.some(c => c.supplier_id === x.id)).map(x => ({ ...x, _s: true }))],
-    text: c => c.name + ' ' + (c.phone || '') + ' ' + (c.address || ''), label: c => c.name, sub: c => (c._s ? '<b>مورد</b> · البيع ينزل من حسابه' : (c.supplier_id ? '<b>عميل ومورد</b> · ' : '')) + esc([c.phone, c.address].filter(Boolean).join(' · ')),
+  // + كل الموظفين والسواقين (من حسابات الأشخاص) اللي لسه مالهمش حساب عميل: أول بيع بيعملهم حساب عميل بنفس الاسم
+  picker($('#ec'), { items: () => [...S.customers.filter(c => c.active), ...(S.suppliers || []).filter(x => x.active && !S.customers.some(c => c.supplier_id === x.id)).map(x => ({ ...x, _s: true })),
+      ...(S.people || []).filter(x => x.active && (x.kind !== 'partner' || isMgr()) && !S.customers.some(c => c.person_id === x.id)).map(x => ({ ...x, _p: true }))],
+    text: c => c.name + ' ' + (c.phone || '') + ' ' + (c.address || ''), label: c => c.name, sub: c => (c._s ? '<b>مورد</b> · البيع ينزل من حسابه' : c._p ? `<b>${esc(KIND_AR[c.kind] || 'موظف')}</b> · هيتعمله حساب عميل` : (c.supplier_id ? '<b>عميل ومورد</b> · ' : c.person_id ? `<b>${esc(KIND_AR[byId(S.people, c.person_id)?.kind] || 'موظف')}</b> · ` : '')) + esc([c.phone, c.address].filter(Boolean).join(' · ')),
     onPick: async c => { if (c._s) { try { c = await asCustomer(byId(S.suppliers, c.id)); } catch (e) { return toast('مقدرتش أربط المورد كعميل: ' + (e.message || ''), 'err'); } }
+      if (c._p) { try { c = await personAsCustomer(byId(S.people, c.id)); } catch (e) { return toast('مقدرتش أعمل حساب عميل للموظف: ' + (e.message || ''), 'err'); } }
       $('#ec').value = custLabel(c); E.customer_id = c.id; loadBal(); loadLast(); $('#ep').focus(); if (c.price_mode && c.price_mode !== E.price_mode) { setModeA(c.price_mode); toast(`العميل ده بـ«${PMSHORT[c.price_mode]}»`, 'warn'); } } });
   const setModeA = async m => { try { SPA = await spMap(m); } catch (e) { $('#epmd').value = E.price_mode; return toast('مقدرتش أحسب الأسعار الخاصة: ' + (e.message || ''), 'err'); }
     E.price_mode = m; E.lines.filter(l => !isBird(l)).forEach(l => { const p = prod(l.product_id); if (p) l.price = priceFor(p); }); drawE(); };
