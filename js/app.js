@@ -4061,10 +4061,181 @@ const fuelSup = () => +localStorage.fuelSup || (S.suppliers || []).find(x => /ش
 const isOilName = n => /زيت/.test(n || '');
 const oilSup = () => +localStorage.oilSup || (S.suppliers || []).find(x => /غيار\s*زيت/.test(x.name))?.id || 0;
 const onAccName = n => isFuelName(n) || isOilName(n);
+// جدول إدخال المصروفات بشكل شيت «مصروفات الشهر»: المبلغ | البند الرئيسي | إيضاح المصروف | بيد أو سيارة من؟
+// - «خصم» على عميل = خصم مسموح به على حساب العميل (مش فلوس خارجة من الخزنة)، زي صفحة التحصيل بالظبط
+// - جاز/زيت: على حساب المورد (fuel_logs) أو كاش، زي النموذج المفصّل
+// - اللي لسه متحفظش بيفضل على الجهاز (xgrid) لحد ما يتحفظ
+const isDiscItem = n => /^خصم/.test((n || '').trim());
+const numAr = t => Number(String(t ?? '').replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/٫/g, '.').replace(/[,٬\s]/g, '').replace(/(ج\.?م\.?|EGP)/gi, ''));
+async function expenseGrid(box, { items, vehicles, onSaved }) {
+  const DK = 'xgrid:' + S.me.id, act = items.filter(i => i.active), vs = vehicles.filter(v => v.active);
+  const staff = S.people.filter(p => p.active && ['driver', 'employee', 'rep', 'accountant', 'other'].includes(p.kind));
+  const item = r => act.find(i => i.id === +r.i), iname = r => item(r)?.name || '', vname = id => vehicles.find(v => v.id === +id)?.name?.trim() || '';
+  const blank = () => ({ u: newUid(), a: '', i: '', n: '', w: '', v: '', c: null, acc: true, l: '', pr: '' });
+  const used = r => !!(r.a || r.i || (r.n || '').trim() || r.w || r.l);
+  let rows = [], date = today(), saved = [], usual = new Map(), tabKey = false, seq = 0;
+  try { const d = JSON.parse(localStorage[DK] || 'null'); if (d?.rows?.length) { rows = d.rows.map(r => ({ ...blank(), ...r, e: '' })); date = d.date || date; } } catch { /* مسودة تالفة */ }
+  const pad = () => { while (rows.length < 10 || used(rows[rows.length - 1])) rows.push(blank()); };
+  const persist = () => { const u = rows.filter(used); try { if (u.length) localStorage[DK] = JSON.stringify({ date, rows: u }); else localStorage.removeItem(DK); } catch { /* المساحة خلصت */ } };
+  pad();
+  const isDisc = r => isDiscItem(iname(r)), isFuel = r => isFuelName(iname(r)), onAcc = r => onAccName(iname(r)) && r.acc, byLiter = r => onAcc(r) && isFuel(r);
+  const needV = r => !!item(r)?.needs_vehicle || onAcc(r);
+  const amt = r => byLiter(r) ? Math.round(numAr(r.l) * numAr(r.pr) * 100) / 100 || 0 : numAr(r.a) || 0;
+  const person = r => /^p:/.test(r.w) ? +r.w.slice(2) : null, veh = r => /^v:/.test(r.w) ? +r.w.slice(2) : needV(r) && r.v ? +r.v : null;
+  const supOf = r => isFuel(r) ? fuelSup() : oilSup();
+
+  const itemOpts = `<option value=""></option>` + act.map(i => `<option value="${i.id}">${esc(i.name)}</option>`).join('');
+  const whoOpts = `<option value=""></option><optgroup label="بيد">${staff.map(p => `<option value="p:${p.id}">${esc(p.name)}</option>`).join('')}</optgroup><optgroup label="سيارة">${vs.map(v => `<option value="v:${v.id}">🚚 ${esc(v.name.trim())}</option>`).join('')}</optgroup>`;
+  const vehOpts = `<option value="">اختار العربية</option>` + vs.map(v => `<option value="${v.id}">${esc(v.name.trim())}</option>`).join('');
+  box.innerHTML = `<div class="page-section"><div class="row xg-top" style="align-items:flex-end"><div class="section-title" style="margin:0 0 10px;flex:1 1 200px">${ico('plus')} تسجيل المصروفات</div>
+      <div class="form-group" style="flex:0 1 170px"><label>التاريخ</label><input type="date" id="xgd" value="${date}"></div>
+      <div class="form-group" style="flex:0 1 240px"><label>اتدفع من</label><select id="xgm">${accountOptions()}</select></div></div>
+    <div class="xg-wrap"><table class="xg"><thead><tr><th class="xg-i"></th><th class="xg-a">المبلغ</th><th class="xg-b">البند الرئيسي</th><th>إيضاح المصروف</th><th class="xg-w">بيد أو سيارة من؟</th><th class="xg-t" id="xgt" title="إجمالي اليوم">0</th></tr></thead><tbody id="xgs"></tbody><tbody id="xgb"></tbody></table></div>
+    <div class="btn-row" style="margin-top:10px;align-items:center"><button class="btn btn-primary" id="xgsave">${ico('check')} حفظ</button><button class="btn btn-ghost" id="xgadd">${ico('plus')} سطور</button><span class="muted" id="xginfo" style="font-size:13px"></span></div></div>`;
+  const body = $('#xgb', box);
+
+  // ---- السطر ----
+  const subs = (r, tr) => {   // الخانات الإضافية اللي بتظهر حسب البند
+    const f = onAccName(iname(r)), d = isDisc(r), nv = needV(r) && !/^v:/.test(r.w) && (r.w || onAccName(iname(r)) || used(r) && r.i);
+    $('.xg-a input', tr).readOnly = byLiter(r); if (byLiter(r)) $('.xg-a input', tr).value = amt(r) || '';
+    const x = $('.xg-sub', tr); x.hidden = !(f || d);
+    const key = f ? 'f' + (r.acc ? 1 : 0) + (isFuel(r) ? 'l' : '') : d ? 'd' : '';
+    if (x.dataset.k !== key) { x.dataset.k = key;
+      x.innerHTML = f ? `<select data-f="acc"><option value="1">على ${isFuel(r) ? 'حساب البنزينة' : 'حساب غيار الزيت'}</option><option value="">اتدفع كاش</option></select>${byLiter(r) ? `<input data-f="l" type="number" min="0" step="0.01" inputmode="decimal" placeholder="عدد اللترات"><input data-f="pr" type="number" min="0" step="0.01" inputmode="decimal" placeholder="سعر اللتر">` : ''}` : d ? '<span></span>' : '';
+      if (f) { $('[data-f=acc]', x).value = r.acc ? '1' : ''; if (byLiter(r)) { $('[data-f=l]', x).value = r.l; $('[data-f=pr]', x).value = r.pr; } } }
+    if (d) $('span', x).innerHTML = r.c ? `<b class="text-success">✓ هينزل من حساب ${esc(cname(r.c))}</b>` : r.e ? '' : r.n ? '<b class="text-danger">اختار العميل من القايمة</b>' : '<span class="muted">اكتب اسم العميل واختاره</span>';
+    const vx = $('.xg-veh', tr); vx.hidden = !nv; $('select', vx).value = r.v || '';
+    $('.xg-err', tr).textContent = r.e || ''; tr.classList.toggle('bad', !!r.e);
+  };
+  const mk = r => {
+    const tr = document.createElement('tr'); tr._r = r;
+    tr.innerHTML = `<td class="xg-i"></td><td class="xg-a"><input data-f="a" type="number" min="0" step="0.01" inputmode="decimal" placeholder="المبلغ" aria-label="المبلغ"></td><td class="xg-b"><select data-search data-f="i" aria-label="البند الرئيسي">${itemOpts}</select></td>
+      <td class="xg-n"><input data-f="n" autocomplete="off" placeholder="إيضاح المصروف" aria-label="إيضاح المصروف"><div class="xg-sub" hidden></div><div class="xg-err"></div></td>
+      <td class="xg-w"><select data-search data-f="w" aria-label="بيد أو سيارة من">${whoOpts}</select><div class="xg-veh" hidden><select data-f="v" aria-label="العربية">${vehOpts}</select></div></td><td class="xg-t"><button class="icon-btn" data-rm title="امسح السطر" tabindex="-1">×</button></td>`;
+    $('[data-f=a]', tr).value = r.a; $('[data-f=i]', tr).value = r.i; $('[data-f=n]', tr).value = r.n; $('[data-f=w]', tr).value = r.w;
+    picker($('[data-f=n]', tr), { items: () => isDisc(r) ? S.customers.filter(c => c.active && !c.person_id) : [], text: c => c.name + ' ' + (c.phone || ''), label: c => c.name, sub: c => esc(c.phone || ''),
+      onPick: c => { r.c = c.id; r.n = c.name; r.e = ''; $('[data-f=n]', tr).value = c.name; subs(r, tr); after(); step($('[data-f=n]', tr), 1); } });
+    [['i', 'البند الرئيسي'], ['w', 'بيد أو سيارة من؟']].forEach(([f, t]) => { const x = $(`[data-f=${f}]`, tr); enhanceSelect(x); inOf(x).placeholder = t; });
+    subs(r, tr); return tr;
+  };
+  const draw = () => { body.replaceChildren(...rows.map(mk)); number(); };
+  const number = () => { [...body.children].forEach((tr, i) => $('.xg-i', tr).textContent = saved.length + i + 1); };
+  const total = () => { const n = rows.filter(used), t = saved.reduce((s, x) => s + x.a, 0) + n.reduce((s, r) => s + amt(r), 0);
+    $('#xgt', box).textContent = fmt(t); $('#xginfo', box).textContent = n.length ? `${n.length} سطر لسه متحفظش` : saved.length ? `${saved.length} سطر محفوظ` : ''; };
+  const after = () => { const n0 = rows.length; pad(); if (rows.length > n0) { body.append(...rows.slice(n0).map(mk)); number(); } persist(); total(); };
+
+  // ---- التنقل: Enter للخانة اللي بعدها، وآخر السطر ينزل ----
+  const cells = tr => $$('input,select', tr).filter(x => !x.readOnly && !x.disabled && !x.classList.contains('ss-hidden') && x.offsetParent);
+  const step = (x, d) => { const all = [...body.children].flatMap(cells), i = all.indexOf(x), t = all[i + d]; if (i >= 0 && t) { t.focus(); t.select?.(); } };
+  const inOf = sel => sel._ss ? $('.ss-in', sel.parentElement) : sel;
+  body.addEventListener('keydown', e => { tabKey = e.key === 'Tab';
+    if (e.key !== 'Enter' || !e.target.matches('.xg-w .ss-in') || e.target.value.trim()) return;   // الخانة دي اختيارية: Enter وهي فاضية ينزل على طول
+    const r = e.target.closest('tr')._r; if (r.w) return; e.preventDefault(); e.stopPropagation(); step(e.target, 1); }, true);
+  body.addEventListener('keydown', e => {
+    if (e.defaultPrevented || e.ctrlKey || e.altKey) return; const t = e.target;
+    if (e.key === 'Enter') { e.preventDefault(); return step(t, 1); }
+    if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && t.matches('input:not(.ss-in)')) { e.preventDefault(); const trs = [...body.children], n = trs[trs.indexOf(t.closest('tr')) + (e.key === 'ArrowDown' ? 1 : -1)], o = n && $(`[data-f=${t.dataset.f}]`, n); o?.focus(); o?.select?.(); }
+  });
+  body.addEventListener('input', e => { const f = e.target.dataset.f, tr = e.target.closest('tr'), r = tr?._r; if (!r || !f || e.target.tagName === 'SELECT') return;
+    r[f] = e.target.value; r.e = '';
+    if (f === 'n' && r.c && !normAr(r.n).startsWith(normAr(cname(r.c)))) r.c = null;   // الاسم اتغير: لازم يختار العميل تاني
+    subs(r, tr); after(); });
+  body.addEventListener('change', e => { const f = e.target.dataset.f, tr = e.target.closest('tr'), r = tr?._r; if (!r || e.target.tagName !== 'SELECT') return;
+    const v = e.target.value; r.e = '';
+    if (f === 'acc') r.acc = !!v; else r[f] = v;
+    if (f === 'i') { if (!isDisc(r)) r.c = null; else matchCust(r); if (isFuel(r) && !r.pr) r.pr = localStorage.fuelPrice || ''; if (!r.v && person(r)) r.v = usual.get(person(r)) || ''; }
+    if (f === 'w' && person(r)) r.v = usual.get(person(r)) || '';
+    subs(r, tr); after();
+    if (!tabKey && (f === 'i' || f === 'w')) step(inOf(e.target), f === 'w' && r.v && !$('.xg-veh', tr).hidden ? 2 : 1); });   // العربية المعتادة اتحطت: انزل على طول
+  body.addEventListener('click', e => { if (!e.target.closest('[data-rm]')) return; const tr = e.target.closest('tr'); rows.splice(rows.indexOf(tr._r), 1); tr.remove(); after(); number(); });
+
+  // ---- لصق من الشيت أو الإكسل بنفس ترتيب الأعمدة ----
+  const matchCust = r => { const t = (r.n || '').trim(); if (!t || r.c) return; const c = findCustomer(t) || (() => { const k = normAr(t), A = S.customers.filter(x => x.active && !x.person_id), m = A.filter(x => normAr(x.name) === k); if (m.length) return m.length === 1 ? m[0] : null;
+    const st = A.filter(x => normAr(x.name).includes(' ') && k.startsWith(normAr(x.name) + ' ')).sort((x, y) => y.name.length - x.name.length); return st[0] && (!st[1] || normAr(st[1].name) !== normAr(st[0].name)) ? st[0] : null; })(); if (c) r.c = c.id; };
+  const findOne = (arr, t) => { const k = normAr(t); const ex = arr.filter(x => normAr(x.name) === k); if (ex.length) return ex[0]; const m = arr.filter(x => normAr(x.name).startsWith(k)); return m.length === 1 ? m[0] : null; };
+  body.addEventListener('paste', e => {
+    const txt = e.clipboardData?.getData('text/plain') || ''; if (!/\t|\n./.test(txt.trimEnd())) return;
+    e.preventDefault(); const tr = e.target.closest('tr'), col = { 'xg-a': 0, 'xg-b': 1, 'xg-n': 2, 'xg-w': 3 }[e.target.closest('td')?.classList[0]] ?? 0;
+    let at = rows.indexOf(tr._r), n = 0;
+    for (const line of txt.replace(/\r/g, '').split('\n')) { if (!line.trim() || (/المبلغ/.test(line) && /البند/.test(line))) continue;
+      const cs = line.split('\t'), r = rows[at] || (rows[at] = blank()); at++; n++;
+      cs.slice(0, 4 - col).forEach((c, j) => { const t = c.trim(), k = col + j; if (!t) return;
+        if (k === 0) { const a = numAr(t); if (a > 0) r.a = String(a); else r.e = `المبلغ «${t}» مش رقم`; }
+        else if (k === 1) { const i = findOne(act, t); if (i) r.i = String(i.id); else r.e = `البند «${t}» مش موجود في البنود`; }
+        else if (k === 2) r.n = t;
+        else { const p = findOne(staff, t), v = !p && findOne(vs.map(x => ({ ...x, name: x.name.trim() })), t); if (p) r.w = 'p:' + p.id; else if (v) r.w = 'v:' + v.id; else r.n = (r.n ? r.n + ' ' : '') + 'بيد ' + t; } });
+      if (isDisc(r)) matchCust(r); if (byLiter(r) && r.a && !r.l) r.acc = false;   // مبلغ من غير لترات = كاش
+      if (person(r) && !r.v) r.v = usual.get(person(r)) || ''; }
+    pad(); draw(); persist(); total(); toast(`اتلصق ${n} سطر. راجعهم ودوس حفظ`); });
+
+  // ---- المحفوظ في اليوم ده ----
+  const loadDay = async () => {
+    const my = ++seq, d = date; saved = []; $('#xgs', box).innerHTML = ''; total();
+    const [xs, ds, fs] = await Promise.all([qSoft(sb.from('expenses').select('id,item_id,amount,notes,person_id,vehicle_id').eq('status', 'posted').eq('exp_date', d).order('id')),
+      qSoft(sb.from('customer_payments').select('id,customer_id,amount,notes').eq('status', 'posted').eq('kind', 'discount').eq('pay_date', d).order('id')),
+      qSoft(sb.from('fuel_logs').select('id,item_id,amount,notes,person_id,vehicle_id,supplier_id').eq('status', 'open').eq('log_date', d).order('id'))]);
+    await ensureCustomers(ds.map(x => x.customer_id)); if (my !== seq || !box.isConnected) return;
+    const it = id => items.find(i => i.id === id)?.name || '', who = x => [pname(x.person_id), vname(x.vehicle_id) && '🚚 ' + vname(x.vehicle_id)].filter(Boolean).join(' · ');
+    const dn = x => { const c = cname(x.customer_id) || '', t = (x.notes || '').trim(); return t && !normAr(t).startsWith(normAr(c)) ? `${c} (${t})` : t || c; };
+    saved = [...xs.map(x => ({ k: 'expense', id: x.id, a: +x.amount, b: it(x.item_id), n: x.notes, w: who(x) })), ...ds.map(x => ({ k: 'customer', id: x.id, a: +x.amount, b: 'خصم', n: dn(x), w: '' })),
+      ...fs.map(x => ({ k: 'fuel', id: x.id, a: +x.amount, b: it(x.item_id), n: [x.notes, 'على حساب ' + (byId(S.suppliers || [], x.supplier_id)?.name || '')].filter(Boolean).join(' · '), w: who(x) }))];
+    $('#xgs', box).innerHTML = saved.map((x, i) => `<tr class="done"><td class="xg-i">${i + 1}</td><td class="xg-a">${fmt(x.a)}</td><td class="xg-b">${esc(x.b)}</td><td class="xg-n">${esc(x.n || '')}</td><td class="xg-w">${esc(x.w)}</td><td class="xg-t"><button class="icon-btn" data-sx="${i}" title="إلغاء">×</button></td></tr>`).join('');
+    number(); total();
+  };
+  $('#xgs', box).onclick = async e => { const b = e.target.closest('[data-sx]'); if (!b) return; const x = saved[+b.dataset.sx];
+    const why = await ask('إلغاء السطر', `${esc(x.b)} ${money(x.a)} ج ${x.n ? '· ' + esc(x.n) : ''}<br>اكتب السبب:`, { ok: 'إلغاء', danger: true, input: 'السبب' }); if (!why) return;
+    await q(x.k === 'fuel' ? sb.rpc('cancel_fuel_log', { p_id: x.id, p_reason: why }) : sb.rpc('cancel_payment', { p_table: x.k, p_id: x.id, p_reason: why })); toast('اتلغى'); loadDay(); onSaved(); };
+  $('#xgd', box).onchange = e => { date = e.target.value || today(); e.target.value = date; persist(); loadDay(); };
+  $('#xgadd', box).onclick = () => { const more = Array.from({ length: 10 }, blank); rows.push(...more); body.append(...more.map(mk)); number(); };
+
+  // ---- الحفظ ----
+  const check = r => {
+    if (!r.i) return r.e?.startsWith('البند') ? r.e : 'اختار البند';
+    if (byLiter(r) && !(numAr(r.l) > 0 && numAr(r.pr) > 0)) return 'اكتب عدد اللترات وسعر اللتر، أو خليها «اتدفع كاش»';
+    if (!(amt(r) > 0)) return 'اكتب المبلغ';
+    if (isDisc(r) && !r.c) return 'الخصم لازم يتسجل على عميل: اختار الاسم من القايمة';
+    if (needV(r) && !veh(r)) return 'البند ده لازم يتسجل على عربية';
+    if (onAcc(r) && !supOf(r)) return `اختار ${isFuel(r) ? 'البنزينة' : 'مورد الزيت'} مرة واحدة من «مصروف مفصّل» تحت، أو خليها «اتدفع كاش»`;
+    return '';
+  };
+  // دفعة واحدة لكل جدول (كلها أو ولا سطر)؛ لو النت قطع كل سطر بيتحفظ على الجهاز بنفس رقمه المميز فمبيتسجلش مرتين
+  const send = async (table, rs, toRow) => {
+    if (!rs.length) return []; const data = rs.map(toRow);
+    if (navigator.onLine) { const { error } = await sb.from(table).insert(data).then(x => x, error => ({ error }));
+      if (!error) return rs; if (!isNetErr(error)) { toast(error.message || 'حصل خطأ', 'err'); return []; } }
+    if (table === 'fuel_logs') { toast('الجاز والزيت على الحساب محتاجين نت: فضلوا في الجدول', 'warn'); return []; }
+    for (const [i, row] of data.entries()) await queuePut({ uid: row.client_uid, op: { type: 'insert', table, row }, desc: `${iname(rs[i])} ${money(row.amount)} ج: ${row.notes || ''}`, user: S.me.id, at: new Date().toISOString(), err: null });
+    rs.forEach(r => { if (r.c) localEffect({ customer: r.c, delta: -amt(r) }); });
+    offBadge(); toast('مفيش نت: اتحفظت على الجهاز، وهتترفع لوحدها أول ما النت يرجع', 'warn'); return rs;
+  };
+  $('#xgsave', box).onclick = e => busy(e.currentTarget, async () => {
+    const rs = rows.filter(used); if (!rs.length) return toast('اكتب المصروفات الأول', 'err');
+    rs.forEach(r => { r.e = check(r); }); const bad = rs.filter(r => r.e);
+    if (bad.length) { [...body.children].forEach(tr => subs(tr._r, tr)); const tr = [...body.children].find(t => t._r === bad[0]); tr.scrollIntoView({ block: 'center' }); return toast(`${bad.length} سطر ناقص. مفيش حاجة اتحفظت لسه`, 'err'); }
+    const d = date, acc = +$('#xgm', box).value || null, note = r => (r.n || '').trim() || null;
+    const disc = rs.filter(isDisc), fuel = rs.filter(onAcc), exp = rs.filter(r => !isDisc(r) && !onAcc(r)); box.inert = true;
+    let ok = [];
+    try {
+      ok = ok.concat(await send('expenses', exp, r => ({ exp_date: d, item_id: +r.i, amount: amt(r), vehicle_id: veh(r), person_id: person(r), account_id: acc, notes: note(r), client_uid: r.u })));
+      ok = ok.concat(await send('customer_payments', disc, r => ({ customer_id: r.c, amount: amt(r), kind: 'discount', collector_id: person(r), pay_date: d, notes: note(r), account_id: null, client_uid: r.u })));
+      ok = ok.concat(await send('fuel_logs', fuel, r => ({ log_date: d, supplier_id: supOf(r), vehicle_id: veh(r), item_id: +r.i, person_id: person(r), liters: isFuel(r) ? numAr(r.l) : 1, price: isFuel(r) ? numAr(r.pr) : amt(r), notes: note(r) })));
+    } finally { box.inert = false;
+      const lp = ok.filter(byLiter).pop(); if (lp) localStorage.fuelPrice = lp.pr;
+      rows = rows.filter(r => !ok.includes(r)); pad(); draw(); persist(); total(); }
+    if (ok.length) toast(ok.length === rs.length ? `اتسجل ${ok.length} سطر` : `اتسجل ${ok.length} من ${rs.length}. الباقي فاضل في الجدول`, ok.length === rs.length ? 'ok' : 'warn');
+    loadDay(); onSaved();
+  });
+
+  draw(); total(); loadDay();
+  // العربية المعتادة لكل سواق (الأكتر في آخر حركاته): بتتحط لوحدها وتتغير من الخانة
+  qSoft(sb.from('expenses').select('person_id,vehicle_id').eq('status', 'posted').not('person_id', 'is', null).not('vehicle_id', 'is', null).order('id', { ascending: false }).limit(300)).then(xs => {
+    const n = new Map(); xs.forEach(x => { const m = n.get(x.person_id) || n.set(x.person_id, new Map()).get(x.person_id); m.set(x.vehicle_id, (m.get(x.vehicle_id) || 0) + 1); });
+    n.forEach((m, p) => { const v = [...m].sort((a, b) => b[1] - a[1])[0][0]; if (vs.some(x => x.id === v)) usual.set(p, v); }); }).catch(() => {});
+}
 SCREENS.expenses = async (el) => {
   const [items, vehicles] = await Promise.all([qCached('expense_items', sb.from('expense_items').select('*').order('name')), qCached('vehicles', sb.from('vehicles').select('*').order('name'))]);
   const act = items.filter(i => i.active), staff = S.people.filter(p => p.active && ['driver', 'employee', 'rep', 'accountant', 'other'].includes(p.kind));
-  el.innerHTML = `<div class="page-section"><div class="section-title">${ico('plus')} مصروف جديد</div>
+  el.innerHTML = `<div id="xgrid"></div><details class="page-section xg-more"><summary>مصروف مفصّل <small>(بصورة إيصال، أو آجل على مورد، أو مدفوع من حساب عميل/مورد/شخص)</small></summary>
     <div class="row" style="align-items:flex-end"><div class="form-group"><label>التاريخ</label><input type="date" id="xd" value="${today()}"></div>
       <div class="form-group"><label class="req">البند</label><select id="xi"><option value="">—</option>${act.map(i => `<option value="${i.id}">${esc(i.name)}${i.needs_vehicle ? ' 🚚' : ''}</option>`).join('')}</select></div>
       <div class="form-group"><label id="xvl">العربية</label><select id="xv"><option value="">—</option>${vehicles.filter(v => v.active).map(v => `<option value="${v.id}">${esc(v.name)}${v.plate ? ' · ' + esc(v.plate) : ''}</option>`).join('')}</select></div>
@@ -4083,7 +4254,7 @@ SCREENS.expenses = async (el) => {
       <div class="form-group xfo xfl"><label>الإجمالي</label><input id="xft" readonly tabindex="-1"></div></div>
       <p class="muted xfo" style="font-size:12.5px;margin:0 0 8px" id="xfh"></p></div>
     <div id="xatt">${attachZone()}</div>
-    ${act.length ? '' : `<div class="alert alert-warn">مفيش بنود مصروفات. المدير يضيفها من البيانات الأساسية ← بنود المصروفات.</div>`}</div>
+    ${act.length ? '' : `<div class="alert alert-warn">مفيش بنود مصروفات. المدير يضيفها من البيانات الأساسية ← بنود المصروفات.</div>`}</details>
     <div class="page-section"><div class="row" style="align-items:flex-end"><div class="form-group"><label>من</label><input type="date" id="x1" value="${today().slice(0, 8)}01"></div><div class="form-group"><label>إلى</label><input type="date" id="x2" value="${today()}"></div>
       <div class="form-group"><label>البند</label><select id="xfi"><option value="">الكل</option>${items.map(i => `<option value="${i.id}">${esc(i.name)}</option>`).join('')}</select></div>
       <div class="form-group"><label>العربية</label><select id="xfv"><option value="">الكل</option>${vehicles.map(v => `<option value="${v.id}">${esc(v.name)}</option>`).join('')}</select></div>
@@ -4189,6 +4360,7 @@ SCREENS.expenses = async (el) => {
     await q(sb.rpc('cancel_payment', { p_table: 'expense', p_id: +id, p_reason: r })); toast('اتلغى'); load();
   };
   load();
+  expenseGrid($('#xgrid'), { items, vehicles, onSaved: load });
 };
 
 // ---------- الحسابات: الخزن والمحافظ والبنوك وعهدة السواقين ----------

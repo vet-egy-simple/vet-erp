@@ -759,3 +759,30 @@ html,body{overflow-x:hidden}
 .held-card small{display:block}
 .held-card.done{opacity:.6}
 .tarek{margin-top:8px;border:1px solid var(--border);border-radius:var(--radius-md);padding:8px;max-height:45vh;overflow:auto}.tarek summary{cursor:pointer}.tarek table{width:100%;font-size:13px}.tarek td,.tarek th{padding:3px 6px}
+/* جدول المصروفات بشكل الشيت */
+.xg{width:100%;border-collapse:collapse;table-layout:fixed;background:#fff}
+.xg th{background:#20124D;color:#fff;font-weight:700;font-size:15px;padding:9px 8px;border:1px solid #000;text-align:center}
+.xg td{border:1px solid #5b6570;padding:0;text-align:center;vertical-align:top;font-size:15px;position:relative}
+.xg th.xg-i,.xg th.xg-a{white-space:nowrap}.xg .xg-i{width:38px}.xg .xg-a{width:120px}.xg .xg-b{width:190px}.xg .xg-w{width:230px}.xg .xg-t{width:96px}
+.xg td.xg-i{color:#718096;font-size:12px;vertical-align:middle;background:#F7F9FB}
+.xg td.xg-a,.xg td.xg-n{background:#F3F3F3}.xg td.xg-b{background:#FF0;font-weight:700}
+.xg td input,.xg td select{width:100%;height:38px;min-height:0;border:0!important;border-radius:0!important;background:transparent!important;text-align:center;font-size:15px;box-shadow:none!important;padding:0 8px}
+.xg td>input::placeholder,.xg .ss-in::placeholder{color:transparent}#xgsave{flex:0 0 auto;min-width:160px}#xgadd{flex:0 0 auto}
+.xg td.xg-b .ss-in{font-weight:700}
+.xg td input:focus,.xg td select:focus{outline:2px solid #1A73E8;outline-offset:-2px;background:#fff!important}
+.xg td input[readonly]{color:#526777}
+.xg .ss-list,.xg .pick-box{text-align:right;font-weight:400}
+.xg tr.done td{padding:8px;vertical-align:middle;overflow-wrap:anywhere}.xg tr.done td.xg-b{background:#FFFBC2}.xg tr.done td.xg-a,.xg tr.done td.xg-n{background:#fff}.xg td.xg-t,.xg tr.done td.xg-t{border:0;padding:2px;vertical-align:middle}
+.xg-sub{display:flex;gap:4px;align-items:center;justify-content:center;font-size:12.5px;padding:2px 6px 4px}
+.xg-sub[hidden],.xg-veh[hidden]{display:none}
+.xg .xg-sub input,.xg .xg-sub select,.xg .xg-veh select{height:30px;font-size:13px;border:1px solid #C9D6DF!important;border-radius:6px!important;background:#fff!important}
+.xg-veh{padding:2px 6px 4px}
+.xg-err{color:#B4232F;font-size:12.5px;font-weight:700}.xg-err:not(:empty){padding:2px 6px 4px}.xg tr.bad td{border-color:#D94355}
+.xg-more summary{cursor:pointer;font-weight:700}.xg-more summary small{font-weight:400;color:var(--text-secondary)}.xg-more[open] summary{margin-bottom:12px}
+@media(max-width:700px){
+  .xg,.xg thead,.xg tbody{display:block}.xg tr{display:grid;grid-template-columns:30px minmax(0,2fr) minmax(0,3fr) 38px;border-bottom:3px solid #20124D}
+  .xg th.xg-w,.xg th:nth-child(4){display:none}.xg thead tr{grid-template-columns:30px minmax(0,2fr) minmax(0,3fr) 84px}
+  .xg td,.xg th,.xg .xg-i,.xg .xg-a,.xg .xg-b,.xg .xg-w,.xg .xg-t{width:auto}
+  .xg td.xg-i{grid-row:1/4}.xg td.xg-t{grid-row:1;grid-column:4}.xg td.xg-n,.xg td.xg-w{grid-column:2/5}
+  .xg td input,.xg td select{font-size:16px}.xg td>input::placeholder,.xg .ss-in::placeholder{color:#7b8794}.xg tr.done td.xg-w:empty{display:none}.xg td.xg-i{overflow-wrap:normal!important;padding:8px 0!important}
+}
