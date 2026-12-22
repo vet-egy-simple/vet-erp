@@ -3247,10 +3247,10 @@ SCREENS.purchase = async (el) => {
     <div class="form-group" style="flex:2"><label class="req">المورد</label><select id="su" data-search><option value="">— اختار المورد —</option><optgroup label="مورد">${S.suppliers.filter(s => s.active).map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join('')}</optgroup><optgroup label="عميل · الشراء ينزل من حسابه">${S.customers.filter(c => c.active && !c.supplier_id).map(c => `<option value="c${c.id}">${esc(c.name)}</option>`).join('')}</optgroup></select></div>
     <div class="form-group"><label>رقم فاتورة المورد</label><input id="sn"></div><div class="form-group"><label>التاريخ</label><input type="date" id="sd" value="${today()}"></div></div>
     <div id="pdraft"></div><div class="muted" style="margin:4px 0 6px;font-size:12px">اكتب جزء من اسم الصنف واختار بـ Enter. Enter بيمشي للخانة اللي بعدها، والأسهم بتتحرك بين الخانات زي الإكسل، وآخر سطر بيزوّد سطر جديد لوحده.</div>
-    ${table('<th>م</th><th>الصنف</th><th>الكمية</th><th>سعر الجملة</th><th>الصلاحية (شهر/سنة)</th><th>التشغيلة</th><th class="n">الإجمالي</th>', '', { max: false })}
+    ${table('<th>م</th><th>الصنف</th><th>الكمية</th><th>سعر الجملة</th><th>الصلاحية <small>(اختياري)</small></th><th>التشغيلة</th><th class="n">الإجمالي</th>', '', { max: false })}
     <button class="btn btn-ghost btn-sm" id="padd" style="margin-top:8px">${ico('plus')} سطر</button>
     <div class="form-group" style="margin-top:12px"><label>ملحوظات <small class="muted">(اختياري)</small></label><textarea id="pnotes" rows="2" placeholder="أي ملحوظة على الفاتورة دي، أو الصق هنا صورة الشاشة (PrtScr وبعدها Ctrl+V)"></textarea><div class="att-prev" id="pshots"></div></div>
-    <div class="cols-2" style="margin-top:12px"><div class="alert alert-info" style="align-self:start">لو سعر الجملة اختلف عن المسجل، هيروح طلب للمدير يعتمده قبل ما يتغير. الصلاحية إجباري للأدوية.</div>
+    <div class="cols-2" style="margin-top:12px"><div class="alert alert-info" style="align-self:start">لو سعر الجملة اختلف عن المسجل، هيروح طلب للمدير يعتمده قبل ما يتغير. تاريخ الصلاحية اختياري، والفاتورة بتتحفظ من غيره.</div>
       <div class="summary" style="margin:0"><div class="r"><span class="muted">إجمالي الأصناف</span><b class="num" id="psub">0</b></div><div class="r"><span class="muted">خصم المورد</span><input id="pdisc" type="number" min="0" value="0"></div><div class="r net"><span>الصافي</span><b id="pt">0</b></div>
       <div class="r"><span class="muted">المدفوع (دفع)</span><span style="display:flex;gap:6px"><select id="ppm" class="acc-sel" style="width:170px" title="اتدفع من">${accountOptions()}</select><input id="ppd" type="number" min="0" value="0" style="width:120px"></span></div>
       <div class="r"><span class="muted">المتبقي علينا</span><b class="num" id="prem">0</b></div></div></div>
@@ -3294,8 +3294,8 @@ SCREENS.purchase = async (el) => {
   const rows = () => $$('tr', body).map(r => ({ r, p: S.products.find(x => x.name.trim() === $('.pp', r).value.trim()), qty: Number($('.pq', r).value), cost: Number($('.pc', r).value), expiry: $('.pe', r).value, batch: $('.pb', r).value }));
   body.oninput = e => {
     const tr = e.target.closest('tr');
-    if (e.target.classList.contains('pp')) { const p = S.products.find(x => x.name.trim() === e.target.value.trim()); if (p && !$('.pc', tr).value) $('.pc', tr).value = p.wholesale_price; $('.pe', tr).required = p?.kind === 'دواء';
-      $('.pl', tr).textContent = p ? `آخر سعر جملة ${money(p.wholesale_price)}${p.kind === 'دواء' ? ' · الصلاحية إجباري' : ''}` : ''; }
+    if (e.target.classList.contains('pp')) { const p = S.products.find(x => x.name.trim() === e.target.value.trim()); if (p && !$('.pc', tr).value) $('.pc', tr).value = p.wholesale_price;
+      $('.pl', tr).textContent = p ? `آخر سعر جملة ${money(p.wholesale_price)}` : ''; }
     if (e.target.classList.contains('pe') || e.target.classList.contains('pp')) {
       const ex = $('.pe', tr).value, w = $('.pw', tr);
       w.className = 'pw ' + (ex && ex + '-28' < today() ? 'text-danger' : ex && ex + '-01' < soon ? 'text-warning' : '');
@@ -3314,8 +3314,6 @@ SCREENS.purchase = async (el) => {
     if (!rs.length) return toast('الفاتورة فاضية', 'err');
     const bad = rs.find(x => !x.p || !(x.qty > 0) || !(x.cost >= 0));
     if (bad) return toast(bad.p ? `راجع الكمية والسعر في سطر ${bad.p.name}` : `الصنف «${$('.pp', bad.r).value}» مش موجود، ضيفه من البيانات الأساسية`, 'err');
-    const noExp = rs.find(x => x.p.kind === 'دواء' && !x.expiry);
-    if (noExp) { $('.pe', noExp.r).focus(); return toast(`اكتب صلاحية ${noExp.p.name} (شهر وسنة)`, 'err'); }
     const expd = rs.filter(x => x.expiry && x.expiry + '-28' < today());
     if (expd.length && !(await ask('صلاحية منتهية', `في ${expd.length} صنف صلاحيته منتهية. تكمل برضه؟`, { ok: 'كمل', danger: true }))) return;
     await busy(e.currentTarget, async () => {
