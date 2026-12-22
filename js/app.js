@@ -1362,16 +1362,18 @@ SCREENS.history = async (el) => {
     <div class="form-group" style="flex:0"><button class="btn btn-primary" id="go">${ico('search')} بحث</button></div></div></div><div id="res"></div>`;
   const run = async () => {
     $('#res').innerHTML = '<div class="loading">جاري البحث...</div>';
-    let qq = sb.from('invoices').select('*').gte('created_at', $('#d1').value + 'T00:00:00+02:00').lte('created_at', $('#d2').value + 'T23:59:59+02:00').order('id', { ascending: false }).limit(500);
+    // المعتمدة بيوم الحساب (biz_date) زي التقارير وتقفيل اليوم، وغير المعتمدة بيوم ما اتعملت
+    const d1 = $('#d1').value, d2 = $('#d2').value;
+    let qq = sb.from('invoices').select('*').or(`and(status.eq.approved,biz_date.gte.${d1},biz_date.lte.${d2}),and(status.neq.approved,created_at.gte."${d1}T00:00:00+02:00",created_at.lte."${d2}T23:59:59+02:00")`).order('id', { ascending: false }).limit(500);
     if ($('#st').value) qq = qq.eq('status', $('#st').value);
     const c = findCustomer($('#cs').value); if (c) qq = qq.eq('customer_id', c.id);
     const invs = await q(qq);
     await ensureCustomers(invs.map(i => i.customer_id));
     const lines = invs.length ? await q(sb.from('invoice_lines').select('invoice_id,qty,price').in('invoice_id', invs.map(i => i.id)).eq('active', true)) : [];
     const tot = id => linesTotal(lines.filter(l => l.invoice_id === id));
-    $('#res').innerHTML = invs.length ? table('<th>#</th><th>رقم الفاتورة</th><th>العميل</th><th>أمين المخزن</th><th>السواق</th><th class="n">الصافي</th><th>الحالة</th><th>اتعملت</th><th>اعتمدها</th>',
+    $('#res').innerHTML = invs.length ? table('<th>#</th><th>رقم الفاتورة</th><th>العميل</th><th>أمين المخزن</th><th>السواق</th><th class="n">الصافي</th><th>الحالة</th><th>يوم الحساب</th><th>اتعملت</th><th>اعتمدها</th>',
       invs.map(i => `<tr class="click" data-id="${i.id}"><td class="faint">${i.id}</td><td class="num"><b>${i.invoice_no || '—'}</b></td><td>${esc(icname(i))}</td><td>${esc(uname(i.created_by))}</td><td>${esc(pname(i.driver_id))}</td>
-      <td class="n">${money(tot(i.id) - i.discount)}</td><td>${stBadge(i.status)}</td><td class="num">${dt(i.created_at)}</td><td>${esc(i.approver_name || '')}</td></tr>`).join(''),
+      <td class="n">${money(tot(i.id) - i.discount)}</td><td>${stBadge(i.status)}</td><td class="num">${i.status === 'approved' ? `<b>${i.biz_date}</b>` : '—'}</td><td class="num">${dt(i.created_at)}</td><td>${esc(i.approver_name || '')}</td></tr>`).join(''),
       { cls: 'cards', foot: `<div class="tbl-foot"><span>${invs.length} فاتورة</span><span>إجمالي المعتمد: <b class="num">${money(invs.filter(i => i.status === 'approved').reduce((a, i) => a + tot(i.id) - i.discount, 0))}</b></span></div>` })
       : `<div class="page-section">${empty('مفيش فواتير في الفترة دي', 'غيّر التاريخ أو الحالة')}</div>`;
     $$('#res tr[data-id]').forEach(tr => tr.querySelectorAll('td').forEach((td, k) => td.dataset.l = $$('#res th')[k]?.textContent || ''));
@@ -1536,7 +1538,7 @@ async function showInvoice(id, after) {
       ${inv.notes ? `<p><b>ملاحظات:</b> ${esc(inv.notes)}</p>` : ''}
       ${inv.cancel_reason ? `<div class="alert alert-danger">سبب الإلغاء: ${esc(inv.cancel_reason)}</div>` : ''}
       ${inv.merged_into ? `<div class="alert alert-info">الفاتورة دي اتسحبت في فاتورة #${inv.merged_into}</div>` : ''}
-      <p class="muted" style="font-size:13px">اتعملت ${dt(inv.created_at)}${inv.approved_at ? ' · اعتمدها ' + esc(inv.approver_name) + ' ' + dt(inv.approved_at) : ''}</p>`,
+      <p class="muted" style="font-size:13px">اتعملت ${dt(inv.created_at)}${inv.approved_at ? ' · اعتمدها ' + esc(inv.approver_name) + ' ' + dt(inv.approved_at) : ''}${inv.status === 'approved' ? ` · <b>محسوبة على يوم ${inv.biz_date}</b>` : ''}</p>`,
     foot: `<button class="btn btn-outline" id="nv-p" ${prevId ? '' : 'disabled'}>→ السابق</button><button class="btn btn-outline" id="nv-n" ${nextId ? '' : 'disabled'}>التالي ←</button><span style="flex:1"></span><button class="btn btn-info" id="pr">${ico('print')} طباعة</button>${canMoney() && inv.status === 'approved' ? `<button class="btn btn-warning" id="ied">تعديل الفاتورة</button>` : ''}${canCancel ? `<button class="btn btn-danger" id="cx">إلغاء الفاتورة</button>` : ''}`,
   }, (m, close) => {
     $('#pr', m).onclick = () => printInvoices([{ inv, lines, paid, prevBalance: pb ? pb.prev : null }]);
