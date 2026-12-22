@@ -1675,6 +1675,46 @@ SCREENS.review = async (el) => {
 let _jspdf = null, _css = null, _logo = null;
 const loadJsPDF = () => _jspdf ||= new Promise((ok, no) => { const x = document.createElement('script'); x.src = 'https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js'; x.onload = () => ok(window.jspdf.jsPDF); x.onerror = () => { _jspdf = null; no(new Error('مقدرتش أحمّل أداة الـ PDF، اتأكد من النت')); }; document.head.append(x); });
 const toDataURL = blob => new Promise(r => { const f = new FileReader(); f.onload = () => r(f.result); f.readAsDataURL(blob); });
+// نفس خط الرسم في pageImage، ومن غير تكبير الموبايل التلقائي للخط، عشان القياس يطلع زي الرسم بالظبط
+const PDF_FONT = "'Segoe UI',Tahoma,Arial,sans-serif", PDF_W = 794, PDF_H = 1123;
+// الفاتورة الأطول من ورقة A4 بتتقسم على صفحات: الأصناف بتكمل في اللي بعدها، والإجمالي والرصيد في آخر صفحة
+function pdfPages(html) {
+  const host = document.createElement('div'); host.className = 'pdfwrap'; host.style.fontFamily = PDF_FONT;
+  host.innerHTML = `<div class="pdfbox">${html}</div>`; document.body.append(host);
+  try {
+    const inv = host.querySelector('.inv2'), H = PDF_H - 10; // 10 = هامش أمان لفرق التقريب
+    if (inv.offsetHeight <= PDF_H) return [html];
+    const box = e => e.getBoundingClientRect(), top0 = box(inv).top, tb = inv.querySelector('tbody'), rows = [...tb.rows].map(x => box(x).height);
+    const first = box(tb).top - top0, tail = box(inv).bottom - box(tb).bottom, padB = parseFloat(getComputedStyle(inv).paddingBottom);
+    const vals = [...inv.querySelectorAll('.i2-info b')].map(b => b.textContent);
+    const cont = document.createElement('div'); cont.className = 'i2-cont'; cont.innerHTML = `<b>تابع فاتورة رقم ${esc(vals[1])}</b><span>${esc(vals[0])}</span><span class="pg"></span>`;
+    const more = document.createElement('div'); more.className = 'i2-more'; more.textContent = 'باقي الأصناف والإجمالي في الصفحة اللي بعدها';
+    // بداية الجدول في صفحات التكملة، وارتفاع سطر «الباقي»
+    const probe = inv.cloneNode(true); probe.querySelector('.i2-info').remove(); probe.querySelector('.i2-h').replaceWith(cont.cloneNode(true)); probe.append(more.cloneNode(true)); host.firstElementChild.append(probe);
+    const next = box(probe.querySelector('tbody')).top - box(probe).top, moreH = box(probe.querySelector('.i2-more')).height + 10;
+    const pages = [[]]; let used = first;
+    rows.forEach((h, i) => { if (pages.at(-1).length && used + h + moreH + padB > H) { pages.push([]); used = next; } pages.at(-1).push(i); used += h; });
+    // الإجمالي مش مكفي في آخر صفحة: ينزل لصفحة جديدة ومعاه آخر أصناف
+    if (used + tail > H) { const l = pages.at(-1); if (l.length > 1) pages.push(l.splice(-Math.min(3, l.length - 1))); else pages.push([]); }
+    return pages.map((ix, k) => {
+      const c = inv.cloneNode(true), t = c.querySelector('tbody'), last = k === pages.length - 1, pg = `صفحة ${k + 1} من ${pages.length}`;
+      [...t.rows].forEach((x, i) => { if (!ix.includes(i)) x.remove(); });
+      if (!ix.length) c.querySelector('table').remove();
+      if (k) { c.querySelector('.i2-info').remove(); const h = cont.cloneNode(true); h.querySelector('.pg').textContent = pg; c.querySelector('.i2-h').replaceWith(h); }
+      if (!last) { c.querySelectorAll(':scope>.i2-bottom,:scope>.i2-sp,:scope>.i2-f').forEach(x => x.remove()); const m = more.cloneNode(true); m.textContent += ' · ' + pg; c.append(m); }
+      return c.outerHTML;
+    });
+  } finally { host.remove(); }
+}
+// متصفح غمّق الصفحة غصب عننا: نرجّع الأبيض أبيض والكلام غامق (بنفس اللون)، ونرسم اللوجو من جديد بألوانه
+async function undark(cx, cv, logo) {
+  const im = cx.getImageData(0, 0, cv.width, cv.height), d = im.data, bg = d[16 * cv.width + 16], k = 255 / (255 - bg);
+  for (let i = 0; i < d.length; i += 4) { const a = (d[i] - bg) * k, b = (d[i + 1] - bg) * k, c = (d[i + 2] - bg) * k, t = 255 - Math.max(a, b, c) - Math.min(a, b, c); d[i] = a + t; d[i + 1] = b + t; d[i + 2] = c + t; }
+  cx.putImageData(im, 0, 0);
+  if (!logo) return;
+  const g = new Image(); g.src = _logo; await g.decode(); const [x, y, w, h] = logo;
+  cx.fillStyle = '#fff'; cx.fillRect(x, y, w, h); cx.save(); cx.beginPath(); cx.arc(x + w / 2, y + h / 2, w / 2, 0, 7); cx.clip(); cx.drawImage(g, x, y, w, h); cx.restore();
+}
 async function pageImage(html, W, H) {
   _css ||= (await (await fetch('css/app.css?v=' + Date.now())).text()).replace(/@import[^;]+;/g, '');
   _logo ||= await toDataURL(await (await fetch('img/logo.jpg')).blob());
@@ -1682,19 +1722,22 @@ async function pageImage(html, W, H) {
   host.innerHTML = `<div class="pdfbox">${html.replace(/src="img\/logo\.jpg"/g, `src="${_logo}"`)}</div>`; document.body.append(host);
   const node = host.firstElementChild;
   const xhtml = new XMLSerializer().serializeToString(node);
+  const lg = node.querySelector('.i2-co img'), nb = node.getBoundingClientRect(), lb = lg?.getBoundingClientRect();
   host.remove();
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}"><foreignObject width="100%" height="100%"><div xmlns="http://www.w3.org/1999/xhtml" dir="rtl" style="background:#fff;width:${W}px;height:${H}px;font-family:'Segoe UI',Tahoma,Arial,sans-serif"><style>${_css.replace(/</g, '&lt;')}</style>${xhtml}</div></foreignObject></svg>`;
+  // only light: الموبايل اللي على الوضع الداكن كان بيطلّع الفاتورة سودا
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" style="color-scheme:only light"><foreignObject width="100%" height="100%"><div xmlns="http://www.w3.org/1999/xhtml" dir="rtl" style="color-scheme:only light;background:#fff;width:${W}px;height:${H}px;font-family:${PDF_FONT}"><style>${_css.replace(/</g, '&lt;')}</style>${xhtml}</div></foreignObject></svg>`;
   const img = new Image(); img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
   await img.decode();
   const k = 2, cv = document.createElement('canvas'); cv.width = W * k; cv.height = H * k;
   const cx = cv.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, cv.width, cv.height); cx.scale(k, k); cx.drawImage(img, 0, 0);
+  if (cx.getImageData(4, 4, 1, 1).data[0] < 128) await undark(cx, cv, lb && [lb.left - nb.left, lb.top - nb.top, lb.width, lb.height]);
   return cv.toDataURL('image/jpeg', 0.85);
 }
 async function invoicePdfBlob(list) {
   const jsPDF = await loadJsPDF();
-  const pages = printInvoices(list, { onlyHtml: true });
+  const pages = printInvoices(list, { onlyHtml: true }).flatMap(pdfPages);
   const pdf = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait' });
-  for (let k = 0; k < pages.length; k++) { if (k) pdf.addPage(); pdf.addImage(await pageImage(pages[k], 794, 1123), 'JPEG', 0, 0, 210, 297); }
+  for (let k = 0; k < pages.length; k++) { if (k) pdf.addPage(); pdf.addImage(await pageImage(pages[k], PDF_W, PDF_H), 'JPEG', 0, 0, 210, 297); }
   return pdf.output('blob');
 }
 // الموبايل يقدر يشارك ملفات؟ (أندرويد/آيفون: أيوه — الكمبيوتر غالبًا لأ)
@@ -2693,12 +2736,14 @@ async function editWarehouseInvoice(id) {
 
 // مراجعة فواتير يوم واحدة واحدة: ← → للتنقل، وتعديل المدفوع على كل فاتورة (من دفتر النقدية)
 async function reviewInvoices({ date = today(), driver = '', startId = null, onDone } = {}) {
-  let ids = [], names = [], i = 0, changed = false;
-  const load = async () => { let qq = sb.from('invoices').select('id,customer_id,customer_text,invoice_no').eq('biz_date', date).neq('status', 'cancelled').order('id'); if (driver) qq = qq.eq('driver_id', +driver);
-    const rs = await q(qq); await ensureCustomers(rs.map(r => r.customer_id)); ids = rs.map(r => r.id); names = rs.map(r => `${r.invoice_no || '#' + r.id} · ${icname(r)}`); };
+  let ids = [], names = [], hay = [], i = 0, changed = false;
+  // الترتيب برقم الفاتورة = ترتيب ما المحاسب دخّلها. الترتيب بـ id كان بيطلّع فواتير المخزن (اللي اتعملت امبارح) في الأول
+  const load = async () => { let qq = sb.from('invoices').select('id,customer_id,customer_text,customer_phone_text,invoice_no').eq('biz_date', date).neq('status', 'cancelled').order('invoice_no', { ascending: true, nullsFirst: false }).order('id'); if (driver) qq = qq.eq('driver_id', +driver);
+    const rs = await q(qq); await ensureCustomers(rs.map(r => r.customer_id)); ids = rs.map(r => r.id); names = rs.map(r => `${r.invoice_no || '#' + r.id} · ${icname(r)}`);
+    hay = rs.map((r, k) => `${names[k]} ${r.customer_phone_text || ''} ${byId(S.customers, r.customer_id)?.phone || ''}`); };
   await load();
   i = Math.max(0, startId ? ids.indexOf(startId) : 0);
-  modal({ wide: true, title: `مراجعة فواتير اليوم${driver ? ' · ' + esc(pname(+driver)) : ''}`, body: `<div class="row" style="align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:8px"><button class="btn btn-ghost btn-sm" id="rvdp" title="اليوم اللي قبله">→</button><input type="date" id="rvd" value="${date}" style="width:160px"><button class="btn btn-ghost btn-sm" id="rvdn" title="اليوم اللي بعده">←</button><select id="rvj" style="flex:1;min-width:180px" title="روح لفاتورة"></select></div><div id="rvb"></div>`,
+  modal({ wide: true, title: `مراجعة فواتير اليوم${driver ? ' · ' + esc(pname(+driver)) : ''}`, body: `<div class="row" style="align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:8px"><button class="btn btn-ghost btn-sm" id="rvdp" title="اليوم اللي قبله">→</button><input type="date" id="rvd" value="${date}" style="width:160px"><button class="btn btn-ghost btn-sm" id="rvdn" title="اليوم اللي بعده">←</button><select id="rvj" style="flex:1;min-width:180px" title="روح لفاتورة"></select><div style="flex:1;min-width:180px"><input id="rvq" type="search" placeholder="ابحث: اسم العميل أو رقم الفاتورة"></div></div><div id="rvb"></div>`,
     foot: `<button class="btn btn-secondary" id="rvp" title="اللي قبلها (→ أو PageUp)">→ اللي قبلها</button><span id="rvn" class="muted" style="flex:1;text-align:center"></span><button class="btn btn-secondary" id="rvx" title="اللي بعدها (← أو PageDown)">اللي بعدها ←</button>` },
   (m, close) => {
     const bg = m.parentElement, b = $('#rvb', m);
@@ -2709,6 +2754,7 @@ async function reviewInvoices({ date = today(), driver = '', startId = null, onD
     $('#rvdp', m).onclick = () => setDay(addDays(date, -1)); $('#rvdn', m).onclick = () => setDay(addDays(date, 1));
     $('#rvj', m).onchange = e => { i = +e.target.value; show(); };
     fillJ();
+    picker($('#rvq', m), { items: () => ids.map((_, k) => k), text: k => hay[k], label: k => `${k + 1}. ${names[k]}`, max: 30, onPick: k => { $('#rvq', m).value = ''; i = k; show(); } });
     const show = async () => {
       if (!ids.length) { $('#rvn', m).textContent = ''; $('#rvp', m).disabled = $('#rvx', m).disabled = true; b.innerHTML = empty(`مفيش فواتير يوم ${date}`); return; }
       $('#rvn', m).textContent = `فاتورة ${i + 1} من ${ids.length}`; $('#rvp', m).disabled = i === 0; $('#rvx', m).disabled = i === ids.length - 1; $('#rvj', m).value = i;
@@ -2852,7 +2898,7 @@ SCREENS.approve = async (el) => {
     $('#pyd').onchange = e => { PD = sessionStorage.payDate = e.target.value; drawPay(); };
     $('#pyv').onchange = e => { PV = sessionStorage.payDrv = e.target.value; drawPay(); };
     $('#pyr').onclick = () => reviewInvoices({ date: PD, driver: PV, onDone: drawPay });
-    let qq = sb.from('invoices').select('id,invoice_no,customer_id,driver_id,discount').eq('status', 'approved').eq('biz_date', PD).order('id'); if (PV) qq = qq.eq('driver_id', +PV);
+    let qq = sb.from('invoices').select('id,invoice_no,customer_id,driver_id,discount').eq('status', 'approved').eq('biz_date', PD).order('invoice_no'); if (PV) qq = qq.eq('driver_id', +PV);
     const xs = await q(qq); const ids2 = xs.map(i => i.id);
     const [ls, ps] = ids2.length ? await Promise.all([q(sb.from('invoice_lines').select('invoice_id,qty,price').in('invoice_id', ids2).eq('active', true)),
       q(sb.from('customer_payments').select('invoice_id,amount').in('invoice_id', ids2).eq('status', 'posted').eq('kind', 'payment'))]) : [[], []];
