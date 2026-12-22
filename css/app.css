@@ -759,30 +759,55 @@ html,body{overflow-x:hidden}
 .held-card small{display:block}
 .held-card.done{opacity:.6}
 .tarek{margin-top:8px;border:1px solid var(--border);border-radius:var(--radius-md);padding:8px;max-height:45vh;overflow:auto}.tarek summary{cursor:pointer}.tarek table{width:100%;font-size:13px}.tarek td,.tarek th{padding:3px 6px}
-/* جدول المصروفات بشكل الشيت */
-.xg{width:100%;border-collapse:collapse;table-layout:fixed;background:#fff}
-.xg th{background:#20124D;color:#fff;font-weight:700;font-size:15px;padding:9px 8px;border:1px solid #000;text-align:center}
-.xg td{border:1px solid #5b6570;padding:0;text-align:center;vertical-align:top;font-size:15px;position:relative}
-.xg th.xg-i,.xg th.xg-a{white-space:nowrap}.xg .xg-i{width:38px}.xg .xg-a{width:120px}.xg .xg-b{width:190px}.xg .xg-w{width:230px}.xg .xg-t{width:96px}
-.xg td.xg-i{color:#718096;font-size:12px;vertical-align:middle;background:#F7F9FB}
-.xg td.xg-a,.xg td.xg-n{background:#F3F3F3}.xg td.xg-b{background:#FF0;font-weight:700}
-.xg td input,.xg td select{width:100%;height:38px;min-height:0;border:0!important;border-radius:0!important;background:transparent!important;text-align:center;font-size:15px;box-shadow:none!important;padding:0 8px}
-.xg td>input::placeholder,.xg .ss-in::placeholder{color:transparent}#xgsave{flex:0 0 auto;min-width:160px}#xgadd{flex:0 0 auto}
-.xg td.xg-b .ss-in{font-weight:700}
-.xg td input:focus,.xg td select:focus{outline:2px solid #1A73E8;outline-offset:-2px;background:#fff!important}
-.xg td input[readonly]{color:#526777}
-.xg .ss-list,.xg .pick-box{text-align:right;font-weight:400}
-.xg tr.done td{padding:8px;vertical-align:middle;overflow-wrap:anywhere}.xg tr.done td.xg-b{background:#FFFBC2}.xg tr.done td.xg-a,.xg tr.done td.xg-n{background:#fff}.xg td.xg-t,.xg tr.done td.xg-t{border:0;padding:2px;vertical-align:middle}
-.xg-sub{display:flex;gap:4px;align-items:center;justify-content:center;font-size:12.5px;padding:2px 6px 4px}
-.xg-sub[hidden],.xg-veh[hidden]{display:none}
-.xg .xg-sub input,.xg .xg-sub select,.xg .xg-veh select{height:30px;font-size:13px;border:1px solid #C9D6DF!important;border-radius:6px!important;background:#fff!important}
-.xg-veh{padding:2px 6px 4px}
-.xg-err{color:#B4232F;font-size:12.5px;font-weight:700}.xg-err:not(:empty){padding:2px 6px 4px}.xg tr.bad td{border-color:#D94355}
+/* جدول إدخال المصروفات */
+.xg-sub>span:only-child{white-space:normal}
+.xg-top{display:flex;align-items:center;gap:16px;margin-bottom:14px}
+.xg-ttl{flex:1}.xg-ttl b{display:block;font-size:18px;color:var(--text-primary)}.xg-ttl small{color:var(--text-secondary);font-size:13px}
+.xg-top input[type=date]{width:170px;flex:0 0 auto}
+.xg-sum{background:var(--primary);color:#fff;border-radius:12px;padding:7px 18px;text-align:center;min-width:150px}.xg-sum span{display:block;font-size:12px;opacity:.85}.xg-sum b{font-size:21px;line-height:1.3}
+.xg{width:100%;border-collapse:separate;border-spacing:0;table-layout:fixed;border:1px solid #D3DEE5;border-radius:12px;background:#fff}
+.xg th{background:#EAF2F4;color:#27424F;font-size:13px;font-weight:700;padding:10px 12px;text-align:right;border-bottom:1px solid #CBD9E0;white-space:nowrap}
+.xg th:first-child{border-start-start-radius:11px}.xg th:last-child{border-start-end-radius:11px}
+.xg td{padding:5px 4px;border-bottom:1px solid #E8EEF2;font-size:15px;vertical-align:top}
+.xg tbody:last-child tr:last-child td{border-bottom:0}
+.xg .xg-i{width:42px;text-align:center}.xg .xg-a{width:118px}.xg .xg-b{width:158px}.xg .xg-w{width:200px}.xg .xg-m{width:180px}.xg .xg-t{width:44px;text-align:center}
+.xg td.xg-i{color:#8796A1;font-size:13px;padding-top:15px}
+.xg td input,.xg td select{width:100%;height:40px;min-height:0;border:1px solid transparent!important;border-radius:8px!important;background:transparent!important;font-size:15px;box-shadow:none!important;padding:0 9px}
+.xg td.xg-a input{font-weight:700;font-size:16px;text-align:right;direction:ltr;font-variant-numeric:tabular-nums}
+.xg td.xg-b .ss-in{font-weight:700;color:var(--primary)}
+.xg #xgb tr:hover td{background:#F8FBFC}.xg #xgb tr:focus-within td{background:#F1F7F9}
+.xg.xg #xgb td input,.xg.xg #xgb td select{border-color:#D9E2E8!important}
+.xg.xg #xgb td input:hover,.xg.xg #xgb td select:hover{border-color:#C5D3DB!important}
+.xg.xg #xgb td input:focus,.xg.xg #xgb td select:focus{border-color:var(--primary)!important;background:#fff!important;outline:2px solid rgba(22,74,91,.18);outline-offset:0}
+.xg td input[readonly]{color:var(--text-secondary)}
+.xg td>input::placeholder,.xg .ss-in::placeholder{color:transparent}
+.xg tr:focus-within td>input::placeholder,.xg tr:focus-within .ss-in::placeholder,.xg #xgb tr:first-child td>input::placeholder,.xg #xgb tr:first-child .ss-in::placeholder{color:#8C9AA4;font-weight:400}
+.xg .xg-pay .ss-in,.xg .xg-w .ss-in,.xg .xg-b .ss-in{padding-inline-end:26px!important;background:transparent url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' fill='none' stroke='%23687784' stroke-width='1.8'%3E%3Cpath d='M2 4l4 4 4-4'/%3E%3C/svg%3E") no-repeat left 9px center!important;text-overflow:ellipsis}
+.xg .xg-pay .ss-in{font-size:14px;color:#3b4b58}
+.xg-nop{padding:10px 9px 0;font-size:13px;color:var(--text-secondary)}
+.xg .ss-list,.xg .pick-box{font-weight:400}
+.xg-sub{display:flex;gap:6px;align-items:center;font-size:13px;padding:2px 9px 4px}
+.xg-sub[hidden],.xg-veh[hidden],.xg-pay[hidden],.xg-nop[hidden]{display:none}
+.xg #xgb .xg-sub input,.xg #xgb .xg-sub select,.xg #xgb .xg-veh select{height:32px;font-size:13px;border-color:#C9D6DF!important;background-color:#fff!important}
+.xg .xg-sub select{flex:0 0 74px;width:74px}.xg-sub input{flex:1;min-width:0}.xg-sub span{white-space:nowrap}.xg-veh{padding:2px 4px 4px}
+.xg-err{color:#B4232F;font-size:13px;font-weight:700}.xg-err:not(:empty){padding:0 9px 5px}
+.xg #xgb tr.bad td{background:#FEF4F5}.xg tr.bad td.xg-i{box-shadow:inset -4px 0 0 #D94355}
+.xg tr.done td{background:#FAFCFC;padding:10px 13px;overflow-wrap:anywhere;color:#3b4b58}.xg tr.done td.xg-a{font-weight:700}.xg tr.done td.xg-b{font-weight:700;color:var(--primary)}.xg tr.done td.xg-m{font-size:14px}
+.xg tr.done td.xg-i{color:#0F7A55;font-weight:700;padding:11px 0}.xg td.xg-t,.xg tr.done td.xg-t{padding:6px 2px}
+.xg td.xg-t .icon-btn{opacity:.45}.xg td.xg-t .icon-btn:hover,.xg td.xg-t .icon-btn:focus{opacity:1;color:#B4232F}
+.xg-foot{display:flex;gap:10px;margin-top:14px}.xg-foot #xgsave{min-width:190px}
 .xg-more summary{cursor:pointer;font-weight:700}.xg-more summary small{font-weight:400;color:var(--text-secondary)}.xg-more[open] summary{margin-bottom:12px}
-@media(max-width:700px){
-  .xg,.xg thead,.xg tbody{display:block}.xg tr{display:grid;grid-template-columns:30px minmax(0,2fr) minmax(0,3fr) 38px;border-bottom:3px solid #20124D}
-  .xg th.xg-w,.xg th:nth-child(4){display:none}.xg thead tr{grid-template-columns:30px minmax(0,2fr) minmax(0,3fr) 84px}
-  .xg td,.xg th,.xg .xg-i,.xg .xg-a,.xg .xg-b,.xg .xg-w,.xg .xg-t{width:auto}
-  .xg td.xg-i{grid-row:1/4}.xg td.xg-t{grid-row:1;grid-column:4}.xg td.xg-n,.xg td.xg-w{grid-column:2/5}
-  .xg td input,.xg td select{font-size:16px}.xg td>input::placeholder,.xg .ss-in::placeholder{color:#7b8794}.xg tr.done td.xg-w:empty{display:none}.xg td.xg-i{overflow-wrap:normal!important;padding:8px 0!important}
+@media(max-width:900px){
+  .xg-top{flex-wrap:wrap;gap:10px}.xg-ttl{flex:1 1 100%}.xg-top input[type=date]{flex:1;width:auto}.xg-sum{flex:1}
+  .xg,.xg tbody{display:block;border:0;background:none}.xg thead{display:none}
+  .xg tr{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr) 40px;gap:4px;border:1px solid #D3DEE5;border-radius:12px;background:#fff;padding:8px;margin-bottom:10px}
+  .xg #xgb tr:focus-within{border-color:var(--primary)}.xg tr.bad{border-color:#D94355}
+  .xg #xgb tr td,.xg tr.done td{width:auto!important;border:0;padding:0;background:none!important;box-shadow:none!important}
+  .xg td.xg-i{display:none}.xg tr.done td{padding:3px 6px}
+  .xg td.xg-n{grid-column:1/4}.xg td.xg-w{grid-column:1/4}.xg td.xg-m{grid-column:1/4}.xg td.xg-t{grid-row:1;grid-column:3}
+  .xg #xgb td input,.xg #xgb td select{font-size:16px;border-color:#D9E2E8!important}
+  .xg td>input::placeholder,.xg .ss-in::placeholder{color:#8C9AA4!important;font-weight:400}
+  .xg-nop{padding:4px 9px}.xg tr.done td.xg-n:empty,.xg tr.done td.xg-w:empty{display:none}.xg tr.done td.xg-m{color:var(--text-secondary);font-size:13px}
+  .xg-foot{position:sticky;bottom:0;background:#fff;padding:8px 0}.xg-foot #xgsave{flex:1}
 }
+@media(min-width:601px) and (max-width:900px){.xg td.xg-w{grid-column:1/2}.xg td.xg-m{grid-column:2/4}}

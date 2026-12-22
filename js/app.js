@@ -4061,7 +4061,7 @@ const fuelSup = () => +localStorage.fuelSup || (S.suppliers || []).find(x => /ش
 const isOilName = n => /زيت/.test(n || '');
 const oilSup = () => +localStorage.oilSup || (S.suppliers || []).find(x => /غيار\s*زيت/.test(x.name))?.id || 0;
 const onAccName = n => isFuelName(n) || isOilName(n);
-// جدول إدخال المصروفات بشكل شيت «مصروفات الشهر»: المبلغ | البند الرئيسي | إيضاح المصروف | بيد أو سيارة من؟
+// جدول إدخال المصروفات (فكرته من شيت «مصروفات الشهر»): المبلغ | البند | الإيضاح | بيد أو سيارة من؟ | اتدفع من (لكل سطر)
 // - «خصم» على عميل = خصم مسموح به على حساب العميل (مش فلوس خارجة من الخزنة)، زي صفحة التحصيل بالظبط
 // - جاز/زيت: على حساب المورد (fuel_logs) أو كاش، زي النموذج المفصّل
 // - اللي لسه متحفظش بيفضل على الجهاز (xgrid) لحد ما يتحفظ
@@ -4071,10 +4071,12 @@ async function expenseGrid(box, { items, vehicles, onSaved }) {
   const DK = 'xgrid:' + S.me.id, act = items.filter(i => i.active), vs = vehicles.filter(v => v.active);
   const staff = S.people.filter(p => p.active && ['driver', 'employee', 'rep', 'accountant', 'other'].includes(p.kind));
   const item = r => act.find(i => i.id === +r.i), iname = r => item(r)?.name || '', vname = id => vehicles.find(v => v.id === +id)?.name?.trim() || '';
-  const blank = () => ({ u: newUid(), a: '', i: '', n: '', w: '', v: '', c: null, acc: true, l: '', pr: '' });
+  const accOk = id => (S.accounts || []).some(a => a.active && a.id === +id);
+  let lastM = String(defAccount() || '');   // السطر الجديد بياخد آخر حساب اتختار
+  const blank = () => ({ u: newUid(), a: '', i: '', n: '', w: '', v: '', c: null, acc: true, l: '', pr: '', m: lastM });
   const used = r => !!(r.a || r.i || (r.n || '').trim() || r.w || r.l);
   let rows = [], date = today(), saved = [], usual = new Map(), tabKey = false, seq = 0;
-  try { const d = JSON.parse(localStorage[DK] || 'null'); if (d?.rows?.length) { rows = d.rows.map(r => ({ ...blank(), ...r, e: '' })); date = d.date || date; } } catch { /* مسودة تالفة */ }
+  try { const d = JSON.parse(localStorage[DK] || 'null'); if (d?.rows?.length) { rows = d.rows.map(r => ({ ...blank(), ...r, m: accOk(r.m) ? String(r.m) : lastM, e: '' })); lastM = rows[rows.length - 1].m; date = d.date || date; } } catch { /* مسودة تالفة */ }
   const pad = () => { while (rows.length < 10 || used(rows[rows.length - 1])) rows.push(blank()); };
   const persist = () => { const u = rows.filter(used); try { if (u.length) localStorage[DK] = JSON.stringify({ date, rows: u }); else localStorage.removeItem(DK); } catch { /* المساحة خلصت */ } };
   pad();
@@ -4087,11 +4089,11 @@ async function expenseGrid(box, { items, vehicles, onSaved }) {
   const itemOpts = `<option value=""></option>` + act.map(i => `<option value="${i.id}">${esc(i.name)}</option>`).join('');
   const whoOpts = `<option value=""></option><optgroup label="بيد">${staff.map(p => `<option value="p:${p.id}">${esc(p.name)}</option>`).join('')}</optgroup><optgroup label="سيارة">${vs.map(v => `<option value="v:${v.id}">🚚 ${esc(v.name.trim())}</option>`).join('')}</optgroup>`;
   const vehOpts = `<option value="">اختار العربية</option>` + vs.map(v => `<option value="${v.id}">${esc(v.name.trim())}</option>`).join('');
-  box.innerHTML = `<div class="page-section"><div class="row xg-top" style="align-items:flex-end"><div class="section-title" style="margin:0 0 10px;flex:1 1 200px">${ico('plus')} تسجيل المصروفات</div>
-      <div class="form-group" style="flex:0 1 170px"><label>التاريخ</label><input type="date" id="xgd" value="${date}"></div>
-      <div class="form-group" style="flex:0 1 240px"><label>اتدفع من</label><select id="xgm">${accountOptions()}</select></div></div>
-    <div class="xg-wrap"><table class="xg"><thead><tr><th class="xg-i"></th><th class="xg-a">المبلغ</th><th class="xg-b">البند الرئيسي</th><th>إيضاح المصروف</th><th class="xg-w">بيد أو سيارة من؟</th><th class="xg-t" id="xgt" title="إجمالي اليوم">0</th></tr></thead><tbody id="xgs"></tbody><tbody id="xgb"></tbody></table></div>
-    <div class="btn-row" style="margin-top:10px;align-items:center"><button class="btn btn-primary" id="xgsave">${ico('check')} حفظ</button><button class="btn btn-ghost" id="xgadd">${ico('plus')} سطور</button><span class="muted" id="xginfo" style="font-size:13px"></span></div></div>`;
+  const accOpts = accountOptions(0);
+  box.innerHTML = `<div class="page-section xg-card"><div class="xg-top"><div class="xg-ttl"><b>تسجيل المصروفات</b><small id="xginfo"></small></div>
+      <input type="date" id="xgd" value="${date}" aria-label="تاريخ المصروفات"><div class="xg-sum"><span>إجمالي اليوم</span><b class="num" id="xgt">0</b></div></div>
+    <table class="xg"><thead><tr><th class="xg-i">#</th><th class="xg-a">المبلغ</th><th class="xg-b">البند الرئيسي</th><th class="xg-n">إيضاح المصروف</th><th class="xg-w">بيد أو سيارة من؟</th><th class="xg-m">اتدفع من</th><th class="xg-t"></th></tr></thead><tbody id="xgs"></tbody><tbody id="xgb"></tbody></table>
+    <div class="xg-foot"><button class="btn btn-primary" id="xgsave">${ico('check')} حفظ المصروفات</button><button class="btn btn-ghost" id="xgadd">${ico('plus')} سطور زيادة</button></div></div>`;
   const body = $('#xgb', box);
 
   // ---- السطر ----
@@ -4101,9 +4103,10 @@ async function expenseGrid(box, { items, vehicles, onSaved }) {
     const x = $('.xg-sub', tr); x.hidden = !(f || d);
     const key = f ? 'f' + (r.acc ? 1 : 0) + (isFuel(r) ? 'l' : '') : d ? 'd' : '';
     if (x.dataset.k !== key) { x.dataset.k = key;
-      x.innerHTML = f ? `<select data-f="acc"><option value="1">على ${isFuel(r) ? 'حساب البنزينة' : 'حساب غيار الزيت'}</option><option value="">اتدفع كاش</option></select>${byLiter(r) ? `<input data-f="l" type="number" min="0" step="0.01" inputmode="decimal" placeholder="عدد اللترات"><input data-f="pr" type="number" min="0" step="0.01" inputmode="decimal" placeholder="سعر اللتر">` : ''}` : d ? '<span></span>' : '';
+      x.innerHTML = f ? `<select data-f="acc"><option value="1">آجل</option><option value="">كاش</option></select>${byLiter(r) ? `<input data-f="l" type="number" min="0" step="0.01" inputmode="decimal" placeholder="كام" aria-label="عدد اللترات"><span>لتر ×</span><input data-f="pr" type="number" min="0" step="0.01" inputmode="decimal" placeholder="السعر" aria-label="سعر اللتر"><span>ج</span>` : ''}` : d ? '<span></span>' : '';
       if (f) { $('[data-f=acc]', x).value = r.acc ? '1' : ''; if (byLiter(r)) { $('[data-f=l]', x).value = r.l; $('[data-f=pr]', x).value = r.pr; } } }
     if (d) $('span', x).innerHTML = r.c ? `<b class="text-success">✓ هينزل من حساب ${esc(cname(r.c))}</b>` : r.e ? '' : r.n ? '<b class="text-danger">اختار العميل من القايمة</b>' : '<span class="muted">اكتب اسم العميل واختاره</span>';
+    const pay = !(d || onAcc(r)); $('.xg-pay', tr).hidden = !pay; const np = $('.xg-nop', tr); np.hidden = pay; np.textContent = d ? 'خصم، من غير فلوس' : 'على ' + (isFuel(r) ? 'حساب البنزينة' : 'حساب غيار الزيت');
     const vx = $('.xg-veh', tr); vx.hidden = !nv; $('select', vx).value = r.v || '';
     $('.xg-err', tr).textContent = r.e || ''; tr.classList.toggle('bad', !!r.e);
   };
@@ -4111,29 +4114,30 @@ async function expenseGrid(box, { items, vehicles, onSaved }) {
     const tr = document.createElement('tr'); tr._r = r;
     tr.innerHTML = `<td class="xg-i"></td><td class="xg-a"><input data-f="a" type="number" min="0" step="0.01" inputmode="decimal" placeholder="المبلغ" aria-label="المبلغ"></td><td class="xg-b"><select data-search data-f="i" aria-label="البند الرئيسي">${itemOpts}</select></td>
       <td class="xg-n"><input data-f="n" autocomplete="off" placeholder="إيضاح المصروف" aria-label="إيضاح المصروف"><div class="xg-sub" hidden></div><div class="xg-err"></div></td>
-      <td class="xg-w"><select data-search data-f="w" aria-label="بيد أو سيارة من">${whoOpts}</select><div class="xg-veh" hidden><select data-f="v" aria-label="العربية">${vehOpts}</select></div></td><td class="xg-t"><button class="icon-btn" data-rm title="امسح السطر" tabindex="-1">×</button></td>`;
-    $('[data-f=a]', tr).value = r.a; $('[data-f=i]', tr).value = r.i; $('[data-f=n]', tr).value = r.n; $('[data-f=w]', tr).value = r.w;
+      <td class="xg-w"><select data-search data-f="w" aria-label="بيد أو سيارة من">${whoOpts}</select><div class="xg-veh" hidden><select data-f="v" aria-label="العربية">${vehOpts}</select></div></td><td class="xg-m"><div class="xg-pay"><select data-search data-f="m" aria-label="اتدفع من">${accOpts}</select></div><div class="xg-nop" hidden></div></td><td class="xg-t"><button class="icon-btn" data-rm title="امسح السطر" tabindex="-1">×</button></td>`;
+    $('[data-f=a]', tr).value = r.a; $('[data-f=i]', tr).value = r.i; $('[data-f=n]', tr).value = r.n; $('[data-f=w]', tr).value = r.w; $('[data-f=m]', tr).value = r.m;
     picker($('[data-f=n]', tr), { items: () => isDisc(r) ? S.customers.filter(c => c.active && !c.person_id) : [], text: c => c.name + ' ' + (c.phone || ''), label: c => c.name, sub: c => esc(c.phone || ''),
       onPick: c => { r.c = c.id; r.n = c.name; r.e = ''; $('[data-f=n]', tr).value = c.name; subs(r, tr); after(); step($('[data-f=n]', tr), 1); } });
-    [['i', 'البند الرئيسي'], ['w', 'بيد أو سيارة من؟']].forEach(([f, t]) => { const x = $(`[data-f=${f}]`, tr); enhanceSelect(x); inOf(x).placeholder = t; });
+    [['i', 'البند الرئيسي'], ['w', 'بيد أو سيارة من؟'], ['m', 'اتدفع من']].forEach(([f, t]) => { const x = $(`[data-f=${f}]`, tr); enhanceSelect(x); inOf(x).placeholder = t; });
     subs(r, tr); return tr;
   };
   const draw = () => { body.replaceChildren(...rows.map(mk)); number(); };
-  const number = () => { [...body.children].forEach((tr, i) => $('.xg-i', tr).textContent = saved.length + i + 1); };
+  const number = () => { [...body.children].forEach((tr, i) => $('.xg-i', tr).textContent = i + 1); };
   const total = () => { const n = rows.filter(used), t = saved.reduce((s, x) => s + x.a, 0) + n.reduce((s, r) => s + amt(r), 0);
-    $('#xgt', box).textContent = fmt(t); $('#xginfo', box).textContent = n.length ? `${n.length} سطر لسه متحفظش` : saved.length ? `${saved.length} سطر محفوظ` : ''; };
+    $('#xgt', box).textContent = fmt(t); $('#xginfo', box).textContent = [saved.length && `${saved.length} محفوظ`, n.length && `${n.length} لسه متحفظش`].filter(Boolean).join(' · ') || 'مفيش مصروفات في اليوم ده لسه'; };
   const after = () => { const n0 = rows.length; pad(); if (rows.length > n0) { body.append(...rows.slice(n0).map(mk)); number(); } persist(); total(); };
 
   // ---- التنقل: Enter للخانة اللي بعدها، وآخر السطر ينزل ----
-  const cells = tr => $$('input,select', tr).filter(x => !x.readOnly && !x.disabled && !x.classList.contains('ss-hidden') && x.offsetParent);
+  const cells = tr => $$('input,select', tr).filter(x => !x.readOnly && !x.disabled && !x.classList.contains('ss-hidden') && !x.closest('.xg-pay') && x.offsetParent);   // «اتدفع من» متعبية لوحدها، فـ Enter بيعديها
   const step = (x, d) => { const all = [...body.children].flatMap(cells), i = all.indexOf(x), t = all[i + d]; if (i >= 0 && t) { t.focus(); t.select?.(); } };
+  const nextRow = x => $('[data-f=a]', x.closest('tr').nextElementSibling || x.closest('tr'))?.focus();
   const inOf = sel => sel._ss ? $('.ss-in', sel.parentElement) : sel;
   body.addEventListener('keydown', e => { tabKey = e.key === 'Tab';
     if (e.key !== 'Enter' || !e.target.matches('.xg-w .ss-in') || e.target.value.trim()) return;   // الخانة دي اختيارية: Enter وهي فاضية ينزل على طول
     const r = e.target.closest('tr')._r; if (r.w) return; e.preventDefault(); e.stopPropagation(); step(e.target, 1); }, true);
   body.addEventListener('keydown', e => {
     if (e.defaultPrevented || e.ctrlKey || e.altKey) return; const t = e.target;
-    if (e.key === 'Enter') { e.preventDefault(); return step(t, 1); }
+    if (e.key === 'Enter') { e.preventDefault(); return t.closest('.xg-pay') ? nextRow(t) : step(t, 1); }
     if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && t.matches('input:not(.ss-in)')) { e.preventDefault(); const trs = [...body.children], n = trs[trs.indexOf(t.closest('tr')) + (e.key === 'ArrowDown' ? 1 : -1)], o = n && $(`[data-f=${t.dataset.f}]`, n); o?.focus(); o?.select?.(); }
   });
   body.addEventListener('input', e => { const f = e.target.dataset.f, tr = e.target.closest('tr'), r = tr?._r; if (!r || !f || e.target.tagName === 'SELECT') return;
@@ -4145,7 +4149,8 @@ async function expenseGrid(box, { items, vehicles, onSaved }) {
     if (f === 'acc') r.acc = !!v; else r[f] = v;
     if (f === 'i') { if (!isDisc(r)) r.c = null; else matchCust(r); if (isFuel(r) && !r.pr) r.pr = localStorage.fuelPrice || ''; if (!r.v && person(r)) r.v = usual.get(person(r)) || ''; }
     if (f === 'w' && person(r)) r.v = usual.get(person(r)) || '';
-    subs(r, tr); after();
+    if (f === 'm') { lastM = v; rows.slice(rows.indexOf(r) + 1).filter(x => !used(x)).forEach(x => { x.m = v; const t2 = [...body.children].find(t => t._r === x); if (t2) $('[data-f=m]', t2).value = v; }); }
+    subs(r, tr); after(); if (f === 'm' && !tabKey) nextRow(e.target);
     if (!tabKey && (f === 'i' || f === 'w')) step(inOf(e.target), f === 'w' && r.v && !$('.xg-veh', tr).hidden ? 2 : 1); });   // العربية المعتادة اتحطت: انزل على طول
   body.addEventListener('click', e => { if (!e.target.closest('[data-rm]')) return; const tr = e.target.closest('tr'); rows.splice(rows.indexOf(tr._r), 1); tr.remove(); after(); number(); });
 
@@ -4171,15 +4176,15 @@ async function expenseGrid(box, { items, vehicles, onSaved }) {
   // ---- المحفوظ في اليوم ده ----
   const loadDay = async () => {
     const my = ++seq, d = date; saved = []; $('#xgs', box).innerHTML = ''; total();
-    const [xs, ds, fs] = await Promise.all([qSoft(sb.from('expenses').select('id,item_id,amount,notes,person_id,vehicle_id').eq('status', 'posted').eq('exp_date', d).order('id')),
+    const [xs, ds, fs] = await Promise.all([qSoft(sb.from('expenses').select('id,item_id,amount,notes,person_id,vehicle_id,account_id,supplier_id').eq('status', 'posted').eq('exp_date', d).order('id')),
       qSoft(sb.from('customer_payments').select('id,customer_id,amount,notes').eq('status', 'posted').eq('kind', 'discount').eq('pay_date', d).order('id')),
       qSoft(sb.from('fuel_logs').select('id,item_id,amount,notes,person_id,vehicle_id,supplier_id').eq('status', 'open').eq('log_date', d).order('id'))]);
     await ensureCustomers(ds.map(x => x.customer_id)); if (my !== seq || !box.isConnected) return;
     const it = id => items.find(i => i.id === id)?.name || '', who = x => [pname(x.person_id), vname(x.vehicle_id) && '🚚 ' + vname(x.vehicle_id)].filter(Boolean).join(' · ');
     const dn = x => { const c = cname(x.customer_id) || '', t = (x.notes || '').trim(); return t && !normAr(t).startsWith(normAr(c)) ? `${c} (${t})` : t || c; };
-    saved = [...xs.map(x => ({ k: 'expense', id: x.id, a: +x.amount, b: it(x.item_id), n: x.notes, w: who(x) })), ...ds.map(x => ({ k: 'customer', id: x.id, a: +x.amount, b: 'خصم', n: dn(x), w: '' })),
-      ...fs.map(x => ({ k: 'fuel', id: x.id, a: +x.amount, b: it(x.item_id), n: [x.notes, 'على حساب ' + (byId(S.suppliers || [], x.supplier_id)?.name || '')].filter(Boolean).join(' · '), w: who(x) }))];
-    $('#xgs', box).innerHTML = saved.map((x, i) => `<tr class="done"><td class="xg-i">${i + 1}</td><td class="xg-a">${fmt(x.a)}</td><td class="xg-b">${esc(x.b)}</td><td class="xg-n">${esc(x.n || '')}</td><td class="xg-w">${esc(x.w)}</td><td class="xg-t"><button class="icon-btn" data-sx="${i}" title="إلغاء">×</button></td></tr>`).join('');
+    saved = [...xs.map(x => ({ k: 'expense', id: x.id, a: +x.amount, b: it(x.item_id), n: x.notes, w: who(x), m: accName(x.account_id) || (x.supplier_id ? 'آجل على ' + (byId(S.suppliers || [], x.supplier_id)?.name || '') : '') })), ...ds.map(x => ({ k: 'customer', id: x.id, a: +x.amount, b: 'خصم', n: dn(x), w: '', m: 'خصم، من غير فلوس' })),
+      ...fs.map(x => ({ k: 'fuel', id: x.id, a: +x.amount, b: it(x.item_id), n: x.notes, w: who(x), m: 'آجل على ' + (byId(S.suppliers || [], x.supplier_id)?.name || '') }))];
+    $('#xgs', box).innerHTML = saved.map((x, i) => `<tr class="done"><td class="xg-i" title="محفوظ">✓</td><td class="xg-a">${fmt(x.a)}</td><td class="xg-b">${esc(x.b)}</td><td class="xg-n">${esc(x.n || '')}</td><td class="xg-w">${esc(x.w)}</td><td class="xg-m">${esc(x.m)}</td><td class="xg-t"><button class="icon-btn" data-sx="${i}" title="إلغاء">×</button></td></tr>`).join('');
     number(); total();
   };
   $('#xgs', box).onclick = async e => { const b = e.target.closest('[data-sx]'); if (!b) return; const x = saved[+b.dataset.sx];
@@ -4191,11 +4196,12 @@ async function expenseGrid(box, { items, vehicles, onSaved }) {
   // ---- الحفظ ----
   const check = r => {
     if (!r.i) return r.e?.startsWith('البند') ? r.e : 'اختار البند';
-    if (byLiter(r) && !(numAr(r.l) > 0 && numAr(r.pr) > 0)) return 'اكتب عدد اللترات وسعر اللتر، أو خليها «اتدفع كاش»';
+    if (byLiter(r) && !(numAr(r.l) > 0 && numAr(r.pr) > 0)) return 'اكتب عدد اللترات وسعر اللتر، أو خليها «كاش»';
     if (!(amt(r) > 0)) return 'اكتب المبلغ';
     if (isDisc(r) && !r.c) return 'الخصم لازم يتسجل على عميل: اختار الاسم من القايمة';
+    if (!isDisc(r) && !onAcc(r) && !accOk(r.m)) return 'اختار اتدفع من أنهي حساب';
     if (needV(r) && !veh(r)) return 'البند ده لازم يتسجل على عربية';
-    if (onAcc(r) && !supOf(r)) return `اختار ${isFuel(r) ? 'البنزينة' : 'مورد الزيت'} مرة واحدة من «مصروف مفصّل» تحت، أو خليها «اتدفع كاش»`;
+    if (onAcc(r) && !supOf(r)) return `اختار ${isFuel(r) ? 'البنزينة' : 'مورد الزيت'} مرة واحدة من «مصروف مفصّل» تحت، أو خليها «كاش»`;
     return '';
   };
   // دفعة واحدة لكل جدول (كلها أو ولا سطر)؛ لو النت قطع كل سطر بيتحفظ على الجهاز بنفس رقمه المميز فمبيتسجلش مرتين
@@ -4212,11 +4218,11 @@ async function expenseGrid(box, { items, vehicles, onSaved }) {
     const rs = rows.filter(used); if (!rs.length) return toast('اكتب المصروفات الأول', 'err');
     rs.forEach(r => { r.e = check(r); }); const bad = rs.filter(r => r.e);
     if (bad.length) { [...body.children].forEach(tr => subs(tr._r, tr)); const tr = [...body.children].find(t => t._r === bad[0]); tr.scrollIntoView({ block: 'center' }); return toast(`${bad.length} سطر ناقص. مفيش حاجة اتحفظت لسه`, 'err'); }
-    const d = date, acc = +$('#xgm', box).value || null, note = r => (r.n || '').trim() || null;
+    const d = date, note = r => (r.n || '').trim() || null;
     const disc = rs.filter(isDisc), fuel = rs.filter(onAcc), exp = rs.filter(r => !isDisc(r) && !onAcc(r)); box.inert = true;
     let ok = [];
     try {
-      ok = ok.concat(await send('expenses', exp, r => ({ exp_date: d, item_id: +r.i, amount: amt(r), vehicle_id: veh(r), person_id: person(r), account_id: acc, notes: note(r), client_uid: r.u })));
+      ok = ok.concat(await send('expenses', exp, r => ({ exp_date: d, item_id: +r.i, amount: amt(r), vehicle_id: veh(r), person_id: person(r), account_id: +r.m, notes: note(r), client_uid: r.u })));
       ok = ok.concat(await send('customer_payments', disc, r => ({ customer_id: r.c, amount: amt(r), kind: 'discount', collector_id: person(r), pay_date: d, notes: note(r), account_id: null, client_uid: r.u })));
       ok = ok.concat(await send('fuel_logs', fuel, r => ({ log_date: d, supplier_id: supOf(r), vehicle_id: veh(r), item_id: +r.i, person_id: person(r), liters: isFuel(r) ? numAr(r.l) : 1, price: isFuel(r) ? numAr(r.pr) : amt(r), notes: note(r) })));
     } finally { box.inert = false;
