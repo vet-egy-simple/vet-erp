@@ -380,7 +380,9 @@ input[type=checkbox]{width:18px;height:18px;accent-color:var(--primary)}
 .pdfbox .i2-sp{flex:1}
 .pdfbox .i2-f{margin-top:36px;padding-top:10px;border-top:2px solid #164A5B;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
 .pdfbox .i2-acc{font-size:1.05em}.i2-cm{font-size:.9em;color:#333}
-.pdfwrap{position:fixed;left:-10000px;top:0}
+.pdfwrap{position:fixed;left:-10000px;top:0;-webkit-text-size-adjust:100%;text-size-adjust:100%}
+.pdfbox .i2-cont{display:flex;justify-content:space-between;gap:12px;padding-bottom:8px;border-bottom:3px solid #164A5B;margin-bottom:14px;color:#164A5B}
+.pdfbox .i2-more{margin-top:10px;text-align:center;color:#555;font-size:.9em}
 .pdfbox{width:794px;background:#fff;direction:rtl}
 .pdfbox .inv2{font-size:16px;padding:15mm 14mm;box-sizing:border-box;width:794px;page-break-inside:auto;break-inside:auto}
 
