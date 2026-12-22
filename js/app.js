@@ -712,7 +712,7 @@ async function undoOps() {
     run(sb.from('invoice_edits').select('*').gte('created_at', t0).order('id', { ascending: false }).limit(1000))]);
   // آخر تعديل بس لكل مستند هو اللي ينفع نرجع فيه؛ والحفظة الواحدة ممكن تبقى سطرين (الأصناف + بيانات الفاتورة) بنفس الوقت
   const last = new Map();
-  ed.forEach(e => { const k = e.kind + ':' + e.doc_id, g = last.get(k); if (!g) last.set(k, { ...e, o: { ...e.old_data }, n: { ...e.new_data } }); else if (g.created_at === e.created_at) { Object.assign(g.o, e.old_data); Object.assign(g.n, e.new_data); } });
+  ed.forEach(e => { const k = e.kind + ':' + e.doc_id, g = last.get(k); if (!g) last.set(k, { ...e, o: { ...e.old_data }, n: { ...e.new_data } }); else if (g.created_at === e.created_at) { Object.assign(g.o, e.old_data); Object.assign(g.n, e.new_data); g.old_total = e.old_total; } });
   const eds = [...last.values()].filter(e => e.created_by === me && !(e.reason || '').startsWith('تراجع عن') && (!['sale', 'purchase'].includes(e.kind) || e.o.lines?.length));
   const ids = k => eds.filter(e => e.kind === k).map(e => e.doc_id), docs = (t, k) => ids(k).length ? run(sb.from(t).select('*').in('id', ids(k))) : [];
   const [dS, dP, dC, dU, dX, pl] = await Promise.all([docs('invoices', 'sale'), docs('purchases', 'purchase'), docs('customer_payments', 'customer'), docs('supplier_payments', 'supplier'), docs('expenses', 'expense'),
