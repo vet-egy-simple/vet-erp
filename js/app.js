@@ -765,6 +765,9 @@ function showShortcuts() {
 }
 
 // ---------- مكونات مشتركة ----------
+// إجمالي كمية الصنف في كل سطوره (نفس الصنف ممكن ييجي في أكتر من سطر بأسعار مختلفة)
+const qtyIn = (lines, pid) => lines.reduce((a, l) => a + (l.product_id === pid ? Number(l.qty) || 0 : 0), 0);
+const dupBtn = i => `<button type="button" class="btn btn-ghost btn-sm dup-l" data-dup="${i}" title="ضيف نفس الصنف في سطر تاني بسعر مختلف">+ سعر تاني</button>`;
 const custLabel = c => c.name + (c.phone ? ' | ' + c.phone : '');
 const customerOptions = () => S.customers.filter(c => c.active && !c.person_id).map(c => `<option value="${esc(custLabel(c))}">`).join('');
 const findCustomer = v => { v = (v || '').trim(); const C = S.customers.filter(c => !c.person_id); return C.find(c => custLabel(c) === v) || C.find(c => c.name === v) || C.find(c => c.phone && c.phone === v); };
@@ -1150,8 +1153,8 @@ SCREENS.invoice = async (el) => {
     $('#pl').innerHTML = shown.length ? shown.slice(0, 150).map((p, i) => {
       const s = S.stock.get(p.id), a = s?.available ?? 0, [st] = stockState(s);
       const cls = { out: 'st-out', low: 'st-low' }[st] || 'st-ok';
-      const inC = cart.find(l => l.product_id === p.id);
-      return `<div class="res ${i === hl ? 'hl' : ''} ${a <= 0 ? 'out' : ''} ${inC ? 'inc' : ''}" data-id="${p.id}"><div><div class="nm">${esc(p.name)}${inC ? ` <span class="status-badge st-info">في الفاتورة ${fmt(inC.qty)}</span>` : ''}</div><div class="co">${esc(p.company || p.kind)}</div></div>
+      const inL = cart.filter(l => l.product_id === p.id), inC = inL.length ? { qty: qtyIn(inL, p.id) } : null;
+      return `<div class="res ${i === hl ? 'hl' : ''} ${a <= 0 ? 'out' : ''} ${inC ? 'inc' : ''}" data-id="${p.id}"><div><div class="nm">${esc(p.name)}${inC ? ` <span class="status-badge st-info">في الفاتورة ${fmt(inC.qty)}${inL.length > 1 ? ` (${inL.length} سطور)` : ''}</span>` : ''}</div><div class="co">${esc(p.company || p.kind)}</div></div>
         <div class="pr">${money(p.sale_price)}</div><div class="av"><span class="status-badge ${cls}">${fmt(a)}</span></div>
         ${p.id === qid ? `<div class="qbox"><label>العدد</label><input type="number" min="1" step="1" id="qn" value="${inC ? inC.qty : ''}" placeholder="اكتب العدد" inputmode="numeric"><button class="btn btn-primary btn-sm" id="qok">${inC ? 'تعديل' : 'إضافة'} <span class="kbd">Enter</span></button><button class="btn btn-ghost btn-sm" id="qx">إلغاء <span class="kbd">Esc</span></button></div>` : ''}</div>`;
     }).join('') : empty('مفيش أصناف بالاسم ده', 'جرب كلمة تانية', 'search');
@@ -1159,8 +1162,8 @@ SCREENS.invoice = async (el) => {
   const draw = () => {
     $('#cnt').textContent = cart.length ? `(${cart.length})` : '';
     $('#cart').innerHTML = cart.length ? table('<th>م</th><th>الصنف</th><th>الكمية</th><th>السعر</th><th class="n">الإجمالي</th><th></th>', cart.map((l, i) => {
-      const p = prod(l.product_id), a = S.stock.get(l.product_id)?.available ?? 0, over = l.qty > a;
-      return `<tr class="${i === sel ? 'sel' : ''}" data-row="${i}"><td class="idx">${i + 1}</td><td>${esc(p.name)}<br><small class="muted num">مخزونك: <b class="${over ? 'text-danger' : ''}">${fmt(a)}</b>${!pm && Number(l.price) !== Number(p.sale_price) ? ` · سعر الحسابات ${money(p.sale_price)}` : ''}</small>${pm ? spWarn(SP?.get(l.product_id)?.miss) : ''}</td>
+      const p = prod(l.product_id), a = S.stock.get(l.product_id)?.available ?? 0, over = qtyIn(cart, l.product_id) > a;
+      return `<tr class="${i === sel ? 'sel' : ''}" data-row="${i}"><td class="idx">${i + 1}</td><td>${esc(p.name)}<br><small class="muted num">مخزونك: <b class="${over ? 'text-danger' : ''}">${fmt(a)}</b>${!pm && Number(l.price) !== Number(p.sale_price) ? ` · سعر الحسابات ${money(p.sale_price)}` : ''}</small>${pm ? spWarn(SP?.get(l.product_id)?.miss) : ''}${!pm || isBird(p) ? dupBtn(i) : ''}</td>
         <td style="width:80px"><input type="number" min="1" step="1" value="${l.qty}" data-i="${i}" class="${over ? 'changed' : ''}"></td>
         <td style="width:95px"><input type="number" min="0" step="0.01" value="${l.price}" data-pi="${i}" class="${!(l.price > 0) ? 'changed' : ''}" ${pm ? `readonly title="${PMSHORT[pm]}: السعر بيتحسب أوتوماتيك"` : 'title="السعر جاي من سعر البيع في الحسابات، وتقدر تعدّله للفاتورة دي"'}></td>
         <td class="n">${money(l.qty * l.price)}</td><td style="width:40px"><button class="icon-btn" data-del="${i}" title="حذف">${ico('x')}</button></td></tr>`;
@@ -1198,7 +1201,10 @@ SCREENS.invoice = async (el) => {
     if (e.key === 'Enter' && shown[hl]) { e.preventDefault(); openQty(shown[hl].id); }
   };
   // دوسة على الصنف (أو Enter) بتفتح جنبه خانة العدد: اكتب العدد واضغط Enter يتضاف
-  const openQty = id => { qid = id; const i = shown.findIndex(p => p.id === id); if (i >= 0) hl = i; list();
+  const openQty = id => {
+    // الصنف في أكتر من سطر بأسعار مختلفة: الكمية تتعدل من سطرها في الفاتورة
+    if (cart.filter(l => l.product_id === id).length > 1) { const k = cart.findIndex(l => l.product_id === id); qid = null; sel = k; draw(); list(); toast(`${prod(id).name} في أكتر من سطر، عدّل كمية السطر اللي عاوزه من الفاتورة`, 'warn'); $(`#cart input[data-i="${k}"]`)?.select(); return; }
+    qid = id; const i = shown.findIndex(p => p.id === id); if (i >= 0) hl = i; list();
     const n = $('#qn'); if (!n) return; n.closest('.res').scrollIntoView({ block: 'nearest' }); n.focus(); n.select(); };
   const closeQty = () => { qid = null; list(); ps.focus(); ps.select(); };
   const okQty = () => { const p = prod(qid), v = Math.floor(Number($('#qn')?.value)); if (!p) return closeQty();
@@ -1215,7 +1221,8 @@ SCREENS.invoice = async (el) => {
     const k = i ?? pi, td = e.target.closest('tr')?.querySelector('td.n'); if (k != null && td) td.textContent = money(cart[k].qty * cart[k].price); };
   $('#cart').onchange = () => setTimeout(draw);
   $('#cart').onclick = async e => {
-    const d = e.target.closest('[data-del]'); if (d) { cart.splice(+d.dataset.del, 1); sel = -1; draw(); return; }
+    const d = e.target.closest('[data-del]'); if (d) { cart.splice(+d.dataset.del, 1); sel = -1; draw(); list(); return; }
+    const du = e.target.closest('[data-dup]'); if (du) { const k = +du.dataset.dup; cart.splice(k + 1, 0, { product_id: cart[k].product_id, qty: 1, price: cart[k].price }); sel = k + 1; draw(); list(); $(`#cart input[data-i="${k + 1}"]`)?.select(); return; }
     const tr = e.target.closest('tr[data-row]'); if (tr) { sel = +tr.dataset.row; $$('#cart tr').forEach(r => r.classList.toggle('sel', r === tr)); }
   };
   $('#disc').oninput = totals; $('#notes').oninput = persist;
@@ -1236,7 +1243,7 @@ SCREENS.invoice = async (el) => {
     if (cart.some(l => !(l.qty > 0))) return toast('في صنف كميته صفر أو غلط', 'err');
     const noPrice = cart.filter(l => !(l.price > 0));
     if (noPrice.length) return toast(`اكتب سعر: ${noPrice.map(l => prod(l.product_id).name).join('، ')}`, 'err');
-    const over = cart.filter(l => l.qty > (S.stock.get(l.product_id)?.available ?? 0));
+    const over = cart.filter((l, i) => cart.findIndex(x => x.product_id === l.product_id) === i && qtyIn(cart, l.product_id) > (S.stock.get(l.product_id)?.available ?? 0));
     if (over.length && !(await ask('الكمية أكبر من المتاح', `في ${over.length} صنف الكمية المطلوبة أكبر من المتاح في المخزون: ${over.map(l => esc(prod(l.product_id).name)).join('، ')}. تكمل برضه؟`, { ok: 'كمل' }))) return;
     const miss = pm ? cart.filter(l => !isBird(prod(l.product_id)) && SP?.get(l.product_id)?.miss) : [];
     if (miss.length && !(await ask('أصناف ناقصها سعر', `${miss.map(l => esc(prod(l.product_id).name) + ' (ناقص ' + esc(SP.get(l.product_id).miss) + ')').join('، ')}<br>كلّم عبدالفتاح الأول. تحفظ برضه بسعر البيع العادي للأصناف دي؟`, { ok: 'احفظ برضه' }))) return;
@@ -1306,38 +1313,89 @@ SCREENS.history = async (el) => {
   run();
 };
 
-// ---------- تعديل فاتورة بيع معتمدة (سعر/كمية/صنف/خصم) بسبب ----------
+// اختيار العميل: عملاء + موردين (بيتربطوا كعميل) + موظفين وسواقين (على حساب السلف). في اعتماد الفواتير وتعديلها
+const PARTY_PICK = { items: () => [...S.customers.filter(c => c.active && !c.person_id), ...(S.suppliers || []).filter(x => x.active && !S.customers.some(c => c.supplier_id === x.id)).map(x => ({ ...x, _s: true })),
+      ...(S.people || []).filter(x => x.active && (x.kind !== 'partner' || isMgr())).map(x => ({ ...x, _p: true }))],
+    text: c => c.name + ' ' + (c._p ? '' : (c.phone || '') + ' ' + (c.address || '')), label: c => c.name, sub: c => (c._s ? '<b>مورد</b> · البيع ينزل من حسابه' : c._p ? `<b>${esc(KIND_AR[c.kind] || 'موظف')}</b> · على حساب السلف بتاعه` : (c.supplier_id ? '<b>عميل ومورد</b> · ' : '')) + esc(c._p ? '' : [c.phone, c.address].filter(Boolean).join(' · ')), };
+async function partyCustomer(c) {
+  if (c._s) { try { return await asCustomer(byId(S.suppliers, c.id)); } catch (e) { toast('مقدرتش أربط المورد كعميل: ' + (e.message || ''), 'err'); return null; } }
+  if (c._p) { try { return await personAsCustomer(byId(S.people, c.id)); } catch (e) { toast('مقدرتش أعمل حساب عميل للموظف: ' + (e.message || ''), 'err'); return null; } }
+  return c;
+}
+
+// ---------- تعديل فاتورة بيع معتمدة (كل البيانات: عميل/مندوب/تاريخ/أصناف/أسعار/خصم/مدفوع/ملاحظات) بسبب ----------
 async function editSaleInvoice(id, after) {
   const [x] = await fetchInvoices([id]); if (!x) return;
-  if (x.inv.status !== 'approved') return toast('التعديل ده للفواتير المعتمدة؛ المستنية بتتعدل من اعتماد الفواتير', 'warn');
-  const L = x.lines.map(l => ({ product_id: l.product_id, qty: +l.qty, price: +l.price })), oldT = linesTotal(L) - Number(x.inv.discount || 0);
-  const log = await q(sb.from('invoice_edits').select('*').eq('kind', 'sale').eq('doc_id', id).order('id', { ascending: false }));
-  modal({ wide: true, title: `تعديل فاتورة ${x.inv.invoice_no ? 'رقم ' + x.inv.invoice_no : '#' + id} · ${esc(icname(x.inv))}`,
-    body: `<div class="alert alert-info">عدّل السعر أو الكمية أو شيل/ضيف صنف. المخزون ومديونية العميل بيتظبطوا لوحدهم بالفرق، والقديم بيفضل في السجل.</div>
-      <div class="search-box" style="margin-bottom:8px">${ico('search')}<input id="xep" placeholder="ضيف صنف: اكتب جزء من الاسم" style="padding-inline-start:40px"></div>
+  const inv = x.inv;
+  if (inv.status !== 'approved') return toast('التعديل ده للفواتير المعتمدة؛ المستنية بتتعدل من اعتماد الفواتير', 'warn');
+  const L = x.lines.map(l => ({ product_id: l.product_id, qty: +l.qty, price: +l.price })), oldT = linesTotal(L) - Number(inv.discount || 0);
+  const [log, pays] = await Promise.all([q(sb.from('invoice_edits').select('*').eq('kind', 'sale').eq('doc_id', id).order('id', { ascending: false })),
+    q(sb.from('customer_payments').select('id,amount,account_id,kind,party_xfer_id').eq('invoice_id', id).eq('status', 'posted').order('id'))]);
+  // المدفوع اللي بيتعدل من هنا: الدفع العادي بس (الخصومات والتحويل بين طرفين بيفضلوا زي ما هم)
+  const own = pays.filter(p => p.kind === 'payment' && !p.party_xfer_id), paid0 = own.reduce((a, p) => a + +p.amount, 0), other = x.paid - paid0, acc0 = own[own.length - 1]?.account_id || defAccount() || '';
+  const H = { customer_id: inv.customer_id, price_mode: inv.price_mode || '' }; let SP = H.price_mode ? await spMap(H.price_mode).catch(() => null) : null;
+  const cName = c => !c ? '' : c.person_id ? c.name : custLabel(c), bird = p => ['طيور', 'كتاكيت'].includes(p?.kind);
+  const priceOf = p => H.price_mode && !bird(p) && SP?.get(p.id) ? SP.get(p.id).price : Number(p?.sale_price || 0);
+  const chg = r => { const o = r.old_data || {}, n = r.new_data || {}, out = [];
+    [['customer', 'العميل'], ['driver', 'المندوب'], ['biz_date', 'التاريخ'], ['notes', 'ملاحظات']].forEach(([k, t]) => { if (k in n && (o[k] || '') !== (n[k] || '')) out.push(`${t}: ${esc(o[k] || '—')} ← ${esc(n[k] || '—')}`); });
+    if ('paid' in n && +o.paid !== +n.paid) out.push(`المدفوع: ${money(o.paid)} ← ${money(n.paid)}`);
+    return out.map(t => `<div class="muted">${t}</div>`).join(''); };
+  modal({ wide: true, title: `تعديل فاتورة ${inv.invoice_no ? 'رقم ' + inv.invoice_no : '#' + id} · ${esc(icname(inv))}`,
+    body: `<div class="alert alert-info">عدّل أي حاجة في الفاتورة. المخزون ومديونية العميل بيتظبطوا لوحدهم بالفرق، والقديم بيفضل في السجل.</div>
+      <div class="row"><div class="form-group" style="flex:2 1 220px"><label>العميل</label><input id="xec" autocomplete="off" value="${esc(cName(byId(S.customers, inv.customer_id)))}"></div>
+        <div class="form-group" style="flex:1 1 150px"><label>المندوب</label><select id="xev">${peopleOptions('driver')}</select></div>
+        <div class="form-group" style="flex:0 0 150px"><label>تاريخ الفاتورة</label><input type="date" id="xedt" value="${inv.biz_date}" max="${today()}"></div>
+        <div class="form-group" style="flex:1 1 150px"><label>نوع السعر</label><select id="xem">${pmOptions(H.price_mode)}</select></div></div>
+      <div class="form-group" style="margin-bottom:8px"><label>ضيف صنف (ولو موجود بيتضاف سطر تاني بسعر مختلف)</label><div class="search-box">${ico('search')}<input id="xep" placeholder="اكتب جزء من اسم الصنف واختار" style="padding-inline-start:40px"></div></div>
       <div id="xel"></div>
-      <div class="row" style="margin-top:10px;align-items:flex-end"><div class="form-group" style="flex:0 0 140px"><label>الخصم</label><input id="xed" type="number" min="0" value="${+x.inv.discount || 0}"></div>
-        <div class="form-group" style="flex:2"><label class="req">سبب التعديل</label><input id="xer" placeholder="مثلًا: السعر اتكتب غلط"></div></div>
+      <div class="row" style="margin-top:10px;align-items:flex-end"><div class="form-group" style="flex:0 0 120px"><label>الخصم</label><input id="xed" type="number" min="0" value="${+inv.discount || 0}"></div>
+        <div class="form-group" style="flex:0 0 140px"><label>المدفوع</label><input id="xepd" type="number" min="0" inputmode="decimal" value="${paid0}"></div>
+        <div class="form-group" style="flex:1 1 170px"><label>اتدفع في</label><select id="xepm" class="acc-sel">${accountOptions(acc0)}</select></div>
+        <div class="form-group" style="flex:2 1 220px"><label>ملاحظات</label><input id="xen" value="${esc(inv.notes || '')}"></div></div>
+      <div class="form-group"><label class="req">سبب التعديل</label><input id="xer" placeholder="مثلًا: السعر اتكتب غلط"></div>
       <div class="summary" id="xes"></div>
-      ${log.length ? `<details style="margin-top:10px"><summary>سجل تعديلات الفاتورة دي (${log.length})</summary>${table('<th>إمتى</th><th>مين</th><th>السبب</th><th class="n">قبل</th><th class="n">بعد</th>', log.map(r => `<tr><td class="num">${dt(r.created_at)}</td><td>${esc(uname(r.created_by))}</td><td>${esc(r.reason)}${r.old_data?.supplier_id && r.old_data.supplier_id !== r.new_data?.supplier_id ? `<div class="muted">المورد: ${esc(r.old_data.supplier || '')} ← ${esc(r.new_data.supplier || '')}</div>` : ''}</td><td class="n">${money(r.old_total)}</td><td class="n">${money(r.new_total)}</td></tr>`).join(''), { max: false })}</details>` : ''}`,
+      ${log.length ? `<details style="margin-top:10px"><summary>سجل تعديلات الفاتورة دي (${log.length})</summary>${table('<th>إمتى</th><th>مين</th><th>السبب</th><th class="n">قبل</th><th class="n">بعد</th>', log.map(r => `<tr><td class="num">${dt(r.created_at)}</td><td>${esc(uname(r.created_by))}</td><td>${esc(r.reason)}${chg(r)}</td><td class="n">${money(r.old_total)}</td><td class="n">${money(r.new_total)}</td></tr>`).join(''), { max: false })}</details>` : ''}`,
     foot: `<button class="btn btn-primary" id="xesv">حفظ التعديل</button>` },
   (m, close) => {
-    const draw = () => { $('#xel', m).innerHTML = table('<th>الصنف</th><th>الكمية</th><th>السعر</th><th class="n">الإجمالي</th><th></th>', L.map((l, i) => `<tr><td>${esc(prod(l.product_id)?.name)}</td>
+    const vEl = $('#xev', m), dEl = $('#xedt', m), cEl = $('#xec', m);
+    // مندوب موقوف مش في القايمة: يفضل ظاهر على الفاتورة القديمة
+    if (inv.driver_id && ![...vEl.options].some(o => +o.value === inv.driver_id)) vEl.insertAdjacentHTML('beforeend', `<option value="${inv.driver_id}">${esc(pname(inv.driver_id))}</option>`);
+    vEl.value = inv.driver_id || '';
+    const draw = focus => { $('#xel', m).innerHTML = table('<th>الصنف</th><th>الكمية</th><th>السعر</th><th class="n">الإجمالي</th><th></th>', L.map((l, i) => `<tr><td>${esc(prod(l.product_id)?.name)}<br>${dupBtn(i)}</td>
         <td><input type="number" min="0" data-i="${i}" data-f="qty" value="${l.qty}" style="width:100px"></td><td><input type="number" min="0" data-i="${i}" data-f="price" value="${l.price}" style="width:110px"></td>
-        <td class="n">${money(l.qty * l.price)}</td><td><button class="icon-btn" data-rm="${i}" title="شيل الصنف">×</button></td></tr>`).join(''), { max: false }); sum(); };
-    const sum = () => { const nt = linesTotal(L) - (Number($('#xed', m).value) || 0);
-      $('#xes', m).innerHTML = `<div class="r"><span class="muted">قبل التعديل</span><b class="num">${money(oldT)}</b></div><div class="r net"><span>بعد التعديل</span><b>${money(nt)}</b></div><div class="r"><span class="muted">الفرق على العميل</span><b class="num ${nt < oldT ? 'text-success' : 'text-danger'}">${nt >= oldT ? '+' : ''}${money(nt - oldT)}</b></div>${x.paid ? `<div class="r"><span class="muted">مدفوع عليها</span><span class="num">${money(x.paid)}</span></div>` : ''}`; };
-    m.addEventListener('input', e => { const t = e.target; if (t.dataset.f) { L[t.dataset.i][t.dataset.f] = Number(t.value) || 0; t.closest('tr').querySelector('.n').textContent = money(L[t.dataset.i].qty * L[t.dataset.i].price); sum(); } if (t.id === 'xed') sum(); });
-    m.addEventListener('click', e => { const r = e.target.closest('[data-rm]'); if (r) { L.splice(+r.dataset.rm, 1); draw(); } });
+        <td class="n">${money(l.qty * l.price)}</td><td><button class="icon-btn" data-rm="${i}" title="شيل السطر">×</button></td></tr>`).join(''), { max: false }); sum(); if (focus != null) $(`[data-f="qty"][data-i="${focus}"]`, m)?.select(); };
+    const paidNow = () => Number($('#xepd', m).value) || 0;
+    const sum = () => { const nt = linesTotal(L) - (Number($('#xed', m).value) || 0), pd = paidNow() + other;
+      $('#xes', m).innerHTML = `<div class="r"><span class="muted">قبل التعديل</span><b class="num">${money(oldT)}</b></div><div class="r net"><span>بعد التعديل</span><b>${money(nt)}</b></div><div class="r"><span class="muted">الفرق على العميل</span><b class="num ${nt < oldT ? 'text-success' : 'text-danger'}">${nt >= oldT ? '+' : ''}${money(nt - oldT)}</b></div>
+        ${other ? `<div class="r"><span class="muted">خصم/تحويل مربوط بالفاتورة</span><span class="num">${money(other)}</span></div>` : ''}<div class="r"><span class="muted">المدفوع عليها</span><span class="num">${money(pd)}</span></div><div class="r"><span class="muted">الباقي من الفاتورة</span><b class="num">${money(nt - pd)}</b></div>`; };
+    // نفس الصنف بيتحط تحت سطره القديم على طول
+    const addLine = (p, price) => { let k = L.length; L.forEach((l, i) => { if (l.product_id === p.id) k = i + 1; }); L.splice(k, 0, { product_id: p.id, qty: 1, price }); draw(k); };
+    m.addEventListener('input', e => { const t = e.target; if (t.dataset.f) { L[t.dataset.i][t.dataset.f] = Number(t.value) || 0; t.closest('tr').querySelector('.n').textContent = money(L[t.dataset.i].qty * L[t.dataset.i].price); sum(); } if (t.id === 'xed' || t.id === 'xepd') sum(); });
+    m.addEventListener('click', e => { const r = e.target.closest('[data-rm]'), d = e.target.closest('[data-dup]'); if (r) { L.splice(+r.dataset.rm, 1); draw(); } if (d) { const k = +d.dataset.dup; L.splice(k + 1, 0, { product_id: L[k].product_id, qty: 1, price: L[k].price }); draw(k + 1); } });
     gridNav($('#xel', m), {});
     picker($('#xep', m), { items: () => S.products.filter(p => p.active), text: p => p.name + ' ' + (p.company || ''), label: p => p.name, sub: prodSub,
-      onPick: p => { $('#xep', m).value = ''; if (L.some(l => l.product_id === p.id)) return toast(`${p.name} موجود، عدّل كميته`, 'warn'); L.push({ product_id: p.id, qty: 1, price: Number(p.sale_price || 0) }); draw(); $$('[data-f="qty"]', m).pop()?.select(); } });
-    $('#xesv', m).onclick = e => { const reason = $('#xer', m).value.trim();
-      if (!reason) { $('#xer', m).focus(); return toast('اكتب سبب التعديل', 'err'); }
+      onPick: p => { $('#xep', m).value = ''; addLine(p, priceOf(p)); } });
+    picker(cEl, { ...PARTY_PICK, onPick: async c => { c = await partyCustomer(c); if (!c) return; H.customer_id = c.id; cEl.value = cName(c); } });
+    cEl.addEventListener('change', () => { const v = cEl.value.trim(), cur = byId(S.customers, H.customer_id); if (v === cName(cur)) return; const c = findCustomer(v); H.customer_id = c?.id || null; });
+    $('#xem', m).onchange = async e => { const v = e.target.value; try { SP = v ? await spMap(v) : null; } catch (er) { e.target.value = H.price_mode; return toast('مقدرتش أحسب الأسعار الخاصة: ' + (er.message || ''), 'err'); }
+      H.price_mode = v; L.forEach(l => { const p = prod(l.product_id); if (p && !bird(p)) l.price = priceOf(p); }); draw(); toast('الأسعار اتحسبت من جديد (غير الكتاكيت)', 'warn'); };
+    $('#xesv', m).onclick = e => { const reason = $('#xer', m).value.trim(), drv = +vEl.value || null, day = dEl.value;
+      if (!H.customer_id) { cEl.focus(); return toast('اختار العميل من القايمة', 'err'); }
       if (!L.length) return toast('الفاتورة مينفعش تبقى فاضية، لو عاوز تلغيها استخدم «إلغاء»', 'err');
-      if (L.some(l => !(l.qty > 0))) return toast('راجع الكميات', 'err');
-      busy(e.currentTarget, async () => { const r = await q(sb.rpc('edit_sale_invoice2', { p_id: id, p: { reason, discount: Number($('#xed', m).value) || 0, lines: L } }));
-        toast(`اتعدلت الفاتورة: ${money(r.old_total)} ← ${money(r.new_total)}`); close(); await loadRefs(); after?.(); }); };
+      if (L.some(l => !(l.qty > 0) || l.price < 0)) return toast('راجع الكميات والأسعار', 'err');
+      if (!day || day > today()) { dEl.focus(); return toast('راجع تاريخ الفاتورة', 'err'); }
+      if (!drv && inv.driver_id && L.some(l => bird(prod(l.product_id)))) { vEl.focus(); return toast('الفاتورة فيها كتاكيت/طيور: اختار المندوب', 'err'); }
+      if (paidNow() < 0) return toast('المدفوع مينفعش يبقى بالسالب', 'err');
+      if (!reason) { $('#xer', m).focus(); return toast('اكتب سبب التعديل', 'err'); }
+      const p = { reason, discount: Number($('#xed', m).value) || 0, lines: L, notes: $('#xen', m).value.trim(), price_mode: H.price_mode };
+      // بيتبعت المتغير بس، عشان لو حد سجل دفع من جهاز تاني ميتلغيش
+      if (H.customer_id !== inv.customer_id) p.customer_id = H.customer_id;
+      if (drv !== (inv.driver_id || null)) p.driver_id = drv;
+      if (day !== inv.biz_date) p.biz_date = day;
+      const acc = +$('#xepm', m).value || null, accCh = paid0 > 0 && acc !== (+acc0 || null);
+      if (Math.abs(paidNow() - paid0) > 0.009 || (accCh && paidNow() > 0)) { p.paid = paidNow(); p.old_paid = paid0; if (accCh || !paid0) p.pay_account = acc; }
+      busy(e.currentTarget, async () => { const r = await q(sb.rpc('edit_sale_invoice3', { p_id: id, p }));
+        toast(`اتعدلت الفاتورة: ${money(r.old_total)} ← ${money(r.new_total)}${r.paid_changed ? ` · المدفوع ${money(r.old_paid)} ← ${money(r.paid)}` : ''}`); close(); await loadRefs(); after?.(); }); };
     draw();
   });
 }
@@ -2605,7 +2663,7 @@ async function reviewInvoices({ date = today(), driver = '', startId = null, onD
           <div class="r"><span class="muted">المدفوع على الفاتورة</span><b class="num">${money(x.paid)}</b></div>
           <div class="r"><span class="muted">الباقي آجل من الفاتورة</span><b class="num">${money(Math.max(0, rem))}</b></div>${rem < -0.009 ? `<div class="r"><span class="muted">${pb && pb.prev > 0.009 ? 'منه سداد من الرصيد السابق' : 'زيادة عن الفاتورة'}</span><b class="num">${money(pb && pb.prev > 0.009 ? Math.min(-rem, pb.prev) : -rem)}</b></div>` : ''}
           ${pb ? `<div class="r net"><span>الرصيد بعد الفاتورة</span><b>${money(pb.prev + t - x.paid)}</b></div>${Math.abs(pb.now - (pb.prev + t - x.paid)) > 0.009 ? `<div class="r"><span class="muted">رصيد العميل دلوقتي (بعد اللي جه بعدها)</span>${sg(pb.now)}</div>` : ''}` : ''}
-          ${x.inv.status === 'approved' ? `<div class="r"><span></span><button class="btn btn-warning btn-sm" id="rve">تعديل الأسعار / الكميات</button></div>` : ''}</div>`;
+          ${x.inv.status === 'approved' ? `<div class="r"><span></span><button class="btn btn-warning btn-sm" id="rve">تعديل الفاتورة</button></div>` : ''}</div>`;
       const inp = $('#rvi', b); if (inp) { setTimeout(() => inp.select(), 30);
         const aft = () => { const o = $('#rvafter', b); if (o && pb) { const v = pb.prev + t - (Number(inp.value) || 0); o.textContent = money(v); o.className = 'num ' + (v > 0.009 ? 'text-danger' : v < -0.009 ? 'text-success' : ''); } };
         aft(); inp.oninput = aft;
@@ -2837,8 +2895,8 @@ SCREENS.approve = async (el) => {
     $('#el').innerHTML = oth.length ? table('<th>م</th><th>الصنف</th><th class="n">المطلوب</th><th>المعتمد</th><th>السعر</th><th class="n">الإجمالي</th><th></th>', oth.map(([l, i], n) => {
       const o = orig.get(l), sp = Number(prod(l.product_id)?.sale_price || 0);
       const qc = o && o.qty !== l.qty, pc = (o ? o.price : sp) !== l.price, low = !E.price_mode && l.price < sp, SPl = E.price_mode ? SPA?.get(l.product_id) : null;
-      const lp = LP.get(l.product_id), av = S.stock.get(l.product_id)?.available;
-      return `<tr><td class="idx">${n + 1}</td><td>${esc(prod(l.product_id)?.name)}${low ? `<br><small class="text-danger">أقل من سعر البيع العادي (${money(sp)})</small>` : ''}${lp ? `<br><small class="muted">آخر سعر للعميل ده: ${lp.price !== l.price ? `<a href="javascript:void 0" data-lp="${i}" title="دوس عشان تاخده">${money(lp.price)}</a>` : `<b>${money(lp.price)}</b>`}${lp.d ? ` (${lp.d})` : ""}</small>` : ''}${av != null && l.qty > av ? `<br><small class="text-danger">المتاح في المخزن ${fmt(av)} بس</small>` : ''}</td>
+      const lp = LP.get(l.product_id), av = S.stock.get(l.product_id)?.available, tq = qtyIn(E.lines, l.product_id);
+      return `<tr><td class="idx">${n + 1}</td><td>${esc(prod(l.product_id)?.name)}${low ? `<br><small class="text-danger">أقل من سعر البيع العادي (${money(sp)})</small>` : ''}${lp ? `<br><small class="muted">آخر سعر للعميل ده: ${lp.price !== l.price ? `<a href="javascript:void 0" data-lp="${i}" title="دوس عشان تاخده">${money(lp.price)}</a>` : `<b>${money(lp.price)}</b>`}${lp.d ? ` (${lp.d})` : ""}</small>` : ''}${av != null && tq > av ? `<br><small class="text-danger">المتاح في المخزن ${fmt(av)} بس</small>` : ''}${E.price_mode ? '' : '<br>' + dupBtn(i)}</td>
         <td class="n faint">${o ? fmt(o.qty) : '—'}</td><td class="${qc ? 'changed' : ''}" style="width:110px"><input type="number" data-f="qty" data-i="${i}" value="${l.qty}"></td>
         <td class="${pc && !E.price_mode ? 'changed' : ''}" style="width:120px"><input type="number" data-f="price" data-i="${i}" value="${l.price}" ${E.price_mode ? `readonly title="${PMSHORT[E.price_mode]}: السعر بيتحسب أوتوماتيك"` : ''}>${E.price_mode === 'qebli' && SPl ? `<br><small class="muted">في الفاتورة ${money(SPl.print)}</small>` : ''}${SPl?.miss ? `<br><small class="text-danger">⚠ ناقص ${esc(SPl.miss)}</small>` : ''}</td>
         <td class="n">${money(l.qty * l.price)}</td><td style="width:${l._src ? 96 : 40}px;white-space:nowrap">${l._src ? `<button class="btn btn-ghost btn-sm" data-unp="${i}" title="الصنف ده (كله أو جزء منه) مش هيتباع: يتشال من الفاتورة ويفضل مع المندوب لحد ما يرجعه">✂ تفكيك</button>` : ''}<button class="icon-btn" data-del="${i}">${ico('x')}</button></td></tr>`; }).join(''), { max: false })
@@ -2850,34 +2908,45 @@ SCREENS.approve = async (el) => {
   };
   // جدول الكتاكيت: كل الأصناف مكتوبة تحت بعض جاهزة (زي شاشة البرنامج القديم)، والمحاسب يكتب الكمية ويتحرك بالأسهم
   const isBird = l => prod(l.product_id)?.kind === 'طيور';
-  const bLine = id => E.lines.find(l => l.product_id === id);
-  const bPrice = new Map(); // سعر اتكتب لصنف لسه ملوش كمية
+  // كل صنف له خانة أو أكتر (نفس الصنف بسعرين = خانتين). الخانة: l = سطر الفاتورة (أو null لسه ملوش كمية)، p = سعر اتكتب قبل الكمية
+  const bSlots = new Map();
+  const slotsOf = id => {
+    const mine = E.lines.filter(l => l.product_id === id); let ss = bSlots.get(id) || [{ l: null }];
+    ss = ss.filter(x => !x.l || mine.includes(x.l));
+    mine.filter(l => !ss.some(x => x.l === l)).forEach(l => { const free = ss.find(x => !x.l); if (free) free.l = l; else ss.push({ l }); });
+    if (!ss.length) ss.push({ l: null });
+    bSlots.set(id, ss); return ss;
+  };
   let bOpen = localStorage.birdGrid !== '0';
   const bInfo = () => { const u = E.lines.filter(isBird); return u.length ? `${u.length} صنف · ${fmt(u.reduce((a, x) => a + Number(x.qty || 0), 0))} عدد · ${money(linesTotal(u))} ج` : 'اكتب الكمية قصاد الصنف، و↑↓ أو Enter للصنف اللي تحته'; };
-  function drawBirds() {
+  function drawBirds(force = false) {
     const box = $('#bgrid'), bl = birdList(); if (!box) return;
     $('#bgt').innerHTML = `${bOpen ? '▾' : '◂'} الكتاكيت والطيور <small class="muted">${bInfo()}</small>`;
     box.hidden = !bOpen || !bl.length; if (box.hidden) return;
-    if (box.contains(document.activeElement) && box.firstChild) return updBirds();
-    box.innerHTML = `<table class="data-table bird-grid"><thead><tr><th>الصنف</th><th>الكمية</th><th>السعر</th><th class="n">الإجمالي</th></tr></thead><tbody>${bl.map(p => {
-      const l = bLine(p.id), pr = l ? l.price : (bPrice.get(p.id) ?? priceFor(p));
-      return `<tr data-b="${p.id}" class="${l ? 'on' : ''}"><td>${esc(p.name)}</td><td><input type="number" min="0" inputmode="numeric" data-bq="${p.id}" value="${l ? l.qty : ''}" placeholder="—"></td>
-        <td><input type="number" min="0" inputmode="decimal" data-bp="${p.id}" value="${pr || ''}" class="${pr < Number(p.sale_price || 0) ? 'low' : ''}" title="${pr < Number(p.sale_price || 0) ? 'أقل من سعر البيع العادي ' + money(p.sale_price) : ''}"></td><td class="n" data-bt="${p.id}">${l ? money(l.qty * l.price) : ''}</td></tr>`; }).join('')}</tbody></table>`;
+    if (!force && box.contains(document.activeElement) && box.firstChild) return updBirds();
+    box.innerHTML = `<table class="data-table bird-grid"><thead><tr><th>الصنف</th><th>الكمية</th><th>السعر</th><th class="n">الإجمالي</th></tr></thead><tbody>${bl.map(p => slotsOf(p.id).map((x, k) => {
+      const l = x.l, pr = l ? l.price : (x.p ?? priceFor(p)), at = `data-k="${k}"`;
+      return `<tr data-b="${p.id}" ${at} class="${l ? 'on' : ''}"><td>${esc(p.name)}${k ? ` <small class="muted">(سعر ${k + 1})</small> <button type="button" class="icon-btn b-x" data-bx="${p.id}" ${at} title="شيل السطر ده">×</button>` : ` <button type="button" class="b-add" data-badd="${p.id}" title="ضيف نفس الصنف في سطر تاني بسعر مختلف">+ سعر تاني</button>`}</td><td><input type="number" min="0" inputmode="numeric" data-bq="${p.id}" ${at} value="${l ? l.qty : ''}" placeholder="—"></td>
+        <td><input type="number" min="0" inputmode="decimal" data-bp="${p.id}" ${at} value="${pr || ''}" class="${pr < Number(p.sale_price || 0) ? 'low' : ''}" title="${pr < Number(p.sale_price || 0) ? 'أقل من سعر البيع العادي ' + money(p.sale_price) : ''}"></td><td class="n" data-bt>${l ? money(l.qty * l.price) : ''}</td></tr>`; }).join('')).join('')}</tbody></table>`;
   }
-  function updBirds() { birdList().forEach(p => { const l = bLine(p.id), tr = $(`#bgrid tr[data-b="${p.id}"]`); if (!tr) return;
-    tr.classList.toggle('on', !!l); $(`[data-bt="${p.id}"]`, tr).textContent = l ? money(l.qty * l.price) : ''; }); const s = $('#bgt small'); if (s) s.textContent = bInfo(); }
-  const setBird = (id, f, v) => {
-    let l = bLine(id);
+  function updBirds() { $$('#bgrid tr[data-b]').forEach(tr => { const l = (bSlots.get(+tr.dataset.b) || [])[+tr.dataset.k]?.l;
+    tr.classList.toggle('on', !!l); $('[data-bt]', tr).textContent = l ? money(l.qty * l.price) : ''; }); const s = $('#bgt small'); if (s) s.textContent = bInfo(); }
+  const setBird = (id, k, f, v) => {
+    const x = slotsOf(id)[k]; if (!x) return;
     if (f === 'qty') {
-      if (v > 0) { if (l) l.qty = v; else E.lines.push({ product_id: id, qty: v, price: bPrice.get(id) ?? priceFor(prod(id)) }); }
-      else if (l) E.lines.splice(E.lines.indexOf(l), 1);
-    } else { bPrice.set(id, v); if (l) l.price = v; const sp = Number(prod(id)?.sale_price || 0), i = $(`#bgrid [data-bp="${id}"]`); i?.classList.toggle('low', v < sp); if (i) i.title = v < sp ? 'أقل من سعر البيع العادي ' + money(sp) : ''; }
+      if (v > 0) { if (x.l) x.l.qty = v; else { x.l = { product_id: id, qty: v, price: x.p ?? priceFor(prod(id)) }; E.lines.push(x.l); } }
+      else if (x.l) { x.p = x.l.price; E.lines.splice(E.lines.indexOf(x.l), 1); x.l = null; }
+    } else { x.p = v; if (x.l) x.l.price = v; const sp = Number(prod(id)?.sale_price || 0), i = $(`#bgrid [data-bp="${id}"][data-k="${k}"]`); i?.classList.toggle('low', v < sp); if (i) i.title = v < sp ? 'أقل من سعر البيع العادي ' + money(sp) : ''; }
     updBirds(); totals(); S.dirty = E.lines.length > 0; saveDraft();
   };
+  const addSlot = id => { const ss = slotsOf(id); ss.push({ l: null, p: ss[0].l?.price ?? ss[0].p }); drawBirds(true); $(`#bgrid [data-bq="${id}"][data-k="${ss.length - 1}"]`)?.focus(); };
+  const rmSlot = (id, k) => { const ss = slotsOf(id), x = ss[k]; if (!x) return; if (x.l) E.lines.splice(E.lines.indexOf(x.l), 1); ss.splice(k, 1); drawBirds(true); totals(); S.dirty = E.lines.length > 0; saveDraft(); };
   setTimeout(() => {
     const g = $('#bgrid'); if (!g) return;
     $('#bgt').onclick = () => { bOpen = !bOpen; localStorage.birdGrid = bOpen ? '1' : '0'; drawBirds(); if (bOpen) $('#bgrid input')?.focus(); };
-    g.addEventListener('input', e => { const t = e.target, v = Number(t.value) || 0; if (t.dataset.bq) setBird(+t.dataset.bq, 'qty', v); else if (t.dataset.bp) setBird(+t.dataset.bp, 'price', v); });
+    g.addEventListener('input', e => { const t = e.target, v = Number(t.value) || 0; if (t.dataset.bq) setBird(+t.dataset.bq, +t.dataset.k, 'qty', v); else if (t.dataset.bp) setBird(+t.dataset.bp, +t.dataset.k, 'price', v); });
+    g.addEventListener('mousedown', e => { if (e.target.closest('[data-badd],[data-bx]')) e.preventDefault(); });
+    g.addEventListener('click', e => { const a = e.target.closest('[data-badd]'), x = e.target.closest('[data-bx]'); if (a) addSlot(+a.dataset.badd); else if (x) rmSlot(+x.dataset.bx, +x.dataset.k); });
     g.addEventListener('focusin', e => e.target.select?.());
     g.addEventListener('focusout', () => setTimeout(() => { if (!g.contains(document.activeElement)) drawE(); }));
     gridNav(g, { enter: false });
@@ -2904,7 +2973,7 @@ SCREENS.approve = async (el) => {
     const cb = $('#ecbal'); if (cb) cb.innerHTML = E.customer_id && bal != null ? `السابق: ${sg(bal)}` : '';
   };
   const loadBal = async () => { const cid = E.customer_id; bal = null; totals(); const b = cid ? await balanceOf(cid).catch(() => null) : null; if (E.customer_id === cid) { bal = b; totals(); } };
-  const reset = () => { Object.assign(E, { id: null, customer_id: null, driver_id: null, lines: [], merge_ids: [], booking_ids: [], discount: 0, notes: '', sale_type: 'جملة', paid: 0, pay_account: defAccount(), held: [], price_mode: '', inv_date: today() }); SPA = null; showDay(); orig.clear(); bPrice.clear(); bal = null; LP = new Map(); localStorage.removeItem(DK); };
+  const reset = () => { Object.assign(E, { id: null, customer_id: null, driver_id: null, lines: [], merge_ids: [], booking_ids: [], discount: 0, notes: '', sale_type: 'جملة', paid: 0, pay_account: defAccount(), held: [], price_mode: '', inv_date: today() }); SPA = null; showDay(); orig.clear(); bSlots.clear(); bal = null; LP = new Map(); localStorage.removeItem(DK); };
   const take = async (t, id) => {
     if (t === 'inv') {
       const inv = invs.find(i => i.id === id); const ls = il.filter(l => l.invoice_id === id);
@@ -2963,11 +3032,7 @@ SCREENS.approve = async (el) => {
   $('#ec').onchange = e => { const cur = byId(S.customers, E.customer_id); if (cur?.person_id && cur.name === e.target.value.trim()) return; const c = findCustomer(e.target.value); if (c?.id === E.customer_id && c) return; E.customer_id = c?.id || null; if (!c && e.target.value) toast('العميل مش موجود، ضيفه من البيانات الأساسية الأول', 'err'); loadBal(); loadLast(); };
   // العملاء + الموردين اللي مش مربوطين بعميل (البيع لمورد بينزل من حسابه)
   // + كل الموظفين والسواقين (من حسابات الأشخاص): البيع ليهم بينزل على حساب السلف بتاعهم
-  picker($('#ec'), { items: () => [...S.customers.filter(c => c.active && !c.person_id), ...(S.suppliers || []).filter(x => x.active && !S.customers.some(c => c.supplier_id === x.id)).map(x => ({ ...x, _s: true })),
-      ...(S.people || []).filter(x => x.active && (x.kind !== 'partner' || isMgr())).map(x => ({ ...x, _p: true }))],
-    text: c => c.name + ' ' + (c._p ? '' : (c.phone || '') + ' ' + (c.address || '')), label: c => c.name, sub: c => (c._s ? '<b>مورد</b> · البيع ينزل من حسابه' : c._p ? `<b>${esc(KIND_AR[c.kind] || 'موظف')}</b> · على حساب السلف بتاعه` : (c.supplier_id ? '<b>عميل ومورد</b> · ' : '')) + esc(c._p ? '' : [c.phone, c.address].filter(Boolean).join(' · ')),
-    onPick: async c => { if (c._s) { try { c = await asCustomer(byId(S.suppliers, c.id)); } catch (e) { return toast('مقدرتش أربط المورد كعميل: ' + (e.message || ''), 'err'); } }
-      if (c._p) { try { c = await personAsCustomer(byId(S.people, c.id)); } catch (e) { return toast('مقدرتش أعمل حساب عميل للموظف: ' + (e.message || ''), 'err'); } }
+  picker($('#ec'), { ...PARTY_PICK, onPick: async c => { c = await partyCustomer(c); if (!c) return;
       $('#ec').value = c.person_id ? c.name : custLabel(c); E.customer_id = c.id; loadBal(); loadLast(); $('#ep').focus(); if (c.price_mode && c.price_mode !== E.price_mode) { setModeA(c.price_mode); toast(`العميل ده بـ«${PMSHORT[c.price_mode]}»`, 'warn'); } } });
   const setModeA = async m => { try { SPA = await spMap(m); } catch (e) { $('#epmd').value = E.price_mode; return toast('مقدرتش أحسب الأسعار الخاصة: ' + (e.message || ''), 'err'); }
     E.price_mode = m; E.lines.filter(l => !isBird(l)).forEach(l => { const p = prod(l.product_id); if (p) l.price = priceFor(p); }); drawE(); };
@@ -2985,8 +3050,9 @@ SCREENS.approve = async (el) => {
   $('#erv').onclick = () => reviewInvoices({ date: today(), onDone: () => { if (tab === 'pay') drawPay(); } });
   const addProd = p => { if (p.kind === 'طيور' && document.getElementById('bgrid')) { if (!bOpen) { bOpen = true; localStorage.birdGrid = '1'; } document.getElementById('ep').value = ''; drawE(); const i = document.querySelector(`#bgrid [data-bq="${p.id}"]`); i?.scrollIntoView({ block: 'center' }); i?.focus(); return; }
     const ex = E.lines.findIndex(l => l.product_id === p.id && !l._src);
-    if (ex >= 0) { wantFocus = { f: 'qty', i: ex }; toast(`${p.name} موجود في الفاتورة، عدّل الكمية`, 'warn'); }
-    else { E.lines.push({ product_id: p.id, qty: 1, price: priceFor(p) }); wantFocus = { f: 'qty', i: E.lines.length - 1 }; }
+    // النوع الخاص سعره واحد أوتوماتيك، فالتكرار فيه ملوش لازمة. غير كده الصنف بيتضاف سطر تاني بسعره
+    if (ex >= 0 && E.price_mode) { wantFocus = { f: 'qty', i: ex }; toast(`${p.name} موجود في الفاتورة، عدّل الكمية`, 'warn'); }
+    else { if (ex >= 0) toast(`${p.name} اتضاف سطر تاني: اكتب كميته وسعره`, 'warn'); E.lines.push({ product_id: p.id, qty: 1, price: priceFor(p) }); wantFocus = { f: 'qty', i: E.lines.length - 1 }; }
     if ((S.stock.get(p.id)?.available ?? 1) <= 0) toast(`${p.name}: مفيش كمية متاحة في المخزن`, 'warn');
     $('#ep').value = ''; drawE(); };
   picker($('#ep'), { items: () => S.products.filter(p => p.active), text: p => p.name + ' ' + (p.company || ''), label: p => p.name, sub: prodSub, onPick: addProd });
@@ -2999,7 +3065,7 @@ SCREENS.approve = async (el) => {
   $('#etop').onclick = e => { const b = e.target.closest('[data-tp]'); if (b) addProd(prod(+b.dataset.tp)); };
   $('#el').oninput = e => { const { f, i } = e.target.dataset; if (f) { E.lines[i][f] = Number(e.target.value) || 0; totals(); } };
   $('#el').onchange = () => setTimeout(() => { if (!wantFocus && !$('#el').contains(document.activeElement)) drawE(); else if (!wantFocus) totals(); });
-  $('#el').onclick = e => { const u = e.target.closest('[data-unp]'); if (u) return unpack(+u.dataset.unp); const d = e.target.closest('[data-del]'); if (d) { E.lines.splice(+d.dataset.del, 1); drawE(); } const lp = e.target.closest('[data-lp]'); if (lp) { const l = E.lines[+lp.dataset.lp]; l.price = LP.get(l.product_id).price; drawE(); } };
+  $('#el').onclick = e => { const du = e.target.closest('[data-dup]'); if (du) { const k = +du.dataset.dup; E.lines.splice(k + 1, 0, { product_id: E.lines[k].product_id, qty: 1, price: E.lines[k].price }); wantFocus = { f: 'qty', i: k + 1 }; return drawE(); } const u = e.target.closest('[data-unp]'); if (u) return unpack(+u.dataset.unp); const d = e.target.closest('[data-del]'); if (d) { E.lines.splice(+d.dataset.del, 1); drawE(); } const lp = e.target.closest('[data-lp]'); if (lp) { const l = E.lines[+lp.dataset.lp]; l.price = LP.get(l.product_id).price; drawE(); } };
   $('#eclr').onclick = async () => { if (E.lines.length && !(await ask('فاتورة جديدة', 'الفاتورة المفتوحة هتتقفل من غير حفظ. متأكد؟', { ok: 'أيوه', danger: true }))) return; reset(); drawE(); };
   $('#ecx').onclick = async () => {
     const r = await ask('رجوع لأمين المخزن', `فاتورة #${E.id} مش هتتعتمد، وهترجع لأمين المخزن في «راجعلك» (من غير أي حركة مخزون). اكتب السبب:`, { ok: 'رجّعها', danger: true, input: 'السبب (مثلًا: متباعتش)' });
@@ -3012,7 +3078,8 @@ SCREENS.approve = async (el) => {
     E.lines.forEach(l => { const p = prod(l.product_id), sp = Number(p?.sale_price || 0), av = S.stock.get(l.product_id)?.available, nm = esc(p?.name || '');
       if (sp > 0 && l.price > sp * 1.5) W.push(`سعر <b>${nm}</b> ${money(l.price)} أعلى من العادي (${money(sp)}) بكتير`);
       if (sp > 0 && l.qty >= 20 && Math.abs(l.qty - sp) < 0.01) W.push(`كمية <b>${nm}</b> (${fmt(l.qty)}) نفس سعره بالظبط: يمكن السعر اتكتب مكان الكمية؟`);
-      if (p?.kind !== 'طيور' && av != null && !l._src && l.qty > av) W.push(`<b>${nm}</b>: الكمية ${fmt(l.qty)} والمتاح في المخزن ${fmt(av)} بس`); });
+      const nq = qtyIn(E.lines.filter(x => !x._src), l.product_id);
+      if (p?.kind !== 'طيور' && av != null && !l._src && nq > av && E.lines.find(x => !x._src && x.product_id === l.product_id) === l) W.push(`<b>${nm}</b>: الكمية ${fmt(nq)} والمتاح في المخزن ${fmt(av)} بس`); });
     if (E.paid > net + 0.009) W.push(`المدفوع ${money(E.paid)} أكبر من الفاتورة بـ ${money(E.paid - net)}: الزيادة هتنزل من رصيده القديم`);
     if (sub > 0 && E.discount > sub * 0.15) W.push(`الخصم ${money(E.discount)} أكتر من 15% من الفاتورة`);
     const c = byId(S.customers, E.customer_id); if (c && !c.phone) W.push('العميل ملوش رقم تليفون: مش هتعرف تبعتله الفاتورة واتساب');
