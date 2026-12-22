@@ -684,31 +684,87 @@ function datePop(inp) {
 }
 document.addEventListener('focusin', e => { const t = e.target; if (t.matches?.('input[type=date]:not([disabled]):not([readonly])') && !t.closest('.dpop')) datePop(t); });
 // ---------- التراجع عن عملية (لكل اليوزرات) ----------
-// بيعرض عملياتك انت النهارده، والتراجع = إلغاء العملية بسبب مسجل باسمك (مفيش مسح نهائي أبدًا)
+// بيعرض كل عملياتك انت النهارده، والتراجع = إلغاء العملية بسبب مسجل باسمك (مفيش مسح نهائي أبدًا)
+const UNDO_WHY = 'تراجع عن عملية';
+// تعديل فاتورة/حركة: الرجوع فيه = تعديل جديد بالبيانات القديمة من السجل
+function undoEditCall(k, id, o, n) {
+  const reason = 'تراجع عن تعديل', diff = f => JSON.stringify(o[f] ?? null) !== JSON.stringify(n[f] ?? null);
+  if (k === 'sale' || k === 'purchase') {
+    const p = { reason, lines: o.lines, discount: o.discount || 0 };
+    ['customer_id', 'driver_id', 'biz_date', 'notes', 'supplier_id'].forEach(f => { if (f in o && diff(f)) p[f] = o[f]; });
+    if (diff('paid') || diff('pay_account')) { p.paid = o.paid || 0; p.pay_account = o.pay_account; }
+    return () => sb.rpc(k === 'sale' ? 'edit_sale_invoice3' : 'edit_purchase', { p_id: id, p });
+  }
+  return () => sb.rpc('edit_payment', { p_table: k, p_id: id, p_reason: reason, p: { amount: Math.abs(o.amount), date: o.pay_date || o.exp_date, account_id: o.account_id, party_id: o.customer_id || (k === 'supplier' ? o.supplier_id : null), notes: o.notes } });
+}
+async function undoOps() {
+  const r = S.me.role, me = S.me.id, t0 = today() + 'T00:00:00+02:00', ops = []; let failed = false;
+  const run = async p => { try { const x = await p; if (x.error) throw x.error; return x.data || []; } catch (e) { console.warn('undo', e); failed = true; return []; } };
+  const mine = (t, st = 'posted') => run(sb.from(t).select('*').eq('created_by', me).eq('status', st).gte('created_at', t0).order('id', { ascending: false }).limit(1000));
+  const add = (g, at, t, go) => ops.push({ g, at, t, go });
+  if (r === 'warehouse') (await mine('invoices', 'pending')).forEach(i => add('فواتير', i.created_at, `فاتورة #${i.id} — ${icname(i)}`, () => sb.rpc('cancel_warehouse_invoice', { p_id: i.id, p_reason: UNDO_WHY })));
+  if (r === 'reviewer' || r === 'manager')
+    (await run(sb.from('invoices').select('*').eq('return_requested_by', me).eq('status', 'pending'))).forEach(i => add('فواتير', i.return_requested_at, `طلب رجوع فاتورة #${i.id} — ${icname(i)}`, () => sb.rpc('withdraw_return', { p_ids: [i.id] })));
+  if (!canMoney()) return { ops, failed };
+  const [ap, cp, sp, ex, vo, tr, pt, pm, pu, fl, dm, ed] = await Promise.all([
+    run(sb.from('invoices').select('*').eq('approved_by', me).eq('status', 'approved').gte('approved_at', t0).order('id', { ascending: false }).limit(1000)),
+    ...['customer_payments', 'supplier_payments', 'expenses', 'cash_vouchers', 'account_transfers', 'party_transfers', 'person_moves', 'purchases'].map(t => mine(t)), mine('fuel_logs', 'open'), mine('driver_moves'),
+    run(sb.from('invoice_edits').select('*').gte('created_at', t0).order('id', { ascending: false }).limit(1000))]);
+  // آخر تعديل بس لكل مستند هو اللي ينفع نرجع فيه؛ والحفظة الواحدة ممكن تبقى سطرين (الأصناف + بيانات الفاتورة) بنفس الوقت
+  const last = new Map();
+  ed.forEach(e => { const k = e.kind + ':' + e.doc_id, g = last.get(k); if (!g) last.set(k, { ...e, o: { ...e.old_data }, n: { ...e.new_data } }); else if (g.created_at === e.created_at) { Object.assign(g.o, e.old_data); Object.assign(g.n, e.new_data); g.old_total = e.old_total; } });
+  const eds = [...last.values()].filter(e => e.created_by === me && !(e.reason || '').startsWith('تراجع عن') && (!['sale', 'purchase'].includes(e.kind) || e.o.lines?.length));
+  const ids = k => eds.filter(e => e.kind === k).map(e => e.doc_id), docs = (t, k) => ids(k).length ? run(sb.from(t).select('*').in('id', ids(k))) : [];
+  const [dS, dP, dC, dU, dX, pl] = await Promise.all([docs('invoices', 'sale'), docs('purchases', 'purchase'), docs('customer_payments', 'customer'), docs('supplier_payments', 'supplier'), docs('expenses', 'expense'),
+    pu.length ? run(sb.from('purchase_lines').select('purchase_id,qty,cost').in('purchase_id', pu.map(p => p.id))) : []]);
+  await ensureCustomers([...ap, ...cp, ...dS, ...dC].map(x => x.customer_id));
+  const sup = id => byId(S.suppliers || [], id)?.name || '', pay = (k, id) => () => sb.rpc('cancel_payment', { p_table: k, p_id: id, p_reason: UNDO_WHY });
+  const nt = x => x.notes ? ` (${x.notes})` : '';
+  ap.forEach(i => add('فواتير', i.approved_at, `اعتماد فاتورة ${i.invoice_no || '#' + i.id} — ${icname(i)} (المخزون والمديونية هيرجعوا)`, () => sb.rpc('cancel_invoice', { p_id: i.id, p_reason: UNDO_WHY })));
+  // طرفين التحويل (ت.ط) بيتعرضوا سطر واحد من party_transfers، لأن التراجع بيلغيهم مع بعض
+  const solo = x => !x.party_xfer_id;
+  cp.filter(solo).forEach(x => add(x.kind === 'discount' ? 'خصومات' : 'تحصيل', x.created_at, `${x.kind === 'discount' ? 'خصم' : 'تحصيل'} ${money(x.amount)} ${x.kind === 'discount' ? 'لـ' : 'من '}${icname(x)}`, pay('customer', x.id)));
+  sp.filter(solo).forEach(x => add('سداد', x.created_at, `سداد ${money(x.amount)} لمورد ${sup(x.supplier_id)}`, pay('supplier', x.id)));
+  ex.filter(solo).forEach(x => add('مصروفات', x.created_at, `مصروف ${money(x.amount)}${nt(x)}`, pay('expense', x.id)));
+  vo.forEach(x => add('تحويلات', x.created_at, `إشعار نقدية ${money(x.amount)}${nt(x)}`, pay('voucher', x.id)));
+  tr.forEach(x => add('تحويلات', x.created_at, `تحويل ${money(x.amount)} بين الحسابات${nt(x)}`, pay('transfer', x.id)));
+  pt.forEach(x => add('تحويلات', x.created_at, `تحويل ${money(x.amount)} من ${x.cr_name || ''} إلى ${x.dr_name || ''} (الطرفين هيتلغوا)`, () => sb.rpc('cancel_party_transfer', { p_id: x.id, p_reason: UNDO_WHY })));
+  pm.filter(solo).forEach(x => add('سلف وأشخاص', x.created_at, `${PM[x.kind]?.[0] || 'حركة'} ${money(x.amount)} — ${pname(x.person_id)}`, () => sb.rpc('cancel_person_move', { p_id: x.id, p_reason: UNDO_WHY })));
+  pu.forEach(p => { const v = pl.filter(l => l.purchase_id === p.id).reduce((a, l) => a + l.qty * l.cost, 0) - Number(p.discount || 0);
+    add(p.is_return ? 'مرتجعات' : 'فواتير شراء', p.created_at, p.is_return ? `مرتجع للمورد ${sup(p.supplier_id)} بقيمة ${money(v)} (البضاعة هترجع المخزن)` : `فاتورة شراء ${p.supplier_invoice_no || '#' + p.id} من ${sup(p.supplier_id)} بقيمة ${money(v)} (المخزون والمدفوع معاها هيرجعوا)`,
+      () => sb.rpc('cancel_purchase', { p_id: p.id, p_reason: UNDO_WHY })); });
+  fl.forEach(x => add('مصروفات', x.created_at, `جاز/زيت على الحساب ${money(x.amount)} — ${sup(x.supplier_id)}`, () => sb.rpc('cancel_fuel_log', { p_id: x.id, p_reason: UNDO_WHY })));
+  dm.forEach(x => add('ورق المناديب', x.created_at, `${{ load: 'تحميل', return: 'راجع', dead: 'نافق' }[x.kind] || x.kind} ${fmt(x.qty)} ${prod(x.product_id)?.name || ''} — ${pname(x.driver_id)}`, () => sb.rpc('cancel_driver_move', { p_id: x.id, p_reason: UNDO_WHY })));
+  const D = { sale: [dS, 'approved'], purchase: [dP, 'posted'], customer: [dC, 'posted'], supplier: [dU, 'posted'], expense: [dX, 'posted'] };
+  eds.forEach(e => { const d = byId(D[e.kind][0], e.doc_id); if (!d || d.status !== D[e.kind][1]) return;
+    const ret = e.kind === 'sale' && (e.reason || '').startsWith('مرتجع: ');
+    const what = { sale: () => `${ret ? 'مرتجع من' : 'تعديل'} فاتورة ${d.invoice_no || '#' + d.id} — ${icname(d)}`, purchase: () => `تعديل فاتورة شراء ${d.supplier_invoice_no || '#' + d.id} — ${sup(d.supplier_id)}`,
+      customer: () => `تعديل تحصيل ${icname(d)}`, supplier: () => `تعديل سداد ${sup(d.supplier_id)}`, expense: () => 'تعديل مصروف' }[e.kind]();
+    add(ret ? 'مرتجعات' : 'تعديلات', e.created_at, `${what}: ${money(e.old_total)} ← ${money(e.new_total)} (هيرجع زي ما كان)`, undoEditCall(e.kind, e.doc_id, e.o, e.n)); });
+  return { ops, failed };
+}
 async function undoDialog() {
-  const r = S.me.role, me = S.me.id, t0 = today() + 'T00:00:00+02:00', ops = [];
-  const get = async (t, sel, f) => { try { const x = await sb.from(t).select(sel).eq('created_by', me).gte('created_at', t0).order('id', { ascending: false }).limit(15); return (x.data || []).filter(f); } catch { return []; } };
-  if (r === 'warehouse') (await get('invoices', '*', i => i.status === 'pending')).forEach(i => ops.push({ at: i.created_at, t: `فاتورة #${i.id} — ${icname(i)}`, go: () => sb.rpc('cancel_warehouse_invoice', { p_id: i.id, p_reason: 'تراجع عن عملية' }) }));
-  if (r === 'reviewer' || r === 'manager') {
-    const x = (await sb.from('invoices').select('*').eq('return_requested_by', me).eq('status', 'pending')).data || [];
-    x.forEach(i => ops.push({ at: i.return_requested_at, t: `طلب رجوع فاتورة #${i.id} — ${icname(i)}`, go: () => sb.rpc('withdraw_return', { p_ids: [i.id] }) }));
-  }
-  if (r === 'accountant' || r === 'manager') {
-    const ap = (await sb.from('invoices').select('*').eq('approved_by', me).eq('status', 'approved').gte('approved_at', t0).order('id', { ascending: false }).limit(15)).data || [];
-    ap.forEach(i => ops.push({ at: i.approved_at, t: `اعتماد فاتورة ${i.invoice_no || '#' + i.id} — ${icname(i)} (المخزون والمديونية هيرجعوا)`, go: () => sb.rpc('cancel_invoice', { p_id: i.id, p_reason: 'تراجع عن عملية' }) }));
-    const P = [['customer_payments', 'customer', x => `تحصيل ${money(x.amount)} من ${icname(x)}`], ['supplier_payments', 'supplier', x => `سداد ${money(x.amount)} لمورد ${byId(S.suppliers, x.supplier_id)?.name || ''}`],
-      ['expenses', 'expense', x => `مصروف ${money(x.amount)}`], ['cash_vouchers', 'voucher', x => `إشعار نقدية ${money(x.amount)}`], ['account_transfers', 'transfer', x => `تحويل ${money(x.amount)} بين الحسابات`]];
-    for (const [tb, k, lbl] of P) (await get(tb, '*', x => x.status === 'posted')).forEach(x => ops.push({ at: x.created_at, t: lbl(x), go: () => sb.rpc('cancel_payment', { p_table: k, p_id: x.id, p_reason: 'تراجع عن عملية' }) }));
-  }
-  ops.sort((a, b) => String(b.at).localeCompare(String(a.at)));
-  modal({ title: 'التراجع عن عملية', wide: true, body: ops.length ? `<p class="muted" style="margin-top:0">دي العمليات اللي عملتها النهارده. التراجع بيلغي العملية ويسجل إنك رجعت فيها، ومفيش حاجة بتتمسح.</p>` +
-      table('<th>العملية</th><th>الوقت</th><th></th>', ops.map((o, i) => `<tr><td>${esc(o.t)}</td><td class="num">${tm(o.at)}</td><td><button class="btn btn-ghost btn-sm text-danger" data-u="${i}">${ico('undo')} تراجع</button></td></tr>`).join(''))
-    : empty('مفيش عمليات النهارده تقدر ترجع فيها', r === 'bookings' ? 'المندوب تقدر تغيّره من الشاشة على طول' : '', 'check') }, (m, close) => m.addEventListener('click', async e => {
-    const b = e.target.closest('[data-u]'); if (!b) return; const o = ops[+b.dataset.u];
-    if (!(await ask('ترجع ولا لا؟', `هتتراجع عن: <b>${esc(o.t)}</b><br>العملية هتتلغي ومتسجلة باسمك. متأكد؟`, { ok: 'أيوه، ارجع', danger: true }))) return;
-    const { error } = await o.go(); if (error) return toast(error.message, 'err');
-    toast('اتراجعت عن العملية'); close(); indicators(); route();
-  }));
+  const { ops, failed } = await undoOps(), r = S.me.role;
+  ops.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+  const cnt = new Map(); ops.forEach(o => cnt.set(o.g, (cnt.get(o.g) || 0) + 1));
+  const warn = failed ? '<div class="alert alert-warn">جزء من العمليات ماتحمّلش. اقفل النافذة وافتحها تاني.</div>' : '';
+  modal({ title: 'التراجع عن عملية', wide: true, body: warn + (ops.length ? `<p class="muted" style="margin-top:0">دي كل العمليات اللي عملتها النهارده. التراجع بيلغي العملية ويسجل إنك رجعت فيها، ومفيش حاجة بتتمسح.</p>
+      <div class="chips" style="margin-bottom:8px;flex-wrap:wrap"><button class="chip on" data-g="">الكل (${ops.length})</button>${[...cnt].map(([g, n]) => `<button class="chip" data-g="${esc(g)}">${esc(g)} (${n})</button>`).join('')}</div>
+      <input id="uq" placeholder="ابحث باسم أو مبلغ" style="width:100%;margin-bottom:8px"><div id="ul"></div>`
+    : failed ? '' : empty('مفيش عمليات النهارده تقدر ترجع فيها', r === 'bookings' ? 'المندوب تقدر تغيّره من الشاشة على طول' : '', 'check')) }, (m, close) => {
+    let g = '';
+    const draw = () => { const s = $('#uq', m).value.trim().replace(/,/g, '');
+      const xs = ops.map((o, i) => [o, i]).filter(([o]) => (!g || o.g === g) && (!s || o.t.replace(/,/g, '').includes(s)));
+      $('#ul', m).innerHTML = xs.length ? table('<th>العملية</th><th>الوقت</th><th></th>', xs.map(([o, i]) => `<tr><td>${esc(o.t)}</td><td class="num">${tm(o.at)}</td><td><button class="btn btn-ghost btn-sm text-danger" data-u="${i}">${ico('undo')} تراجع</button></td></tr>`).join('')) : empty('مفيش عملية بالبحث ده', '', 'check'); };
+    if (ops.length) { draw(); $('#uq', m).oninput = draw; }
+    m.addEventListener('click', async e => {
+      const c = e.target.closest('[data-g]'); if (c) { g = c.dataset.g; $$('[data-g]', m).forEach(x => x.classList.toggle('on', x === c)); return draw(); }
+      const b = e.target.closest('[data-u]'); if (!b || b.disabled) return; const o = ops[+b.dataset.u];
+      if (!(await ask('ترجع ولا لا؟', `هتتراجع عن: <b>${esc(o.t)}</b><br>العملية هتتلغي ومتسجلة باسمك. متأكد؟`, { ok: 'أيوه، ارجع', danger: true }))) return;
+      b.disabled = true; const { error } = await o.go(); if (error) { b.disabled = false; return toast(error.message, 'err'); }
+      toast('اتراجعت عن العملية'); close(); await loadRefs(); indicators(); route();
+    });
+  });
 }
 
 // تحديث لحظي: أي تعديل/إلغاء/اعتماد فاتورة بيظهر عند كل اليوزرات من غير ريفريش
@@ -4569,7 +4625,7 @@ SCREENS.reports = async (el) => {
       const p = S.products.find(x => x.name.trim() === $('#rp').value.trim()); if (!p) { $('#rr').innerHTML = empty('اختار الصنف الأول'); return; }
       title += ': ' + p.name;
       const mv = await q(sb.from('stock_moves').select('*').eq('product_id', p.id).order('move_date').order('id'));
-      const RT = { opening: 'رصيد أول', purchase: 'شراء', sale: 'بيع', return: 'مرتجع', adjust: 'تسوية', cancel: 'إلغاء فاتورة' };
+      const RT = { opening: 'رصيد أول', purchase: 'شراء', sale: 'بيع', return: 'مرتجع', adjust: 'تسوية', cancel: 'إلغاء فاتورة', purchase_return: 'مرتجع للمورد' };
       const invNo = new Map((mv.some(m => ['sale', 'cancel'].includes(m.ref_type) && m.ref_id != null) ? await q(sb.from('invoices').select('id,invoice_no,customer_id').in('id', [...new Set(mv.filter(m => ['sale', 'cancel'].includes(m.ref_type) && m.ref_id != null).map(m => m.ref_id))])) : []).map(i => [i.id, i]));
       // الملغي ميتحسبش في الاتجاهين (20/12): فاتورة اتلغت = حركة البيع + حركة إلغائها، وفتح تقفيل مندوب = التسوية القديمة + حركة الفتح
       const hid = new Set(), sq = new Map();
@@ -4579,7 +4635,7 @@ SCREENS.reports = async (el) => {
         for (let j = i - 1; j >= 0; j--) { const x = mv[j]; if (!hid.has(x.id) && x.ref_type === 'adjust' && Number(x.qty) === -Number(m.qty) && (x.note || '').includes('المندوب ' + rep[1] + ' (تقفيل')) { hid.add(x.id); hid.add(m.id); break; } } });
       // 21/12: حركة تعديل الفاتورة (بنفس تاريخها) بتتجمع مع سطر الفاتورة الأصلي، فالسطر يبين الكمية بعد التعديل
       const grp = new Map(), vis = [];
-      mv.filter(m => !hid.has(m.id)).forEach(m => { const k = ['sale', 'purchase'].includes(m.ref_type) && m.ref_id != null ? m.ref_type + ':' + m.ref_id + ':' + m.move_date : null;
+      mv.filter(m => !hid.has(m.id)).forEach(m => { const k = ['sale', 'purchase', 'purchase_return'].includes(m.ref_type) && m.ref_id != null ? m.ref_type + ':' + m.ref_id + ':' + m.move_date : null;
         const g = k && grp.get(k); if (g) { g.qty = Number(g.qty) + Number(m.qty); return; } const c = { ...m }; if (k) grp.set(k, c); vis.push(c); });
       const nHid = mv.filter(m => hid.has(m.id) && m.move_date >= a && m.move_date <= b).length;
       let bal = vis.filter(m => m.move_date < a).reduce((x, m) => x + Number(m.qty), 0); const rs = vis.filter(m => m.move_date >= a && m.move_date <= b && Math.abs(Number(m.qty)) > 1e-9);
