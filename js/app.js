@@ -96,13 +96,23 @@ function bindAttach(root, id = 'att') {
   host.addEventListener('paste', e => { if (!z.isConnected || ($$('.att-zone', host).length > 1 && !z.contains(document.activeElement))) return; const fs = [...(e.clipboardData?.items || [])].filter(x => x.kind === 'file').map(x => x.getAsFile()).filter(Boolean); if (fs.length) { e.preventDefault(); add(fs); } });
   return () => files.splice(0);
 }
+// لصق لقطة شاشة (PrtScr ثم Ctrl+V) جوه خانة الملحوظات نفسها، والمصغرات بتظهر في prev تحتها
+function bindNotesPaste(ta, prev, onChange) {
+  const files = [], urls = new Map(), url = f => urls.get(f) || urls.set(f, URL.createObjectURL(f)).get(f);
+  const draw = () => { prev.innerHTML = files.map((f, i) => `<span class="att-th"><a href="${url(f)}" target="_blank" title="دوس تكبّرها"><img src="${url(f)}" alt="صورة ${i + 1}"></a><button type="button" data-rm="${i}" title="شيل الصورة">✕</button></span>`).join(''); onChange?.(files); };
+  const add = list => { const im = [...list].filter(f => /^image\//.test(f.type)), room = 6 - files.length; if (im.length > room) toast('أقصى حاجة 6 صور للفاتورة', 'warn'); files.push(...im.slice(0, room)); draw(); };
+  prev.onclick = e => { const b = e.target.closest('[data-rm]'); if (b) { files.splice(+b.dataset.rm, 1); draw(); } };
+  ta.addEventListener('paste', e => { const d = e.clipboardData; if (!d || d.getData('text/plain')) return;   // النسخ من إكسل فيه نص وصورة مع بعض: النص هو المقصود
+    const fs = [...d.items].filter(x => x.kind === 'file' && /^image\//.test(x.type)).map(x => x.getAsFile()).filter(Boolean); if (fs.length) { e.preventDefault(); add(fs); } });
+  return { files, add };
+}
 async function uploadAttachments(ref, refId, files) {
   if (!files?.length || !refId) return 0; let ok = 0;
   for (const f of files) {
     try { const b = await shrinkImage(f), path = `${ref}/${refId}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.jpg`;
       const { error } = await sb.storage.from('receipts').upload(path, b, { contentType: 'image/jpeg', upsert: false }); if (error) throw error;
       await q(sb.from('attachments').insert({ ref_table: ref, ref_id: refId, path, bytes: b.size })); ok++;
-    } catch (e) { toast('الحركة اتسجلت، بس صورة مترفعتش (' + (e.message || '') + '). ضيفها بعدين من 📎 في الكشف.', 'warn'); }
+    } catch (e) { toast((ref === 'purchase' ? 'الفاتورة اتحفظت' : 'الحركة اتسجلت') + '، بس صورة مترفعتش (' + (e.message || '') + '). ضيفها بعدين من 📎 في ' + (ref === 'purchase' ? 'الفاتورة نفسها.' : 'الكشف.'), 'warn'); }
   }
   if (ok) toast(ok === 1 ? 'اتحفظت الصورة' : `اتحفظت ${ok} صور`);
   return ok;
@@ -124,10 +134,10 @@ async function showAttachments(ref, refId, title = '', v = null) {
       const why = await ask('إلغاء الحركة', `إشعار ${esc(v.no)} بمبلغ ${money(v.amount)} ج هيتلغي، ورصيد ${esc(v.party)} والخزنة هيرجعوا زي ما كانوا. الحركة مش هتتمسح، هتفضل ظاهرة ملغية بالسبب. اكتب السبب:`, { ok: 'إلغاء الحركة', danger: true, input: 'السبب' }); if (!why) return;
       await q(sb.rpc('cancel_payment', { p_table: ref, p_id: +refId, p_reason: why })); toast('اتلغت الحركة');
       document.querySelectorAll('.modal-bg').forEach(x => x.remove()); route(); };
-    $('#attsv', m).onclick = e => { const fs = get(); if (!fs.length) return toast('اختار صورة الأول', 'err'); busy(e.currentTarget, async () => { await uploadAttachments(ref, refId, fs); close(); showAttachments(ref, refId, title, v); }); };
+    $('#attsv', m).onclick = e => { const fs = get(); if (!fs.length) return toast('اختار صورة الأول', 'err'); busy(e.currentTarget, async () => { await uploadAttachments(ref, refId, fs); document.dispatchEvent(new Event('att-changed')); close(); showAttachments(ref, refId, title, v); }); };
     $('.att-grid', m).onclick = async e => { const h = e.target.closest('[data-hide]')?.dataset.hide; if (!h) return;
       const r = await ask('إخفاء الصورة', 'الصورة مش هتتمسح، هتتخفى بس. اكتب السبب:', { ok: 'إخفاء', danger: true, input: 'السبب' }); if (!r) return;
-      await q(sb.from('attachments').update({ hidden: true, hide_reason: r }).eq('id', +h)); close(); showAttachments(ref, refId, title, v); }; });
+      await q(sb.from('attachments').update({ hidden: true, hide_reason: r }).eq('id', +h)); document.dispatchEvent(new Event('att-changed')); close(); showAttachments(ref, refId, title, v); }; });
 }
 // تعديل تحصيل/سداد (054): المبلغ والتاريخ والخزنة والطرف والملاحظة، بسبب بيتسجل. الأرصدة والخزن بتتظبط لوحدها
 function editPayment(ref, id, v) {
@@ -1469,6 +1479,7 @@ async function showPurchase(id, after) {
     body: `<div class="muted" style="margin-bottom:8px">${pu.purchase_date} · سجّلها ${esc(uname(pu.created_by))}${pu.received_name ? ' · استلمها ' + esc(pu.received_name) : ''}${pu.status !== 'posted' ? ' · <b class="text-danger">ملغية</b>' : ''}</div>
       <div id="pel"></div>
       ${canEd ? `<div class="form-group" style="margin-top:10px"><label>ملحوظات</label><textarea id="pent" rows="2" placeholder="اختياري">${esc(pu.notes || '')}</textarea></div>` : pu.notes ? `<p style="margin-top:10px"><b>ملحوظات:</b> ${esc(pu.notes)}</p>` : ''}
+      <div id="peatt"></div>
       ${canEd ? `<div class="row" style="margin-top:10px;align-items:flex-end"><div class="form-group" style="flex:1 1 200px"><label>المورد</label><select id="pesup" data-search>${(S.suppliers || []).filter(s => s.id === pu.supplier_id || !s.is_expense).map(s => `<option value="${s.id}"${s.id === pu.supplier_id ? ' selected' : ''}>${esc(s.name)}</option>`).join('')}</select></div><div class="form-group" style="flex:0 0 140px"><label>خصم المورد</label><input id="ped" type="number" min="0" value="${+pu.discount || 0}"></div>
         <div class="form-group" style="flex:0 0 140px"><label>المدفوع</label><input id="pepd" type="number" min="0" value="${paid}"></div>
         <div class="form-group" style="flex:1 1 170px"><label>اتدفع من</label><select id="pepm" class="acc-sel">${accountOptions(payAcc)}</select></div>
@@ -1483,6 +1494,11 @@ async function showPurchase(id, after) {
       <td>${canEd ? `<input type="number" min="0" data-i="${i}" data-f="qty" value="${l.qty}" style="width:100px">` : fmt(l.qty)}</td><td>${canEd ? `<input type="number" min="0" data-i="${i}" data-f="cost" value="${l.cost}" style="width:110px">` : money(l.cost)}</td><td class="n">${money(l.qty * l.cost)}</td></tr>`).join(''), { max: false });
     m.addEventListener('input', e => { const t = e.target; if (t.dataset.f) { L[t.dataset.i][t.dataset.f] = Number(t.value) || 0; t.closest('tr').querySelector('.n').textContent = money(L[t.dataset.i].qty * L[t.dataset.i].cost); } sum(); });
     gridNav($('#pel', m), {}); sum();
+    const shots = async () => { const rs = await qSoft(sb.from('attachments').select('id,path').eq('ref_table', 'purchase').eq('ref_id', id).eq('hidden', false).order('id'));
+      const us = rs.length ? (await sb.storage.from('receipts').createSignedUrls(rs.map(r => r.path), 3600)).data || [] : [], box = $('#peatt', m); if (!box) return;
+      box.innerHTML = rs.length || canMoney() ? `<div class="att-prev att-saved">${us.map((u, i) => `<a class="att-th" href="${esc(u.signedUrl || '#')}" target="_blank" rel="noopener" title="دوس تكبّرها"><img src="${esc(u.signedUrl || '')}" alt="صورة ${i + 1}"></a>`).join('')}${canMoney() ? `<button class="btn btn-ghost btn-sm" data-att="purchase:${id}">📎 ${rs.length ? 'إضافة / إخفاء صور' : 'إضافة صورة'}</button>` : ''}</div>` : ''; };
+    const reShots = () => m.isConnected ? shots() : document.removeEventListener('att-changed', reShots);
+    document.addEventListener('att-changed', reShots); shots();
     if (canEd) $('#pret', m).onclick = () => { close(); purchaseReturn(pu, ls, after); };
     if (canEd) $('#pepm', m).onchange = sum;
     if (canEd) $('#pesv', m).onclick = e => { const np = Number($('#pepd', m).value) || 0, nacc = +$('#pepm', m).value || null, payCh = np !== paid || (np > 0 && nacc !== payAcc);
@@ -3223,6 +3239,7 @@ SCREENS.approve = async (el) => {
 };
 
 // ---------- فاتورة شراء ----------
+const purShots = { key: '', files: [] };   // صور المسودة: بتفضل طول ما البرنامج مفتوح (مش بتتحفظ مع المسودة على الجهاز)
 SCREENS.purchase = async (el) => {
   const soon = addDays(today(), 90);
   el.innerHTML = `<div class="page-header purchase-head"><h2>${ico('cart')} فاتورة شراء</h2><span class="sp"></span><a class="btn btn-ghost btn-sm" href="#balances">أرصدة الموردين</a></div>
@@ -3232,7 +3249,7 @@ SCREENS.purchase = async (el) => {
     <div id="pdraft"></div><div class="muted" style="margin:4px 0 6px;font-size:12px">اكتب جزء من اسم الصنف واختار بـ Enter. Enter بيمشي للخانة اللي بعدها، والأسهم بتتحرك بين الخانات زي الإكسل، وآخر سطر بيزوّد سطر جديد لوحده.</div>
     ${table('<th>م</th><th>الصنف</th><th>الكمية</th><th>سعر الجملة</th><th>الصلاحية (شهر/سنة)</th><th>التشغيلة</th><th class="n">الإجمالي</th>', '', { max: false })}
     <button class="btn btn-ghost btn-sm" id="padd" style="margin-top:8px">${ico('plus')} سطر</button>
-    <div class="form-group" style="margin-top:12px"><label>ملحوظات <small class="muted">(اختياري)</small></label><textarea id="pnotes" rows="2" placeholder="أي ملحوظة على الفاتورة دي"></textarea></div>
+    <div class="form-group" style="margin-top:12px"><label>ملحوظات <small class="muted">(اختياري)</small></label><textarea id="pnotes" rows="2" placeholder="أي ملحوظة على الفاتورة دي، أو الصق هنا صورة الشاشة (PrtScr وبعدها Ctrl+V)"></textarea><div class="att-prev" id="pshots"></div></div>
     <div class="cols-2" style="margin-top:12px"><div class="alert alert-info" style="align-self:start">لو سعر الجملة اختلف عن المسجل، هيروح طلب للمدير يعتمده قبل ما يتغير. الصلاحية إجباري للأدوية.</div>
       <div class="summary" style="margin:0"><div class="r"><span class="muted">إجمالي الأصناف</span><b class="num" id="psub">0</b></div><div class="r"><span class="muted">خصم المورد</span><input id="pdisc" type="number" min="0" value="0"></div><div class="r net"><span>الصافي</span><b id="pt">0</b></div>
       <div class="r"><span class="muted">المدفوع (دفع)</span><span style="display:flex;gap:6px"><select id="ppm" class="acc-sel" style="width:170px" title="اتدفع من">${accountOptions()}</select><input id="ppd" type="number" min="0" value="0" style="width:120px"></span></div>
@@ -3244,7 +3261,8 @@ SCREENS.purchase = async (el) => {
   const plist = async () => { let qq = sb.from('purchases').select('*').eq('status', 'posted').gte('purchase_date', $('#pl1').value).lte('purchase_date', $('#pl2').value).order('id', { ascending: false }).limit(300);
     if ($('#plsu').value) qq = qq.eq('supplier_id', +$('#plsu').value); const ps = await q(qq);
     const ls = ps.length ? await q(sb.from('purchase_lines').select('purchase_id,qty,cost').in('purchase_id', ps.map(p => p.id))) : [];
-    $('#plst').innerHTML = ps.length ? table('<th>التاريخ</th><th>المورد</th><th>رقم فاتورة المورد</th><th class="n">الصافي</th><th>ملحوظات</th><th>سجّلها</th>', ps.map(p => `<tr class="click" data-pid="${p.id}"><td class="num">${p.purchase_date}</td><td>${esc(byId(S.suppliers, p.supplier_id)?.name || '')}</td><td class="num">${esc(p.supplier_invoice_no || '#' + p.id)}</td><td class="n">${money(pSign(p) * ls.filter(l => l.purchase_id === p.id).reduce((a, l) => a + l.qty * l.cost, 0) - Number(p.discount || 0))}${p.is_return ? ' ' + badge('cancelled', 'مرتجع') : ''}</td><td class="muted" style="max-width:220px;white-space:normal">${esc(p.notes || '')}</td><td>${esc(uname(p.created_by))}</td></tr>`).join(''), { max: false }) : empty('مفيش فواتير شراء في الفترة دي'); };
+    const ac = await attCounts('purchase', ps.map(p => p.id));
+    $('#plst').innerHTML = ps.length ? table('<th>التاريخ</th><th>المورد</th><th>رقم فاتورة المورد</th><th class="n">الصافي</th><th>ملحوظات</th><th>سجّلها</th>', ps.map(p => `<tr class="click" data-pid="${p.id}"><td class="num">${p.purchase_date}</td><td>${esc(byId(S.suppliers, p.supplier_id)?.name || '')}</td><td class="num">${esc(p.supplier_invoice_no || '#' + p.id)}</td><td class="n">${money(pSign(p) * ls.filter(l => l.purchase_id === p.id).reduce((a, l) => a + l.qty * l.cost, 0) - Number(p.discount || 0))}${p.is_return ? ' ' + badge('cancelled', 'مرتجع') : ''}</td><td class="muted" style="max-width:220px;white-space:normal">${esc(p.notes || '')}${ac.get('purchase:' + p.id) ? ' ' + attBtn('purchase', p.id, ac.get('purchase:' + p.id)) : ''}</td><td>${esc(uname(p.created_by))}</td></tr>`).join(''), { max: false }) : empty('مفيش فواتير شراء في الفترة دي'); };
   ['#plsu', '#pl1', '#pl2'].forEach(x => $(x).onchange = plist); plist();
   $('#plst').onclick = e => { const r = e.target.closest('[data-pid]'); if (r) showPurchase(+r.dataset.pid, plist); };
   const body = $('tbody', el);
@@ -3260,6 +3278,8 @@ SCREENS.purchase = async (el) => {
   for (let i = 0; i < 5; i++) addR();
   $('#padd').onclick = addR;
   gridNav(body, { onNewRow: addR });
+  const kept = purShots.key === PK ? [...purShots.files] : [];
+  const shots = bindNotesPaste($('#pnotes'), $('#pshots'), fs => { S.dirty = fs.length > 0; if (!$('#pdr1')) Object.assign(purShots, { key: PK, files: [...fs] }); });
   const saveDraft = e => { if (e?.target?.closest?.('#plsu,#pl1,#pl2') || $('#pdr1')) return; const rs = $$('tr', body).map(r => [$('.pp', r).value, $('.pq', r).value, $('.pc', r).value, $('.pe', r).value, $('.pb', r).value]).filter(r => r.some(Boolean));
     if (rs.length) localStorage[PK] = JSON.stringify({ su: $('#su').value, sn: $('#sn').value, sd: $('#sd').value, disc: $('#pdisc').value, nt: $('#pnotes').value, rs, at: Date.now() }); else localStorage.removeItem(PK); };
   el.addEventListener('input', saveDraft); el.addEventListener('change', saveDraft);
@@ -3268,8 +3288,9 @@ SCREENS.purchase = async (el) => {
     $('#pdr1').onclick = () => { $('#su').value = dr.su || ''; $('#sn').value = dr.sn || ''; $('#sd').value = dr.sd || today(); $('#pdisc').value = dr.disc || 0; $('#pnotes').value = dr.nt || '';
       while ($$('tr', body).length < dr.rs.length) addR();
       dr.rs.forEach((r, i) => { const tr = $$('tr', body)[i]; ['.pp', '.pq', '.pc', '.pe', '.pb'].forEach((c, j) => $(c, tr).value = r[j] || ''); body.oninput({ target: $('.pp', tr) }); });
-      $('#pdraft').innerHTML = ''; };
-    $('#pdr2').onclick = () => { localStorage.removeItem(PK); $('#pdraft').innerHTML = ''; }; }
+      $('#pdraft').innerHTML = ''; shots.add(kept); };
+    $('#pdr2').onclick = () => { localStorage.removeItem(PK); $('#pdraft').innerHTML = ''; shots.add([]); }; }
+  else purShots.files = [];
   const rows = () => $$('tr', body).map(r => ({ r, p: S.products.find(x => x.name.trim() === $('.pp', r).value.trim()), qty: Number($('.pq', r).value), cost: Number($('.pc', r).value), expiry: $('.pe', r).value, batch: $('.pb', r).value }));
   body.oninput = e => {
     const tr = e.target.closest('tr');
@@ -3302,7 +3323,7 @@ SCREENS.purchase = async (el) => {
       const sv = $('#su').value, suId = sv.startsWith('c') ? (await asSupplier(byId(S.customers, +sv.slice(1)))).id : +sv;
       const id = await q(sb.rpc('post_purchase', { p: { supplier_id: suId, supplier_invoice_no: $('#sn').value, purchase_date: $('#sd').value, notes: $('#pnotes').value.trim() || null, discount: Number($('#pdisc').value) || 0, paid: Number($('#ppd').value) || 0, pay_account: +$('#ppm').value || null,
         lines: rs.map(x => ({ product_id: x.p.id, qty: x.qty, cost: x.cost, expiry: x.expiry, batch: x.batch })) } }));
-      toast(`اتحفظت فاتورة الشراء #${id}`); localStorage.removeItem(PK); await loadRefs(); SCREENS.purchase(el);
+      toast(`اتحفظت فاتورة الشراء #${id}`); localStorage.removeItem(PK); purShots.files = []; S.dirty = false; await uploadAttachments('purchase', id, shots.files); await loadRefs(); SCREENS.purchase(el);
     });
   };
 };
