@@ -814,3 +814,5 @@ html,body{overflow-x:hidden}
   .xg-foot{position:sticky;bottom:0;background:#fff;padding:8px 0}.xg-foot #xgsave{flex:1}
 }
 @media(min-width:601px) and (max-width:900px){.xg td.xg-w{grid-column:1/2}.xg td.xg-m{grid-column:2/4}}
+.att-saved{align-items:center;margin:8px 0}.att-saved .att-th img,#pshots .att-th img{width:120px;height:76px;display:block}
+@media print{.att-saved{display:none!important}}
