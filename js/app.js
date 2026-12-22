@@ -694,7 +694,7 @@ function datePop(inp) {
 }
 document.addEventListener('focusin', e => { const t = e.target; if (t.matches?.('input[type=date]:not([disabled]):not([readonly])') && !t.closest('.dpop')) datePop(t); });
 // ---------- التراجع عن عملية (لكل اليوزرات) ----------
-// بيعرض كل عملياتك انت النهارده، والتراجع = إلغاء العملية بسبب مسجل باسمك (مفيش مسح نهائي أبدًا)
+// بيعرض كل عمليات النهارده لكل المستخدمين، والتراجع = إلغاء العملية بسبب مسجل باسمك (مفيش مسح نهائي أبدًا)
 const UNDO_WHY = 'تراجع عن عملية';
 // تعديل فاتورة/حركة: الرجوع فيه = تعديل جديد بالبيانات القديمة من السجل
 function undoEditCall(k, id, o, n) {
@@ -708,69 +708,71 @@ function undoEditCall(k, id, o, n) {
   return () => sb.rpc('edit_payment', { p_table: k, p_id: id, p_reason: reason, p: { amount: Math.abs(o.amount), date: o.pay_date || o.exp_date, account_id: o.account_id, party_id: o.customer_id || (k === 'supplier' ? o.supplier_id : null), notes: o.notes } });
 }
 async function undoOps() {
+  // كل يوزر بيشوف حركات كل المستخدمين (طلب المدير 22/12) في حدود صلاحيته؛ اللي السيرفر مش هيسمح بإلغائه بيظهر من غير زرار
   const r = S.me.role, me = S.me.id, t0 = today() + 'T00:00:00+02:00', ops = []; let failed = false;
   const run = async p => { try { const x = await p; if (x.error) throw x.error; return x.data || []; } catch (e) { console.warn('undo', e); failed = true; return []; } };
-  const mine = (t, st = 'posted') => run(sb.from(t).select('*').eq('created_by', me).eq('status', st).gte('created_at', t0).order('id', { ascending: false }).limit(1000));
-  const add = (g, at, t, go) => ops.push({ g, at, t, go });
-  if (r === 'warehouse') (await mine('invoices', 'pending')).forEach(i => add('فواتير', i.created_at, `فاتورة #${i.id} — ${icname(i)}`, () => sb.rpc('cancel_warehouse_invoice', { p_id: i.id, p_reason: UNDO_WHY })));
+  const todays = (t, st = 'posted') => run(sb.from(t).select('*').eq('status', st).gte('created_at', t0).order('id', { ascending: false }).limit(1000));
+  const add = (g, x, t, go) => ops.push({ g, at: x.created_at, by: x.created_by, t, go });
+  if (r === 'warehouse' || canMoney()) (await todays('invoices', 'pending')).forEach(i => add('فواتير', i, `فاتورة #${i.id} — ${icname(i)}`, r === 'warehouse' && i.created_by !== me ? null : () => sb.rpc('cancel_warehouse_invoice', { p_id: i.id, p_reason: UNDO_WHY })));
   if (r === 'reviewer' || r === 'manager')
-    (await run(sb.from('invoices').select('*').eq('return_requested_by', me).eq('status', 'pending'))).forEach(i => add('فواتير', i.return_requested_at, `طلب رجوع فاتورة #${i.id} — ${icname(i)}`, () => sb.rpc('withdraw_return', { p_ids: [i.id] })));
+    (await run(sb.from('invoices').select('*').not('return_requested_by', 'is', null).eq('status', 'pending'))).forEach(i => add('فواتير', { created_at: i.return_requested_at, created_by: i.return_requested_by }, `طلب رجوع فاتورة #${i.id} — ${icname(i)}`, () => sb.rpc('withdraw_return', { p_ids: [i.id] })));
   if (!canMoney()) return { ops, failed };
   const [ap, cp, sp, ex, vo, tr, pt, pm, pu, fl, dm, ed] = await Promise.all([
-    run(sb.from('invoices').select('*').eq('approved_by', me).eq('status', 'approved').gte('approved_at', t0).order('id', { ascending: false }).limit(1000)),
-    ...['customer_payments', 'supplier_payments', 'expenses', 'cash_vouchers', 'account_transfers', 'party_transfers', 'person_moves', 'purchases'].map(t => mine(t)), mine('fuel_logs', 'open'), mine('driver_moves'),
+    run(sb.from('invoices').select('*').eq('status', 'approved').gte('approved_at', t0).order('id', { ascending: false }).limit(1000)),
+    ...['customer_payments', 'supplier_payments', 'expenses', 'cash_vouchers', 'account_transfers', 'party_transfers', 'person_moves', 'purchases'].map(t => todays(t)), todays('fuel_logs', 'open'), todays('driver_moves'),
     run(sb.from('invoice_edits').select('*').gte('created_at', t0).order('id', { ascending: false }).limit(1000))]);
   // آخر تعديل بس لكل مستند هو اللي ينفع نرجع فيه؛ والحفظة الواحدة ممكن تبقى سطرين (الأصناف + بيانات الفاتورة) بنفس الوقت
   const last = new Map();
   ed.forEach(e => { const k = e.kind + ':' + e.doc_id, g = last.get(k); if (!g) last.set(k, { ...e, o: { ...e.old_data }, n: { ...e.new_data } }); else if (g.created_at === e.created_at) { Object.assign(g.o, e.old_data); Object.assign(g.n, e.new_data); g.old_total = e.old_total; } });
-  const eds = [...last.values()].filter(e => e.created_by === me && !(e.reason || '').startsWith('تراجع عن') && (!['sale', 'purchase'].includes(e.kind) || e.o.lines?.length));
+  const eds = [...last.values()].filter(e => !(e.reason || '').startsWith('تراجع عن') && (!['sale', 'purchase'].includes(e.kind) || e.o.lines?.length));
   const ids = k => eds.filter(e => e.kind === k).map(e => e.doc_id), docs = (t, k) => ids(k).length ? run(sb.from(t).select('*').in('id', ids(k))) : [];
   const [dS, dP, dC, dU, dX, pl] = await Promise.all([docs('invoices', 'sale'), docs('purchases', 'purchase'), docs('customer_payments', 'customer'), docs('supplier_payments', 'supplier'), docs('expenses', 'expense'),
     pu.length ? run(sb.from('purchase_lines').select('purchase_id,qty,cost').in('purchase_id', pu.map(p => p.id))) : []]);
   await ensureCustomers([...ap, ...cp, ...dS, ...dC].map(x => x.customer_id));
   const sup = id => byId(S.suppliers || [], id)?.name || '', pay = (k, id) => () => sb.rpc('cancel_payment', { p_table: k, p_id: id, p_reason: UNDO_WHY });
   const nt = x => x.notes ? ` (${x.notes})` : '';
-  ap.forEach(i => add('فواتير', i.approved_at, `اعتماد فاتورة ${i.invoice_no || '#' + i.id} — ${icname(i)} (المخزون والمديونية هيرجعوا)`, () => sb.rpc('cancel_invoice', { p_id: i.id, p_reason: UNDO_WHY })));
+  ap.forEach(i => add('فواتير', { created_at: i.approved_at, created_by: i.approved_by }, `اعتماد فاتورة ${i.invoice_no || '#' + i.id} — ${icname(i)} (المخزون والمديونية هيرجعوا)`, () => sb.rpc('cancel_invoice', { p_id: i.id, p_reason: UNDO_WHY })));
   // طرفين التحويل (ت.ط) بيتعرضوا سطر واحد من party_transfers، لأن التراجع بيلغيهم مع بعض
   const solo = x => !x.party_xfer_id;
-  cp.filter(solo).forEach(x => add(x.kind === 'discount' ? 'خصومات' : 'تحصيل', x.created_at, `${x.kind === 'discount' ? 'خصم' : 'تحصيل'} ${money(x.amount)} ${x.kind === 'discount' ? 'لـ' : 'من '}${icname(x)}`, pay('customer', x.id)));
-  sp.filter(solo).forEach(x => add('سداد', x.created_at, `سداد ${money(x.amount)} لمورد ${sup(x.supplier_id)}`, pay('supplier', x.id)));
-  ex.filter(solo).forEach(x => add('مصروفات', x.created_at, `مصروف ${money(x.amount)}${nt(x)}`, pay('expense', x.id)));
-  vo.forEach(x => add('تحويلات', x.created_at, `إشعار نقدية ${money(x.amount)}${nt(x)}`, pay('voucher', x.id)));
-  tr.forEach(x => add('تحويلات', x.created_at, `تحويل ${money(x.amount)} بين الحسابات${nt(x)}`, pay('transfer', x.id)));
-  pt.forEach(x => add('تحويلات', x.created_at, `تحويل ${money(x.amount)} من ${x.cr_name || ''} إلى ${x.dr_name || ''} (الطرفين هيتلغوا)`, () => sb.rpc('cancel_party_transfer', { p_id: x.id, p_reason: UNDO_WHY })));
-  pm.filter(solo).forEach(x => add('سلف وأشخاص', x.created_at, `${PM[x.kind]?.[0] || 'حركة'} ${money(x.amount)} — ${pname(x.person_id)}`, () => sb.rpc('cancel_person_move', { p_id: x.id, p_reason: UNDO_WHY })));
+  cp.filter(solo).forEach(x => add(x.kind === 'discount' ? 'خصومات' : 'تحصيل', x, `${x.kind === 'discount' ? 'خصم' : 'تحصيل'} ${money(x.amount)} ${x.kind === 'discount' ? 'لـ' : 'من '}${icname(x)}`, pay('customer', x.id)));
+  sp.filter(solo).forEach(x => add('سداد', x, `سداد ${money(x.amount)} لمورد ${sup(x.supplier_id)}`, pay('supplier', x.id)));
+  ex.filter(solo).forEach(x => add('مصروفات', x, `مصروف ${money(x.amount)}${nt(x)}`, pay('expense', x.id)));
+  vo.forEach(x => add('تحويلات', x, `إشعار نقدية ${money(x.amount)}${nt(x)}`, pay('voucher', x.id)));
+  tr.forEach(x => add('تحويلات', x, `تحويل ${money(x.amount)} بين الحسابات${nt(x)}`, pay('transfer', x.id)));
+  pt.forEach(x => add('تحويلات', x, `تحويل ${money(x.amount)} من ${x.cr_name || ''} إلى ${x.dr_name || ''} (الطرفين هيتلغوا)`, () => sb.rpc('cancel_party_transfer', { p_id: x.id, p_reason: UNDO_WHY })));
+  pm.filter(solo).forEach(x => add('سلف وأشخاص', x, `${PM[x.kind]?.[0] || 'حركة'} ${money(x.amount)} — ${pname(x.person_id)}`, () => sb.rpc('cancel_person_move', { p_id: x.id, p_reason: UNDO_WHY })));
   pu.forEach(p => { const v = pl.filter(l => l.purchase_id === p.id).reduce((a, l) => a + l.qty * l.cost, 0) - Number(p.discount || 0);
-    add(p.is_return ? 'مرتجعات' : 'فواتير شراء', p.created_at, p.is_return ? `مرتجع للمورد ${sup(p.supplier_id)} بقيمة ${money(v)} (البضاعة هترجع المخزن)` : `فاتورة شراء ${p.supplier_invoice_no || '#' + p.id} من ${sup(p.supplier_id)} بقيمة ${money(v)} (المخزون والمدفوع معاها هيرجعوا)`,
+    add(p.is_return ? 'مرتجعات' : 'فواتير شراء', p, p.is_return ? `مرتجع للمورد ${sup(p.supplier_id)} بقيمة ${money(v)} (البضاعة هترجع المخزن)` : `فاتورة شراء ${p.supplier_invoice_no || '#' + p.id} من ${sup(p.supplier_id)} بقيمة ${money(v)} (المخزون والمدفوع معاها هيرجعوا)`,
       () => sb.rpc('cancel_purchase', { p_id: p.id, p_reason: UNDO_WHY })); });
-  fl.forEach(x => add('مصروفات', x.created_at, `جاز/زيت على الحساب ${money(x.amount)} — ${sup(x.supplier_id)}`, () => sb.rpc('cancel_fuel_log', { p_id: x.id, p_reason: UNDO_WHY })));
-  dm.forEach(x => add('ورق المناديب', x.created_at, `${{ load: 'تحميل', return: 'راجع', dead: 'نافق' }[x.kind] || x.kind} ${fmt(x.qty)} ${prod(x.product_id)?.name || ''} — ${pname(x.driver_id)}`, () => sb.rpc('cancel_driver_move', { p_id: x.id, p_reason: UNDO_WHY })));
+  fl.forEach(x => add('مصروفات', x, `جاز/زيت على الحساب ${money(x.amount)} — ${sup(x.supplier_id)}`, () => sb.rpc('cancel_fuel_log', { p_id: x.id, p_reason: UNDO_WHY })));
+  dm.forEach(x => add('ورق المناديب', x, `${{ load: 'تحميل', return: 'راجع', dead: 'نافق' }[x.kind] || x.kind} ${fmt(x.qty)} ${prod(x.product_id)?.name || ''} — ${pname(x.driver_id)}`, () => sb.rpc('cancel_driver_move', { p_id: x.id, p_reason: UNDO_WHY })));
   const D = { sale: [dS, 'approved'], purchase: [dP, 'posted'], customer: [dC, 'posted'], supplier: [dU, 'posted'], expense: [dX, 'posted'] };
   eds.forEach(e => { const d = byId(D[e.kind][0], e.doc_id); if (!d || d.status !== D[e.kind][1]) return;
     const ret = e.kind === 'sale' && (e.reason || '').startsWith('مرتجع: ');
     const what = { sale: () => `${ret ? 'مرتجع من' : 'تعديل'} فاتورة ${d.invoice_no || '#' + d.id} — ${icname(d)}`, purchase: () => `تعديل فاتورة شراء ${d.supplier_invoice_no || '#' + d.id} — ${sup(d.supplier_id)}`,
       customer: () => `تعديل تحصيل ${icname(d)}`, supplier: () => `تعديل سداد ${sup(d.supplier_id)}`, expense: () => 'تعديل مصروف' }[e.kind]();
-    add(ret ? 'مرتجعات' : 'تعديلات', e.created_at, `${what}: ${money(e.old_total)} ← ${money(e.new_total)} (هيرجع زي ما كان)`, undoEditCall(e.kind, e.doc_id, e.o, e.n)); });
+    add(ret ? 'مرتجعات' : 'تعديلات', e, `${what}: ${money(e.old_total)} ← ${money(e.new_total)} (هيرجع زي ما كان)`, undoEditCall(e.kind, e.doc_id, e.o, e.n)); });
   return { ops, failed };
 }
 async function undoDialog() {
   const { ops, failed } = await undoOps(), r = S.me.role;
   ops.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
   const cnt = new Map(); ops.forEach(o => cnt.set(o.g, (cnt.get(o.g) || 0) + 1));
+  const who = new Map(); ops.forEach(o => who.set(o.by, (who.get(o.by) || 0) + 1));
   const warn = failed ? '<div class="alert alert-warn">جزء من العمليات ماتحمّلش. اقفل النافذة وافتحها تاني.</div>' : '';
-  modal({ title: 'التراجع عن عملية', wide: true, body: warn + (ops.length ? `<p class="muted" style="margin-top:0">دي كل العمليات اللي عملتها النهارده. التراجع بيلغي العملية ويسجل إنك رجعت فيها، ومفيش حاجة بتتمسح.</p>
+  modal({ title: 'التراجع عن عملية', wide: true, body: warn + (ops.length ? `<p class="muted" style="margin-top:0">دي كل عمليات النهارده لكل المستخدمين. التراجع بيلغي العملية ويسجل إنك رجعت فيها، ومفيش حاجة بتتمسح.</p>
       <div class="chips" style="margin-bottom:8px;flex-wrap:wrap"><button class="chip on" data-g="">الكل (${ops.length})</button>${[...cnt].map(([g, n]) => `<button class="chip" data-g="${esc(g)}">${esc(g)} (${n})</button>`).join('')}</div>
-      <input id="uq" placeholder="ابحث باسم أو مبلغ" style="width:100%;margin-bottom:8px"><div id="ul"></div>`
+      <div class="row" style="margin-bottom:8px">${who.size > 1 ? `<select id="uw" style="flex:0 1 220px"><option value="">كل المستخدمين</option>${[...who].map(([u, n]) => `<option value="${esc(u || '')}">${esc(uname(u) || 'غير معروف')} (${n})</option>`).join('')}</select>` : ''}<input id="uq" placeholder="ابحث باسم أو مبلغ" style="flex:1 1 200px"></div><div id="ul"></div>`
     : failed ? '' : empty('مفيش عمليات النهارده تقدر ترجع فيها', r === 'bookings' ? 'المندوب تقدر تغيّره من الشاشة على طول' : '', 'check')) }, (m, close) => {
     let g = '';
-    const draw = () => { const s = $('#uq', m).value.trim().replace(/,/g, '');
-      const xs = ops.map((o, i) => [o, i]).filter(([o]) => (!g || o.g === g) && (!s || o.t.replace(/,/g, '').includes(s)));
-      $('#ul', m).innerHTML = xs.length ? table('<th>العملية</th><th>الوقت</th><th></th>', xs.map(([o, i]) => `<tr><td>${esc(o.t)}</td><td class="num">${tm(o.at)}</td><td><button class="btn btn-ghost btn-sm text-danger" data-u="${i}">${ico('undo')} تراجع</button></td></tr>`).join('')) : empty('مفيش عملية بالبحث ده', '', 'check'); };
-    if (ops.length) { draw(); $('#uq', m).oninput = draw; }
+    const draw = () => { const w = $('#uw', m)?.value || '', s = $('#uq', m).value.trim().replace(/,/g, '');
+      const xs = ops.map((o, i) => [o, i]).filter(([o]) => (!g || o.g === g) && (!w || o.by === w) && (!s || o.t.replace(/,/g, '').includes(s)));
+      $('#ul', m).innerHTML = xs.length ? table('<th>العملية</th><th>مين عملها</th><th>الوقت</th><th></th>', xs.map(([o, i]) => `<tr><td>${esc(o.t)}</td><td>${esc(uname(o.by))}</td><td class="num">${tm(o.at)}</td><td>${o.go ? `<button class="btn btn-ghost btn-sm text-danger" data-u="${i}">${ico('undo')} تراجع</button>` : ''}</td></tr>`).join('')) : empty('مفيش عملية بالبحث ده', '', 'check'); };
+    if (ops.length) { draw(); $('#uq', m).oninput = draw; if ($('#uw', m)) $('#uw', m).onchange = draw; }
     m.addEventListener('click', async e => {
       const c = e.target.closest('[data-g]'); if (c) { g = c.dataset.g; $$('[data-g]', m).forEach(x => x.classList.toggle('on', x === c)); return draw(); }
       const b = e.target.closest('[data-u]'); if (!b || b.disabled) return; const o = ops[+b.dataset.u];
-      if (!(await ask('ترجع ولا لا؟', `هتتراجع عن: <b>${esc(o.t)}</b><br>العملية هتتلغي ومتسجلة باسمك. متأكد؟`, { ok: 'أيوه، ارجع', danger: true }))) return;
+      if (!(await ask('ترجع ولا لا؟', `هتتراجع عن: <b>${esc(o.t)}</b>${o.by !== S.me.id ? `<br>العملية دي عملها: <b>${esc(uname(o.by) || 'غير معروف')}</b>` : ''}<br>العملية هتتلغي ومتسجلة باسمك. متأكد؟`, { ok: 'أيوه، ارجع', danger: true }))) return;
       b.disabled = true; const { error } = await o.go(); if (error) { b.disabled = false; return toast(error.message, 'err'); }
       toast('اتراجعت عن العملية'); close(); await loadRefs(); indicators(); route();
     });
