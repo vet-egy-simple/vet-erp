@@ -676,6 +676,9 @@ html,body{overflow-x:hidden}
 .bird-grid td{height:auto!important}
 .bird-grid tr.on td{background:var(--success-bg)!important}
 .bird-grid input:focus{outline:0}
+.dup-l,.b-add{border:0;background:transparent;color:var(--primary,#164A5B);font:inherit;font-size:12px;font-weight:600;padding:0 6px;min-height:0;height:22px;cursor:pointer;opacity:.75}
+.dup-l:hover,.b-add:hover,.b-add:focus{opacity:1;text-decoration:underline}
+.bird-grid .b-x{display:inline-flex;vertical-align:middle;width:22px;height:22px;min-height:0}
 .bird-grid input.low{border-color:var(--danger)!important;color:var(--danger)}
 @media(max-width:900px){#bgrid{max-height:none}.bird-grid input{min-width:60px;height:38px!important}.bird-grid td:first-child{white-space:normal}}
 /* اختيار التاريخ السريع */
