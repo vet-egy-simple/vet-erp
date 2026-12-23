@@ -207,8 +207,28 @@ function toast(msg, kind = 'ok') {
   const d = document.createElement('div'); d.className = 'toast ' + (kind === true ? 'err' : kind); d.textContent = arMsg(msg);
   $('#toast').append(d); setTimeout(() => d.remove(), kind === 'err' || kind === true ? 7000 : 3500);
 }
+// Supabase بيرجّع 1000 سطر بالكتير في الطلب الواحد (حتى لو limit أكبر) ومن غير أي خطأ، فأي إجمالي على أكتر من 1000 سطر كان بيطلع ناقص (23/12).
+// لو الرد وصل للسقف بنعيد القراءة صفحات مترتبة بـ id لحد ما البيانات تخلص.
+const PAGE_MAX = 1000;
+async function fetchAll(p) {
+  const first = await p;
+  if (first.error || !Array.isArray(first.data) || first.data.length < PAGE_MAX || p?.method !== 'GET' || !p.url || typeof p.range !== 'function') return first;
+  const sp = p.url.searchParams, cap = sp.has('limit') ? Number(sp.get('limit')) : Infinity, ord = sp.get('order');
+  if (cap <= PAGE_MAX) return first;
+  if (!/(^|,)id(\.|,|$)/.test(ord || '')) p.order('id');
+  const data = [];
+  while (data.length < cap) {
+    const size = Math.min(PAGE_MAX, cap - data.length);
+    let res = await p.range(data.length, data.length + size - 1);
+    if (res.error?.code === '42703' && !data.length) { ord ? sp.set('order', ord) : sp.delete('order'); res = await p.range(0, size - 1); }   // view من غير عمود id
+    if (res.error) return res;
+    data.push(...res.data);
+    if (res.data.length < size) break;
+  }
+  return { ...first, data };
+}
 async function q(p) {
-  const { data, error } = await p;
+  const { data, error } = await fetchAll(p);
   if (error) { if (!isNetErr(error)) toast(error.message || 'حصل خطأ', 'err'); else if (Date.now() - (q.lastNet || 0) > 20000) { q.lastNet = Date.now(); toast('مفيش نت دلوقتي: الحاجة دي محتاجة نت. جرّب تاني لما النت يرجع.', 'warn'); } throw error; }
   return data;
 }
@@ -217,9 +237,9 @@ async function q(p) {
 // كل عملية ليها client_uid، فلو الرفع اتقطع واتعاد مبتتسجلش مرتين. الاعتماد والأرصدة والتقارير محتاجين نت.
 const isNetErr = e => !navigator.onLine || /Failed to fetch|NetworkError|Load failed|fetch failed|Network request failed|ERR_INTERNET|ERR_NETWORK/i.test(String(e?.message || e || ''));
 // قراءة مش ضرورية: لو مفيش نت ترجع قيمة بديلة من غير رسالة
-async function qSoft(p, fb = []) { try { const { data, error } = await p; if (error) { if (isNetErr(error)) return fb; throw error; } return data; } catch (e) { if (isNetErr(e)) return fb; toast(e.message || 'حصل خطأ', 'err'); throw e; } }
+async function qSoft(p, fb = []) { try { const { data, error } = await fetchAll(p); if (error) { if (isNetErr(error)) return fb; throw error; } return data; } catch (e) { if (isNetErr(e)) return fb; toast(e.message || 'حصل خطأ', 'err'); throw e; } }
 // قراءة بتتحفظ على الجهاز وتتقري منه لو مفيش نت
-async function qCached(key, p) { const k = 'offc:' + key; try { const { data, error } = await p; if (error) throw error; try { localStorage[k] = JSON.stringify(data); } catch {} return data; }
+async function qCached(key, p) { const k = 'offc:' + key; try { const { data, error } = await fetchAll(p); if (error) throw error; try { localStorage[k] = JSON.stringify(data); } catch {} return data; }
   catch (e) { if (isNetErr(e) && localStorage[k]) return JSON.parse(localStorage[k]); toast(isNetErr(e) ? 'مفيش نت ومفيش نسخة محفوظة للبيانات دي' : e.message, 'err'); throw e; } }
 const newUid = () => crypto.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => { const r = Math.random() * 16 | 0; return (c === 'x' ? r : (r & 3 | 8)).toString(16); });
 let _idb;
@@ -4672,7 +4692,8 @@ SCREENS.reports = async (el) => {
       <div class="form-group" style="flex:0"><button class="btn btn-primary" id="rgo">${ico('search')} عرض</button></div><div class="form-group" style="flex:0"><button class="btn btn-info" id="rpr">${ico('print')} طباعة</button></div></div></div><div class="page-section" id="rr"></div>`;
   const sales = async (a, b, cid) => {
     let qq = sb.from('invoices').select('*').eq('status', 'approved').gte('biz_date', a).lte('biz_date', b).order('invoice_no').limit(5000); if (cid) qq = qq.eq('customer_id', cid);
-    const invs = await q(qq); const ls = invs.length ? await q(sb.from('invoice_lines').select('*').in('invoice_id', invs.map(i => i.id)).eq('active', true)) : [];
+    const invs = await q(qq), ls = [];
+    for (let k = 0; k < invs.length; k += 300) ls.push(...await q(sb.from('invoice_lines').select('*').in('invoice_id', invs.slice(k, k + 300).map(i => i.id)).eq('active', true).order('id')));
     return { invs, ls };
   };
   const purch = async (a, b) => { const ps = await q(sb.from('purchases').select('*').eq('status', 'posted').gte('purchase_date', a).lte('purchase_date', b).order('id')); const ls = ps.length ? await q(sb.from('purchase_lines').select('*').in('purchase_id', ps.map(p => p.id))) : []; return { ps, ls }; };
