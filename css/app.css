@@ -818,3 +818,12 @@ html,body{overflow-x:hidden}
 @media(min-width:601px) and (max-width:900px){.xg td.xg-w{grid-column:1/2}.xg td.xg-m{grid-column:2/4}}
 .att-saved{align-items:center;margin:8px 0}.att-saved .att-th img,#pshots .att-th img{width:120px;height:76px;display:block}
 @media print{.att-saved{display:none!important}}
+
+/* اعتماد الفواتير: فلتر امبارح / متأخرة / بكرة */
+.qf{display:flex;flex-wrap:wrap;gap:6px;padding:8px;border-bottom:1px solid var(--border)}
+.qf .chip{padding:4px 10px;font-size:13px}
+.qf .chip.late:not(.on){border-color:#D97706;color:#B45309;background:#FFF4E5}
+.qf small{width:100%;font-size:12px}
+.qday{padding:7px 12px;background:#E8EFF4;color:#14263F;font-weight:700;font-size:14px;border-bottom:1px solid var(--border)}
+.qday small{color:var(--text-secondary);font-weight:600;font-size:12px}
+.qcard .qdrv{margin-top:5px;width:100%;height:32px;padding:2px 8px;font-size:13px}
