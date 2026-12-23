@@ -5,7 +5,7 @@
 // - طلبات Supabase (البيانات) مبتتخزنش هنا خالص؛ البرنامج نفسه بيحفظ نسخته وطابوره.
 // - صفحة فاتورة العميل (/f/) مبتتخزنش.
 const CACHE = 'vet-erp-v3', LIBS = 'vet-erp-libs-v1';
-const SHELL = ['./', './index.html', './css/app.css', './js/app.js', './js/config.js', './js/supabase-2.120.0.js', './img/logo.jpg', './manifest.json'];
+const SHELL = ['./', './index.html', './css/app.css', './js/app.js', './js/bigfetch.js', './js/config.js', './js/supabase-2.120.0.js', './img/logo.jpg', './manifest.json'];
 self.addEventListener('install', e => {
   self.skipWaiting();
   e.waitUntil(caches.open(CACHE).then(c => Promise.all(SHELL.map(u => c.add(new Request(u, { cache: 'reload' })).catch(() => {})))));
