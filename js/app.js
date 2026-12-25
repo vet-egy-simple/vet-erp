@@ -1582,7 +1582,7 @@ async function showInvoice(id, after) {
 SCREENS.stock = async (el, arg) => {
   await loadRefs();
   let mode = ['low', 'stale'].includes(arg) ? arg : 'all', days = 30, term = '', kind = 'الكل', sortK = 'name', dir = 1;
-  const showCost = !['warehouse', 'gm'].includes(S.me.role), canMin = ['warehouse', 'accountant', 'manager'].includes(S.me.role);
+  const showCost = !['warehouse', 'gm'].includes(S.me.role), canMin = ['warehouse', 'accountant', 'manager'].includes(S.me.role), canAdj = S.me.role === 'manager';
   // زراير التصنيف: الطيور لوحدها، وكل اللي مش طيور لوحده، وبعدهم كل تصنيف بمفرده
   const NOBIRD = 'الدواء والمستلزمات', ks = [...new Set(S.products.filter(p => !whHide(p)).map(p => p.kind))], hasBird = ks.includes('طيور');
   const kinds = ['الكل', ...(hasBird ? ['طيور', NOBIRD] : []), ...ks.filter(k => k !== 'طيور')];
@@ -1610,12 +1610,37 @@ SCREENS.stock = async (el, arg) => {
     rows.sort((a, b) => (sortK === 'name' ? a.name.localeCompare(b.name, 'ar') : (a[sortK] ?? 0) - (b[sortK] ?? 0)) * dir);
     const th = (k, t, n) => `<th class="sortable ${n ? 'n' : ''}" data-s="${k}">${t}${sortK === k ? (dir > 0 ? ' ▲' : ' ▼') : ''}</th>`;
     $('#sr').innerHTML = rows.length ? table(`${th('name', 'الصنف')}<th>التصنيف</th>${th('on_hand', 'الرصيد', 1)}${th('reserved', 'محجوز', 1)}${th('available', 'المتاح', 1)}${th('min_qty', 'حد الطلب', 1)}${showCost ? '<th class="n">سعر الجملة</th>' : ''}<th class="n">سعر البيع</th><th>آخر صرف</th><th>الحالة</th>`,
-      rows.map(s => `<tr><td><b>${esc(s.name)}</b><br><small class="muted">${esc(s.company || '')}</small></td><td>${esc(s.kind)}</td><td class="n">${fmt(s.on_hand)}</td><td class="n">${fmt(s.reserved)}</td><td class="n"><b>${fmt(s.available)}</b></td><td class="n">${canMin ? `<input type="number" min="0" class="mq" data-p="${s.product_id}" value="${Number(s.min_qty) || 0}" title="حد النواقص: لما المتاح يوصل له يظهر في النواقص" style="width:80px;height:32px;text-align:center">` : fmt(s.min_qty)}</td>
+      rows.map(s => `<tr><td><b>${esc(s.name)}</b><br><small class="muted">${esc(s.company || '')}</small></td><td>${esc(s.kind)}</td><td class="n">${fmt(s.on_hand)}${canAdj ? ` <button class="btn btn-secondary btn-sm" data-adj="${s.product_id}" title="تعديل رصيد الصنف">تعديل</button>` : ''}</td><td class="n">${fmt(s.reserved)}</td><td class="n"><b>${fmt(s.available)}</b></td><td class="n">${canMin ? `<input type="number" min="0" class="mq" data-p="${s.product_id}" value="${Number(s.min_qty) || 0}" title="حد النواقص: لما المتاح يوصل له يظهر في النواقص" style="width:80px;height:32px;text-align:center">` : fmt(s.min_qty)}</td>
       ${showCost ? `<td class="n">${money(s.p?.wholesale_price)}</td>` : ''}<td class="n">${money(s.sale_price)}</td><td class="num">${s.last_out || '—'}</td><td>${badge(s.st[0], s.st[1])}</td></tr>`).join(''),
       { cls: 'cards', foot: `<div class="tbl-foot"><span>${rows.length} صنف</span>${showCost ? `<span>قيمتهم بسعر الجملة: <b class="num">${money(valOf(rows))}</b></span>` : ''}</div>` }) : empty('مفيش أصناف هنا');
     $$('#sr tbody tr').forEach(tr => tr.querySelectorAll('td').forEach((td, k) => td.dataset.l = $$('#sr th')[k]?.textContent || ''));
   };
+  // 071: تعديل رصيد صنف واحد (المدير بس). الفرق بيتسجل حركة «تسوية» وبيظهر في «حركة صنف»
+  const adjust = async pid => {
+    const [st] = await q(sb.from('v_stock').select('*').eq('warehouse_id', 1).eq('product_id', pid)); if (!st) return toast('الصنف مش موجود', 'err');
+    S.stock.set(pid, st); draw();
+    const cur = Number(st.on_hand), res = Number(st.reserved);
+    modal({ title: 'تعديل رصيد: ' + esc(st.name),
+      body: `<p style="margin-top:0">الرصيد دلوقتي: <b class="num">${fmt(cur)}</b>${res ? ` · منه محجوز <b class="num">${fmt(res)}</b>` : ''}</p>
+        ${res ? `<p class="muted">المحجوز فواتير لسه متعتمدتش. لو بضاعتها خرجت من المخزن، زوّد الـ${fmt(res)} على اللي عدّيته، لأنها هتتخصم وقت الاعتماد.</p>` : ''}
+        <label>الرصيد الصحيح<input id="aq" inputmode="decimal" autocomplete="off"></label>
+        <label style="display:block;margin-top:10px">السبب<input id="ar" placeholder="مثلًا: جرد فعلي، تالف، غلطة إدخال"></label>
+        <p id="ad" class="muted" style="min-height:1.6em;margin-bottom:0"></p>`,
+      foot: `<button class="btn btn-primary" id="aok">حفظ الرصيد</button><button class="btn btn-secondary" data-x>رجوع</button>` }, (m, close) => {
+      const val = () => $('#aq', m).value.trim() === '' ? NaN : numAr($('#aq', m).value);
+      $('#aq', m).focus();
+      $('#aq', m).oninput = () => { const v = val(), d = v - cur; $('#ad', m).innerHTML = !(v >= 0) ? '' : Math.abs(d) < 1e-9 ? 'مفيش فرق' : `هيتسجل ${d > 0 ? 'زيادة' : 'نقص'} <b class="num">${fmt(Math.abs(d))}</b>${res ? ` · المتاح هيبقى <b class="num">${fmt(v - res)}</b>` : ''}`; };
+      $('#aok', m).onclick = e => busy(e.currentTarget, async () => {
+        const v = val(), why = $('#ar', m).value.trim();
+        if (!(v >= 0)) { $('#aq', m).focus(); return toast('اكتب الرصيد الصحيح', 'err'); }
+        if (!why) { $('#ar', m).focus(); return toast('اكتب السبب', 'err'); }
+        await q(sb.rpc('adjust_stock', { p_product: pid, p_qty: v, p_seen: cur, p_reason: why }));
+        close(); S.stock.set(pid, { ...st, on_hand: v, available: v - res }); draw(); toast(`رصيد ${st.name} بقى ${fmt(v)}`);
+      });
+    });
+  };
   el.onclick = e => {
+    const a = e.target.closest('[data-adj]'); if (a) return busy(a, () => adjust(+a.dataset.adj));
     const k = e.target.closest('[data-k]')?.dataset.k; if (k) { kind = k; draw(); }
     const m = e.target.closest('[data-m]')?.dataset.m; if (m) { mode = m; draw(); }
     const s = e.target.closest('[data-s]')?.dataset.s; if (s) { dir = sortK === s ? -dir : 1; sortK = s; draw(); }
