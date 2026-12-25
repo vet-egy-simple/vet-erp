@@ -704,6 +704,9 @@ function undoEditCall(k, id, o, n) {
     const p = { reason, lines: o.lines, discount: o.discount || 0 };
     ['customer_id', 'driver_id', 'biz_date', 'notes', 'supplier_id'].forEach(f => { if (f in o && diff(f)) p[f] = o[f]; });
     if (diff('paid') || diff('pay_account')) { p.paid = o.paid || 0; p.pay_account = o.pay_account; }
+    // صنف اتضاف في التعديل بيتشال، وصنف اتحذف بيرجع
+    if (k === 'purchase') { const has = (a, id) => (a || []).some(l => l.id === id);
+      p.lines = o.lines.map(l => has(n.lines, l.id) ? l : { ...l, restore: true }); p.remove = (n.lines || []).filter(l => !has(o.lines, l.id)).map(l => l.id); }
     return () => sb.rpc(k === 'sale' ? 'edit_sale_invoice3' : 'edit_purchase', { p_id: id, p });
   }
   return () => sb.rpc('edit_payment', { p_table: k, p_id: id, p_reason: reason, p: { amount: Math.abs(o.amount), date: o.pay_date || o.exp_date, account_id: o.account_id, party_id: o.customer_id || (k === 'supplier' ? o.supplier_id : null), notes: o.notes } });
@@ -1472,6 +1475,12 @@ async function editSaleInvoice(id, after) {
 }
 
 // ---------- فاتورة شراء: عرض وتعديل ----------
+// الأصناف اللي اتضافت/اتحذفت في تعديل فاتورة شراء (من السجل)
+function purLinesDiff(o, n) {
+  const names = (a, b) => (a || []).filter(l => !(b || []).some(x => x.id === l.id)).map(l => `${esc(prod(l.product_id)?.name || '#' + l.product_id)} (${fmt(l.qty)} × ${money(l.cost)})`).join('، ');
+  const add = names(n, o), rem = names(o, n);
+  return (add ? `<div class="muted">اتضاف: ${add}</div>` : '') + (rem ? `<div class="muted">اتحذف: ${rem}</div>` : '');
+}
 async function showPurchase(id, after) {
   const [[pu], ls, pays, log] = await Promise.all([q(sb.from('purchases').select('*').eq('id', id)), q(sb.from('purchase_lines').select('*').eq('purchase_id', id).order('id')),
     q(sb.from('supplier_payments').select('amount,account_id,party_xfer_id').eq('purchase_id', id).eq('status', 'posted')), q(sb.from('invoice_edits').select('*').eq('kind', 'purchase').eq('doc_id', id).order('id', { ascending: false }))]);
@@ -1480,6 +1489,7 @@ async function showPurchase(id, after) {
   const paid = pays.reduce((a, p) => a + +p.amount, 0), payAcc = pays.find(p => !p.party_xfer_id && p.account_id)?.account_id || defAccount(), canEd = canMoney() && pu.status === 'posted' && !pu.is_return;
   modal({ wide: true, title: `${pu.is_return ? 'مرتجع للمورد' : 'فاتورة شراء'} ${esc(pu.supplier_invoice_no || '#' + id)} · ${esc(byId(S.suppliers, pu.supplier_id)?.name || '')}`,
     body: `<div class="muted" style="margin-bottom:8px">${pu.purchase_date} · سجّلها ${esc(uname(pu.created_by))}${pu.received_name ? ' · استلمها ' + esc(pu.received_name) : ''}${pu.status !== 'posted' ? ' · <b class="text-danger">ملغية</b>' : ''}</div>
+      ${canEd ? `<div class="form-group" style="margin-bottom:8px"><label>ضيف صنف للفاتورة</label><div class="search-box">${ico('search')}<input id="pep" placeholder="اكتب جزء من اسم الصنف واختار" style="padding-inline-start:40px"></div></div>` : ''}
       <div id="pel"></div>
       ${canEd ? `<div class="form-group" style="margin-top:10px"><label>ملحوظات</label><textarea id="pent" rows="2" placeholder="اختياري">${esc(pu.notes || '')}</textarea></div>` : pu.notes ? `<p style="margin-top:10px"><b>ملحوظات:</b> ${esc(pu.notes)}</p>` : ''}
       <div id="peatt"></div>
@@ -1488,15 +1498,24 @@ async function showPurchase(id, after) {
         <div class="form-group" style="flex:1 1 170px"><label>اتدفع من</label><select id="pepm" class="acc-sel">${accountOptions(payAcc)}</select></div>
         <div class="form-group" style="flex:2"><label class="req">سبب التعديل</label><input id="per" placeholder="مثلًا: سعر الجملة اتكتب غلط"></div></div>` : ''}
       <div class="summary" id="pes"></div>
-      ${log.length ? `<details style="margin-top:10px"><summary>سجل تعديلات الفاتورة دي (${log.length})</summary>${table('<th>إمتى</th><th>مين</th><th>السبب</th><th class="n">قبل</th><th class="n">بعد</th>', log.map(r => `<tr><td class="num">${dt(r.created_at)}</td><td>${esc(uname(r.created_by))}</td><td>${esc(r.reason)}${r.old_data?.supplier_id && r.old_data.supplier_id !== r.new_data?.supplier_id ? `<div class="muted">المورد: ${esc(r.old_data.supplier || '')} ← ${esc(r.new_data.supplier || '')}</div>` : ''}${r.new_data && 'paid' in r.new_data && (+r.old_data?.paid || 0) !== (+r.new_data.paid || 0) ? `<div class="muted">المدفوع: ${money(r.old_data?.paid || 0)} ← ${money(r.new_data.paid || 0)}${r.new_data.pay_account ? ' (من ' + esc(accName(r.new_data.pay_account)) + ')' : ''}</div>` : ''}${r.new_data && 'notes' in r.new_data && (r.old_data?.notes || '') !== (r.new_data.notes || '') ? `<div class="muted">الملحوظات: ${esc(r.old_data?.notes || '—')} ← ${esc(r.new_data.notes || '—')}</div>` : ''}</td><td class="n">${money(r.old_total)}</td><td class="n">${money(r.new_total)}</td></tr>`).join(''), { max: false })}</details>` : ''}`,
+      ${log.length ? `<details style="margin-top:10px"><summary>سجل تعديلات الفاتورة دي (${log.length})</summary>${table('<th>إمتى</th><th>مين</th><th>السبب</th><th class="n">قبل</th><th class="n">بعد</th>', log.map(r => `<tr><td class="num">${dt(r.created_at)}</td><td>${esc(uname(r.created_by))}</td><td>${esc(r.reason)}${r.old_data?.lines && r.new_data?.lines ? purLinesDiff(r.old_data.lines, r.new_data.lines) : ''}${r.old_data?.supplier_id && r.old_data.supplier_id !== r.new_data?.supplier_id ? `<div class="muted">المورد: ${esc(r.old_data.supplier || '')} ← ${esc(r.new_data.supplier || '')}</div>` : ''}${r.new_data && 'paid' in r.new_data && (+r.old_data?.paid || 0) !== (+r.new_data.paid || 0) ? `<div class="muted">المدفوع: ${money(r.old_data?.paid || 0)} ← ${money(r.new_data.paid || 0)}${r.new_data.pay_account ? ' (من ' + esc(accName(r.new_data.pay_account)) + ')' : ''}</div>` : ''}${r.new_data && 'notes' in r.new_data && (r.old_data?.notes || '') !== (r.new_data.notes || '') ? `<div class="muted">الملحوظات: ${esc(r.old_data?.notes || '—')} ← ${esc(r.new_data.notes || '—')}</div>` : ''}</td><td class="n">${money(r.old_total)}</td><td class="n">${money(r.new_total)}</td></tr>`).join(''), { max: false })}</details>` : ''}`,
     foot: canEd ? `<button class="btn btn-danger" id="pret">مرتجع للمورد</button><button class="btn btn-primary" id="pesv">حفظ التعديل</button>` : '' },
   (m, close) => {
     const sum = () => { const nt = L.reduce((a, l) => a + l.qty * l.cost, 0) - (Number($('#ped', m)?.value ?? pu.discount) || 0);
       $('#pes', m).innerHTML = `<div class="r"><span class="muted">${canEd ? 'قبل التعديل' : 'الصافي'}</span><b class="num">${money(oldT)}</b></div>${canEd ? `<div class="r net"><span>بعد التعديل</span><b>${money(nt)}</b></div>` : ''}<div class="r"><span class="muted">اتدفع منها</span><span class="num">${money(canEd ? (Number($('#pepd', m).value) || 0) : paid)}</span></div>${canEd ? `<div class="r"><span class="muted">الباقي للمورد</span><span class="num">${money(nt - (Number($('#pepd', m).value) || 0))}</span></div>` : ''}`; };
-    $('#pel', m).innerHTML = table('<th>الصنف</th><th>الكمية</th><th>سعر الجملة</th><th class="n">الإجمالي</th>', L.map((l, i) => `<tr><td>${esc(prod(l.product_id)?.name)}</td>
-      <td>${canEd ? `<input type="number" min="0" data-i="${i}" data-f="qty" value="${l.qty}" style="width:100px">` : fmt(l.qty)}</td><td>${canEd ? `<input type="number" min="0" data-i="${i}" data-f="cost" value="${l.cost}" style="width:110px">` : money(l.cost)}</td><td class="n">${money(l.qty * l.cost)}</td></tr>`).join(''), { max: false });
+    const draw = focus => { $('#pel', m).innerHTML = table(`<th>الصنف</th><th>الكمية</th><th>سعر الجملة</th><th class="n">الإجمالي</th>${canEd ? '<th></th>' : ''}`, L.map((l, i) => `<tr><td>${esc(prod(l.product_id)?.name)}${l.id ? '' : ' <small class="text-success">جديد</small>'}</td>
+      <td>${canEd ? `<input type="number" min="0" data-i="${i}" data-f="qty" value="${l.qty}" style="width:100px">` : fmt(l.qty)}</td><td>${canEd ? `<input type="number" min="0" data-i="${i}" data-f="cost" value="${l.cost}" style="width:110px">` : money(l.cost)}</td><td class="n">${money(l.qty * l.cost)}</td>${canEd ? `<td><button type="button" class="btn btn-ghost btn-sm text-danger" data-rm="${i}" title="احذف الصنف من الفاتورة">× حذف</button></td>` : ''}</tr>`).join(''), { max: false }); sum(); if (focus != null) $(`[data-f="qty"][data-i="${focus}"]`, m)?.select(); };
     m.addEventListener('input', e => { const t = e.target; if (t.dataset.f) { L[t.dataset.i][t.dataset.f] = Number(t.value) || 0; t.closest('tr').querySelector('.n').textContent = money(L[t.dataset.i].qty * L[t.dataset.i].cost); } sum(); });
-    gridNav($('#pel', m), {}); sum();
+    if (canEd) {
+      m.addEventListener('click', e => { const x = e.target.closest('[data-rm]'); if (!x) return;
+        if (L.length === 1) return toast('الفاتورة مينفعش تبقى فاضية. ضيف الصنف الصح الأول، أو الغي الفاتورة كلها من «تراجع»', 'err');
+        L.splice(+x.dataset.rm, 1); draw(); });
+      picker($('#pep', m), { items: () => S.products.filter(p => p.active), text: p => p.name + ' ' + (p.company || ''), label: p => p.name, sub: p => `جملة ${money(p.wholesale_price)} ج${p.company ? ' · ' + esc(p.company) : ''}`,
+        onPick: p => { $('#pep', m).value = ''; const k = L.findIndex(l => l.product_id === p.id); if (k >= 0) toast('الصنف ده موجود في الفاتورة، اتضاف في سطر تاني', 'warn');
+          L.push({ product_id: p.id, qty: 1, cost: +p.wholesale_price || 0 }); draw(L.length - 1); } });
+    }
+    draw();
+    gridNav($('#pel', m), {});
     const shots = async () => { const rs = await qSoft(sb.from('attachments').select('id,path').eq('ref_table', 'purchase').eq('ref_id', id).eq('hidden', false).order('id'));
       const us = rs.length ? (await sb.storage.from('receipts').createSignedUrls(rs.map(r => r.path), 3600)).data || [] : [], box = $('#peatt', m); if (!box) return;
       box.innerHTML = rs.length || canMoney() ? `<div class="att-prev att-saved">${us.map((u, i) => `<a class="att-th" href="${esc(u.signedUrl || '#')}" target="_blank" rel="noopener" title="دوس تكبّرها"><img src="${esc(u.signedUrl || '')}" alt="صورة ${i + 1}"></a>`).join('')}${canMoney() ? `<button class="btn btn-ghost btn-sm" data-att="purchase:${id}">📎 ${rs.length ? 'إضافة / إخفاء صور' : 'إضافة صورة'}</button>` : ''}</div>` : ''; };
@@ -1505,19 +1524,24 @@ async function showPurchase(id, after) {
     if (canEd) $('#pret', m).onclick = () => { close(); purchaseReturn(pu, ls, after); };
     if (canEd) $('#pepm', m).onchange = sum;
     if (canEd) $('#pesv', m).onclick = e => { const np = Number($('#pepd', m).value) || 0, nacc = +$('#pepm', m).value || null, payCh = np !== paid || (np > 0 && nacc !== payAcc);
-      const same = L.every((l, i) => l.qty === +ls[i].qty && l.cost === +ls[i].cost) && (Number($('#ped', m).value) || 0) === (+pu.discount || 0) && (Number($('#pesup', m)?.value) || pu.supplier_id) === pu.supplier_id;
+      const gone = ls.filter(x => !L.some(l => l.id === x.id)), linesSame = !gone.length && L.every(l => { const x = ls.find(y => y.id === l.id); return x && l.qty === +x.qty && l.cost === +x.cost; });
+      const same = linesSame && (Number($('#ped', m).value) || 0) === (+pu.discount || 0) && (Number($('#pesup', m)?.value) || pu.supplier_id) === pu.supplier_id;
       const onlyPaid = payCh && same && $('#pent', m).value.trim() === (pu.notes || '');
       if (np < 0) return toast('المدفوع مينفعش يبقى بالسالب', 'err');
       if (np > 0 && !nacc) return toast('اختار الحساب اللي اتدفع منه', 'err');
-      const onlyNotes = !payCh && ($('#pent', m).value.trim() !== (pu.notes || '')) && L.every((l, i) => l.qty === +ls[i].qty && l.cost === +ls[i].cost) && (Number($('#ped', m).value) || 0) === (+pu.discount || 0) && (Number($('#pesup', m)?.value) || pu.supplier_id) === pu.supplier_id;
+      const onlyNotes = !payCh && ($('#pent', m).value.trim() !== (pu.notes || '')) && linesSame && (Number($('#ped', m).value) || 0) === (+pu.discount || 0) && (Number($('#pesup', m)?.value) || pu.supplier_id) === pu.supplier_id;
       const reason = $('#per', m).value.trim() || (onlyNotes ? 'تعديل الملحوظات' : onlyPaid ? 'تعديل المدفوع' : '');
       if (!reason) { $('#per', m).focus(); return toast('اكتب سبب التعديل', 'err'); }
       if (L.some(l => !(l.qty > 0))) return toast('الكمية لازم تبقى أكبر من صفر', 'err');
+      if (L.some(l => !l.id && !(l.cost > 0)) && !confirm('في صنف جديد سعر جملته صفر. تكمل برضه؟')) return;
+      // الصنف المحذوف ممكن يكون اتباع منه خلاص، فالمخزون هينزل بالسالب
+      const neg = [...new Set(gone.map(x => x.product_id))].filter(pid => { const tot = a => a.reduce((t, l) => t + (l.product_id === pid ? +l.qty : 0), 0); return (S.stock.get(pid)?.available ?? 0) + tot(L) - tot(ls) < 0; });
+      if (neg.length && !confirm(`المخزون هيبقى بالسالب بعد الحذف في: ${neg.map(pid => prod(pid)?.name).join('، ')}. تكمل برضه؟`)) return;
       busy(e.currentTarget, async () => { const sid = Number($('#pesup', m)?.value) || pu.supplier_id;
         if (sid !== pu.supplier_id && !confirm(`هتنقل الفاتورة من «${byId(S.suppliers, pu.supplier_id)?.name || ''}» لـ «${byId(S.suppliers, sid)?.name || ''}»، وقيمتها هتتشال من رصيد الأول وتتحط على التاني. تمام؟`)) return;
         if (payCh && sid !== pu.supplier_id && paid > 0) return toast('غيّر المدفوع لوحده الأول، وبعدين غيّر المورد', 'err');
-        const r = await q(sb.rpc('edit_purchase', { p_id: id, p: { reason, discount: Number($('#ped', m).value) || 0, supplier_id: sid, notes: $('#pent', m).value.trim(), lines: L, ...(payCh ? { paid: np, pay_account: nacc } : {}) } }));
-        toast(`اتعدلت فاتورة الشراء: ${money(r.old_total)} ← ${money(r.new_total)}${r.supplier_changed ? ' · المورد بقى ' + r.supplier : ''}${r.paid_changed ? ` · المدفوع ${money(r.old_paid)} ← ${money(r.paid)}` : ''}`); close(); await loadRefs(); after?.(); }); };
+        const r = await q(sb.rpc('edit_purchase', { p_id: id, p: { reason, discount: Number($('#ped', m).value) || 0, supplier_id: sid, notes: $('#pent', m).value.trim(), lines: L, ...(gone.length ? { remove: gone.map(x => x.id) } : {}), ...(payCh ? { paid: np, pay_account: nacc } : {}) } }));
+        toast(`اتعدلت فاتورة الشراء: ${money(r.old_total)} ← ${money(r.new_total)}${r.added ? ` · اتضاف ${r.added} صنف` : ''}${r.removed ? ` · اتحذف ${r.removed} صنف` : ''}${r.supplier_changed ? ' · المورد بقى ' + r.supplier : ''}${r.paid_changed ? ` · المدفوع ${money(r.old_paid)} ← ${money(r.paid)}` : ''}`); close(); await loadRefs(); after?.(); }); };
   });
 }
 
@@ -1560,36 +1584,40 @@ SCREENS.stock = async (el, arg) => {
   await loadRefs();
   let mode = ['low', 'stale'].includes(arg) ? arg : 'all', days = 30, term = '', kind = 'الكل', sortK = 'name', dir = 1;
   const showCost = !['warehouse', 'gm'].includes(S.me.role), canMin = ['warehouse', 'accountant', 'manager'].includes(S.me.role);
-  const kinds = ['الكل', ...new Set(S.products.filter(p => !whHide(p)).map(p => p.kind))];
+  // زراير التصنيف: الطيور لوحدها، وكل اللي مش طيور لوحده، وبعدهم كل تصنيف بمفرده
+  const NOBIRD = 'الدواء والمستلزمات', ks = [...new Set(S.products.filter(p => !whHide(p)).map(p => p.kind))], hasBird = ks.includes('طيور');
+  const kinds = ['الكل', ...(hasBird ? ['طيور', NOBIRD] : []), ...ks.filter(k => k !== 'طيور')];
+  const inKind = s => kind === 'الكل' || (kind === NOBIRD ? !isBird(s.p || s) : s.kind === kind);
   el.innerHTML = `<div class="stats" id="sst"></div>${showCost ? '<div class="stats" id="ssv"></div>' : ''}<div class="page-section"><div class="row" style="align-items:center">
     <div class="search-box" style="flex:2">${ico('search')}<input id="ss" placeholder="بحث بالصنف" style="padding-inline-start:40px"></div>
-    <select id="sk" style="flex:0 0 150px">${kinds.map(k => `<option>${esc(k)}</option>`).join('')}</select>
     <span class="muted" style="flex:0 0 auto">الراكد: أكتر من <input id="dd" type="number" value="30" style="width:64px;height:34px"> يوم</span></div>
-    <div class="chips">${[['all', 'كل الأصناف'], ['low', 'نواقص (تحت حد الطلب)'], ['out', 'نفد'], ['stale', 'رواكد']].map(([k, t]) => `<button class="chip" data-m="${k}">${t}</button>`).join('')}</div><div id="sr"></div></div>`;
+    <div class="chips" id="sk"><span class="muted" style="align-self:center">التصنيف:</span>${kinds.map(k => `<button class="chip" data-k="${esc(k)}">${k === 'الكل' ? 'كل المخزون' : k === 'طيور' ? 'الطيور' : esc(k)}</button>`).join('')}</div>
+    <div class="chips"><span class="muted" style="align-self:center">الحالة:</span>${[['all', 'كل الأصناف'], ['low', 'نواقص (تحت حد الطلب)'], ['out', 'نفد'], ['stale', 'رواكد']].map(([k, t]) => `<button class="chip" data-m="${k}">${t}</button>`).join('')}</div><div id="sr"></div></div>`;
   const draw = () => {
-    $$('.chip', el).forEach(c => c.classList.toggle('on', c.dataset.m === mode));
+    $$('.chip', el).forEach(c => c.classList.toggle('on', c.dataset.k ? c.dataset.k === kind : c.dataset.m === mode));
     const all = [...S.stock.values()].map(s => ({ ...s, st: stockState(s, days), p: prod(s.product_id) })).filter(s => !whHide(s.p || s));
-    const cnt = k => all.filter(s => s.st[0] === k).length;
+    const shown = all.filter(inKind), cnt = k => shown.filter(s => s.st[0] === k).length;
     // قيمة المخزون بسعر الجملة: الطيور لوحدها، وباقي الأصناف (دواء/مستلزمات/أخرى) لوحدها
     const valOf = rs => rs.reduce((t, s) => t + Math.max(s.on_hand, 0) * (s.p?.wholesale_price || 0), 0);
     const val = valOf(all), birdVal = valOf(all.filter(s => isBird(s.p || s))), otherVal = valOf(all.filter(s => (s.p || s).kind === 'أخرى'));
-    $('#sst').innerHTML = `<div class="stat-card"><span class="lb">عدد الأصناف</span><span class="v">${all.length}</span></div>
+    $('#sst').innerHTML = `<div class="stat-card"><span class="lb">عدد الأصناف</span><span class="v">${shown.length}</span></div>
       <div class="stat-card click s-warn" data-m="low"><span class="lb">تحت حد الطلب</span><span class="v text-warning">${cnt('low')}</span></div>
       <div class="stat-card click s-danger" data-m="out"><span class="lb">نفد</span><span class="v text-danger">${cnt('out')}</span></div>
       <div class="stat-card click" data-m="stale"><span class="lb">رواكد</span><span class="v">${cnt('stale')}</span></div>`;
-    if (showCost) $('#ssv').innerHTML = [['قيمة الطيور', birdVal], ['قيمة الدواء والمستلزمات', val - birdVal, otherVal ? `منها أصناف «أخرى»: ${money(otherVal)}` : ''], ['إجمالي قيمة المخزون', val]]
-      .map(([t, v, d]) => `<div class="stat-card accent"><span class="lb">${t} <small>(بسعر الجملة)</small></span><span class="v">${money(v)}</span>${d ? `<span class="d">${d}</span>` : ''}</div>`).join('');
-    let rows = all.filter(s => s.name.includes(term) && (kind === 'الكل' || s.kind === kind));
+    if (showCost) $('#ssv').innerHTML = [['قيمة الطيور', birdVal, '', 'طيور'], ['قيمة الدواء والمستلزمات', val - birdVal, otherVal ? `منها أصناف «أخرى»: ${money(otherVal)}` : '', NOBIRD], ['إجمالي قيمة المخزون', val, '', 'الكل']]
+      .map(([t, v, d, k]) => `<div class="stat-card accent click" data-k="${k}"><span class="lb">${t} <small>(بسعر الجملة)</small></span><span class="v">${money(v)}</span>${d ? `<span class="d">${d}</span>` : ''}</div>`).join('');
+    let rows = shown.filter(s => s.name.includes(term));
     if (mode !== 'all') rows = rows.filter(s => s.st[0] === mode);
     rows.sort((a, b) => (sortK === 'name' ? a.name.localeCompare(b.name, 'ar') : (a[sortK] ?? 0) - (b[sortK] ?? 0)) * dir);
     const th = (k, t, n) => `<th class="sortable ${n ? 'n' : ''}" data-s="${k}">${t}${sortK === k ? (dir > 0 ? ' ▲' : ' ▼') : ''}</th>`;
     $('#sr').innerHTML = rows.length ? table(`${th('name', 'الصنف')}<th>التصنيف</th>${th('on_hand', 'الرصيد', 1)}${th('reserved', 'محجوز', 1)}${th('available', 'المتاح', 1)}${th('min_qty', 'حد الطلب', 1)}${showCost ? '<th class="n">سعر الجملة</th>' : ''}<th class="n">سعر البيع</th><th>آخر صرف</th><th>الحالة</th>`,
       rows.map(s => `<tr><td><b>${esc(s.name)}</b><br><small class="muted">${esc(s.company || '')}</small></td><td>${esc(s.kind)}</td><td class="n">${fmt(s.on_hand)}</td><td class="n">${fmt(s.reserved)}</td><td class="n"><b>${fmt(s.available)}</b></td><td class="n">${canMin ? `<input type="number" min="0" class="mq" data-p="${s.product_id}" value="${Number(s.min_qty) || 0}" title="حد النواقص: لما المتاح يوصل له يظهر في النواقص" style="width:80px;height:32px;text-align:center">` : fmt(s.min_qty)}</td>
       ${showCost ? `<td class="n">${money(s.p?.wholesale_price)}</td>` : ''}<td class="n">${money(s.sale_price)}</td><td class="num">${s.last_out || '—'}</td><td>${badge(s.st[0], s.st[1])}</td></tr>`).join(''),
-      { cls: 'cards', foot: `<div class="tbl-foot"><span>${rows.length} صنف</span></div>` }) : empty('مفيش أصناف هنا');
+      { cls: 'cards', foot: `<div class="tbl-foot"><span>${rows.length} صنف</span>${showCost ? `<span>قيمتهم بسعر الجملة: <b class="num">${money(valOf(rows))}</b></span>` : ''}</div>` }) : empty('مفيش أصناف هنا');
     $$('#sr tbody tr').forEach(tr => tr.querySelectorAll('td').forEach((td, k) => td.dataset.l = $$('#sr th')[k]?.textContent || ''));
   };
   el.onclick = e => {
+    const k = e.target.closest('[data-k]')?.dataset.k; if (k) { kind = k; draw(); }
     const m = e.target.closest('[data-m]')?.dataset.m; if (m) { mode = m; draw(); }
     const s = e.target.closest('[data-s]')?.dataset.s; if (s) { dir = sortK === s ? -dir : 1; sortK = s; draw(); }
   };
@@ -1601,7 +1629,6 @@ SCREENS.stock = async (el, arg) => {
     toast('اتحفظ حد النواقص'); draw();
   });
   $('#ss').oninput = e => { term = e.target.value.trim(); draw(); };
-  $('#sk').onchange = e => { kind = e.target.value; draw(); };
   $('#dd').oninput = e => { days = Number(e.target.value) || 30; draw(); };
   draw();
 };
