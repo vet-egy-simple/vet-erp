@@ -51,12 +51,14 @@ Deno.serve(async (req) => {
       const d = u.searchParams.get('date') || new Date().toLocaleDateString('en-CA', { timeZone: 'Africa/Cairo' });
       const invs = await all('invoices', q => q.eq('status', 'approved').eq('biz_date', d));
       const ids = invs.map(i => i.id);
-      const pick = async (t: string, col: string, vals: any[]) => vals.length ? (await db.from(t).select('*').in(col, vals)).data || [] : [];
+      // دفعات + ترقيم صفحات (all): Supabase بيقطع أي رد عند 1000 سطر من غير خطأ، فيوم كبير كان ممكن أصناف تنقص من الـ PDF (23/12)
+      const pick = async (t: string, col: string, vals: any[]) => { const out: any[] = [];
+        for (let i = 0; i < vals.length; i += 100) out.push(...await all(t, q => q.in(col, vals.slice(i, i + 100)))); return out; };
       const lines = (await pick('invoice_lines', 'invoice_id', ids)).filter((l: any) => l.active);
       const pays = (await pick('customer_payments', 'invoice_id', ids)).filter((p: any) => p.status === 'posted');
       const customers = await pick('customers', 'id', [...new Set(invs.map(i => i.customer_id))]);
       const products = await pick('products', 'id', [...new Set(lines.map((l: any) => l.product_id))]);
-      const people = (await db.from('people').select('id,kind,name,phone')).data || [];
+      const people = (await all('people')).map((p: any) => ({ id: p.id, kind: p.kind, name: p.name, phone: p.phone }));
       return json({ date: d, invoices: invs, lines, payments: pays, customers, products, people });
     }
     if (what === 'prices' && req.method === 'POST') {
