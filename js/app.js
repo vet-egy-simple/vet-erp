@@ -1,6 +1,6 @@
 // برنامج الحسابات والمخزن - الشركة البيطرية
 // مكتبة Supabase محفوظة جوه البرنامج نفسه (ملف واحد) بدل 9 ملفات من CDN ورا بعض: أسرع بكتير في أول فتح
-import { makeBigFetch } from './bigfetch.js?v=202612232330';
+import { makeBigFetch } from './bigfetch.js?v=202612250330';
 const { createClient } = window.supabase;
 
 const C = window.VET_CONFIG;
@@ -1564,7 +1564,7 @@ SCREENS.stock = async (el, arg) => {
   let mode = ['low', 'stale'].includes(arg) ? arg : 'all', days = 30, term = '', kind = 'الكل', sortK = 'name', dir = 1;
   const showCost = !['warehouse', 'gm'].includes(S.me.role), canMin = ['warehouse', 'accountant', 'manager'].includes(S.me.role);
   const kinds = ['الكل', ...new Set(S.products.filter(p => !whHide(p)).map(p => p.kind))];
-  el.innerHTML = `<div class="stats" id="sst"></div><div class="page-section"><div class="row" style="align-items:center">
+  el.innerHTML = `<div class="stats" id="sst"></div>${showCost ? '<div class="stats" id="ssv"></div>' : ''}<div class="page-section"><div class="row" style="align-items:center">
     <div class="search-box" style="flex:2">${ico('search')}<input id="ss" placeholder="بحث بالصنف" style="padding-inline-start:40px"></div>
     <select id="sk" style="flex:0 0 150px">${kinds.map(k => `<option>${esc(k)}</option>`).join('')}</select>
     <span class="muted" style="flex:0 0 auto">الراكد: أكتر من <input id="dd" type="number" value="30" style="width:64px;height:34px"> يوم</span></div>
@@ -1573,12 +1573,15 @@ SCREENS.stock = async (el, arg) => {
     $$('.chip', el).forEach(c => c.classList.toggle('on', c.dataset.m === mode));
     const all = [...S.stock.values()].map(s => ({ ...s, st: stockState(s, days), p: prod(s.product_id) })).filter(s => !whHide(s.p || s));
     const cnt = k => all.filter(s => s.st[0] === k).length;
-    const val = all.reduce((t, s) => t + Math.max(s.on_hand, 0) * (s.p?.wholesale_price || 0), 0);
+    // قيمة المخزون بسعر الجملة: الطيور لوحدها، وباقي الأصناف (دواء/مستلزمات/أخرى) لوحدها
+    const valOf = rs => rs.reduce((t, s) => t + Math.max(s.on_hand, 0) * (s.p?.wholesale_price || 0), 0);
+    const val = valOf(all), birdVal = valOf(all.filter(s => isBird(s.p || s))), otherVal = valOf(all.filter(s => (s.p || s).kind === 'أخرى'));
     $('#sst').innerHTML = `<div class="stat-card"><span class="lb">عدد الأصناف</span><span class="v">${all.length}</span></div>
       <div class="stat-card click s-warn" data-m="low"><span class="lb">تحت حد الطلب</span><span class="v text-warning">${cnt('low')}</span></div>
       <div class="stat-card click s-danger" data-m="out"><span class="lb">نفد</span><span class="v text-danger">${cnt('out')}</span></div>
-      <div class="stat-card click" data-m="stale"><span class="lb">رواكد</span><span class="v">${cnt('stale')}</span></div>
-      ${showCost ? `<div class="stat-card accent"><span class="lb">قيمة المخزون بسعر الجملة</span><span class="v">${money(val)}</span></div>` : ''}`;
+      <div class="stat-card click" data-m="stale"><span class="lb">رواكد</span><span class="v">${cnt('stale')}</span></div>`;
+    if (showCost) $('#ssv').innerHTML = [['قيمة الطيور', birdVal], ['قيمة الدواء والمستلزمات', val - birdVal, otherVal ? `منها أصناف «أخرى»: ${money(otherVal)}` : ''], ['إجمالي قيمة المخزون', val]]
+      .map(([t, v, d]) => `<div class="stat-card accent"><span class="lb">${t} <small>(بسعر الجملة)</small></span><span class="v">${money(v)}</span>${d ? `<span class="d">${d}</span>` : ''}</div>`).join('');
     let rows = all.filter(s => s.name.includes(term) && (kind === 'الكل' || s.kind === kind));
     if (mode !== 'all') rows = rows.filter(s => s.st[0] === mode);
     rows.sort((a, b) => (sortK === 'name' ? a.name.localeCompare(b.name, 'ar') : (a[sortK] ?? 0) - (b[sortK] ?? 0)) * dir);
