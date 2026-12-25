@@ -1558,36 +1558,40 @@ SCREENS.stock = async (el, arg) => {
   await loadRefs();
   let mode = ['low', 'stale'].includes(arg) ? arg : 'all', days = 30, term = '', kind = 'الكل', sortK = 'name', dir = 1;
   const showCost = !['warehouse', 'gm'].includes(S.me.role), canMin = ['warehouse', 'accountant', 'manager'].includes(S.me.role);
-  const kinds = ['الكل', ...new Set(S.products.filter(p => !whHide(p)).map(p => p.kind))];
+  // زراير التصنيف: الطيور لوحدها، وكل اللي مش طيور لوحده، وبعدهم كل تصنيف بمفرده
+  const NOBIRD = 'الدواء والمستلزمات', ks = [...new Set(S.products.filter(p => !whHide(p)).map(p => p.kind))], hasBird = ks.includes('طيور');
+  const kinds = ['الكل', ...(hasBird ? ['طيور', NOBIRD] : []), ...ks.filter(k => k !== 'طيور')];
+  const inKind = s => kind === 'الكل' || (kind === NOBIRD ? !isBird(s.p || s) : s.kind === kind);
   el.innerHTML = `<div class="stats" id="sst"></div>${showCost ? '<div class="stats" id="ssv"></div>' : ''}<div class="page-section"><div class="row" style="align-items:center">
     <div class="search-box" style="flex:2">${ico('search')}<input id="ss" placeholder="بحث بالصنف" style="padding-inline-start:40px"></div>
-    <select id="sk" style="flex:0 0 150px">${kinds.map(k => `<option>${esc(k)}</option>`).join('')}</select>
     <span class="muted" style="flex:0 0 auto">الراكد: أكتر من <input id="dd" type="number" value="30" style="width:64px;height:34px"> يوم</span></div>
-    <div class="chips">${[['all', 'كل الأصناف'], ['low', 'نواقص (تحت حد الطلب)'], ['out', 'نفد'], ['stale', 'رواكد']].map(([k, t]) => `<button class="chip" data-m="${k}">${t}</button>`).join('')}</div><div id="sr"></div></div>`;
+    <div class="chips" id="sk"><span class="muted" style="align-self:center">التصنيف:</span>${kinds.map(k => `<button class="chip" data-k="${esc(k)}">${k === 'الكل' ? 'كل المخزون' : k === 'طيور' ? 'الطيور' : esc(k)}</button>`).join('')}</div>
+    <div class="chips"><span class="muted" style="align-self:center">الحالة:</span>${[['all', 'كل الأصناف'], ['low', 'نواقص (تحت حد الطلب)'], ['out', 'نفد'], ['stale', 'رواكد']].map(([k, t]) => `<button class="chip" data-m="${k}">${t}</button>`).join('')}</div><div id="sr"></div></div>`;
   const draw = () => {
-    $$('.chip', el).forEach(c => c.classList.toggle('on', c.dataset.m === mode));
+    $$('.chip', el).forEach(c => c.classList.toggle('on', c.dataset.k ? c.dataset.k === kind : c.dataset.m === mode));
     const all = [...S.stock.values()].map(s => ({ ...s, st: stockState(s, days), p: prod(s.product_id) })).filter(s => !whHide(s.p || s));
-    const cnt = k => all.filter(s => s.st[0] === k).length;
+    const shown = all.filter(inKind), cnt = k => shown.filter(s => s.st[0] === k).length;
     // قيمة المخزون بسعر الجملة: الطيور لوحدها، وباقي الأصناف (دواء/مستلزمات/أخرى) لوحدها
     const valOf = rs => rs.reduce((t, s) => t + Math.max(s.on_hand, 0) * (s.p?.wholesale_price || 0), 0);
     const val = valOf(all), birdVal = valOf(all.filter(s => isBird(s.p || s))), otherVal = valOf(all.filter(s => (s.p || s).kind === 'أخرى'));
-    $('#sst').innerHTML = `<div class="stat-card"><span class="lb">عدد الأصناف</span><span class="v">${all.length}</span></div>
+    $('#sst').innerHTML = `<div class="stat-card"><span class="lb">عدد الأصناف</span><span class="v">${shown.length}</span></div>
       <div class="stat-card click s-warn" data-m="low"><span class="lb">تحت حد الطلب</span><span class="v text-warning">${cnt('low')}</span></div>
       <div class="stat-card click s-danger" data-m="out"><span class="lb">نفد</span><span class="v text-danger">${cnt('out')}</span></div>
       <div class="stat-card click" data-m="stale"><span class="lb">رواكد</span><span class="v">${cnt('stale')}</span></div>`;
-    if (showCost) $('#ssv').innerHTML = [['قيمة الطيور', birdVal], ['قيمة الدواء والمستلزمات', val - birdVal, otherVal ? `منها أصناف «أخرى»: ${money(otherVal)}` : ''], ['إجمالي قيمة المخزون', val]]
-      .map(([t, v, d]) => `<div class="stat-card accent"><span class="lb">${t} <small>(بسعر الجملة)</small></span><span class="v">${money(v)}</span>${d ? `<span class="d">${d}</span>` : ''}</div>`).join('');
-    let rows = all.filter(s => s.name.includes(term) && (kind === 'الكل' || s.kind === kind));
+    if (showCost) $('#ssv').innerHTML = [['قيمة الطيور', birdVal, '', 'طيور'], ['قيمة الدواء والمستلزمات', val - birdVal, otherVal ? `منها أصناف «أخرى»: ${money(otherVal)}` : '', NOBIRD], ['إجمالي قيمة المخزون', val, '', 'الكل']]
+      .map(([t, v, d, k]) => `<div class="stat-card accent click" data-k="${k}"><span class="lb">${t} <small>(بسعر الجملة)</small></span><span class="v">${money(v)}</span>${d ? `<span class="d">${d}</span>` : ''}</div>`).join('');
+    let rows = shown.filter(s => s.name.includes(term));
     if (mode !== 'all') rows = rows.filter(s => s.st[0] === mode);
     rows.sort((a, b) => (sortK === 'name' ? a.name.localeCompare(b.name, 'ar') : (a[sortK] ?? 0) - (b[sortK] ?? 0)) * dir);
     const th = (k, t, n) => `<th class="sortable ${n ? 'n' : ''}" data-s="${k}">${t}${sortK === k ? (dir > 0 ? ' ▲' : ' ▼') : ''}</th>`;
     $('#sr').innerHTML = rows.length ? table(`${th('name', 'الصنف')}<th>التصنيف</th>${th('on_hand', 'الرصيد', 1)}${th('reserved', 'محجوز', 1)}${th('available', 'المتاح', 1)}${th('min_qty', 'حد الطلب', 1)}${showCost ? '<th class="n">سعر الجملة</th>' : ''}<th class="n">سعر البيع</th><th>آخر صرف</th><th>الحالة</th>`,
       rows.map(s => `<tr><td><b>${esc(s.name)}</b><br><small class="muted">${esc(s.company || '')}</small></td><td>${esc(s.kind)}</td><td class="n">${fmt(s.on_hand)}</td><td class="n">${fmt(s.reserved)}</td><td class="n"><b>${fmt(s.available)}</b></td><td class="n">${canMin ? `<input type="number" min="0" class="mq" data-p="${s.product_id}" value="${Number(s.min_qty) || 0}" title="حد النواقص: لما المتاح يوصل له يظهر في النواقص" style="width:80px;height:32px;text-align:center">` : fmt(s.min_qty)}</td>
       ${showCost ? `<td class="n">${money(s.p?.wholesale_price)}</td>` : ''}<td class="n">${money(s.sale_price)}</td><td class="num">${s.last_out || '—'}</td><td>${badge(s.st[0], s.st[1])}</td></tr>`).join(''),
-      { cls: 'cards', foot: `<div class="tbl-foot"><span>${rows.length} صنف</span></div>` }) : empty('مفيش أصناف هنا');
+      { cls: 'cards', foot: `<div class="tbl-foot"><span>${rows.length} صنف</span>${showCost ? `<span>قيمتهم بسعر الجملة: <b class="num">${money(valOf(rows))}</b></span>` : ''}</div>` }) : empty('مفيش أصناف هنا');
     $$('#sr tbody tr').forEach(tr => tr.querySelectorAll('td').forEach((td, k) => td.dataset.l = $$('#sr th')[k]?.textContent || ''));
   };
   el.onclick = e => {
+    const k = e.target.closest('[data-k]')?.dataset.k; if (k) { kind = k; draw(); }
     const m = e.target.closest('[data-m]')?.dataset.m; if (m) { mode = m; draw(); }
     const s = e.target.closest('[data-s]')?.dataset.s; if (s) { dir = sortK === s ? -dir : 1; sortK = s; draw(); }
   };
@@ -1599,7 +1603,6 @@ SCREENS.stock = async (el, arg) => {
     toast('اتحفظ حد النواقص'); draw();
   });
   $('#ss').oninput = e => { term = e.target.value.trim(); draw(); };
-  $('#sk').onchange = e => { kind = e.target.value; draw(); };
   $('#dd').oninput = e => { days = Number(e.target.value) || 30; draw(); };
   draw();
 };
