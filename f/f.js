@@ -84,7 +84,8 @@ const tokens = (new URLSearchParams(location.search).get('t') || '').split(',').
       if (r.t === 'inv') { const v = Number(r.x.total); bal += v; tin += v;
         return `<details class="st-row inv"><summary><div class="st-l"><b>فاتورة رقم ${esc(r.x.no)}</b><small>${esc(r.d)} · ${(r.x.lines || []).length} صنف</small></div><div class="st-r"><b class="up">+ ${money(v)}</b><small>الرصيد ${balTxt(bal)}</small></div></summary>
           <div class="st-lines">${(r.x.lines || []).map(l => `<div><span>${esc(l.name)}</span><span>${fmt(l.qty)} × ${money(l.price)} = <b>${money(l.qty * l.price)}</b></span></div>`).join('')}${Number(r.x.discount) ? `<div><span>خصم</span><b>− ${money(r.x.discount)}</b></div>` : ''}</div></details>`; }
-      const v = Number(r.x.amount); bal -= v; tout += v;
+      const v = Number(r.x.amount); bal -= v; if (r.x.kind === 'charge') tin -= v; else tout += v;
+      if (r.x.kind === 'charge') return `<div class="st-row pay"><div class="st-l"><b>${esc(r.x.note || 'مبلغ')}</b><small>${esc(r.d)}</small></div><div class="st-r"><b class="up">+ ${money(-v)}</b><small>الرصيد ${balTxt(bal)}</small></div></div>`;
       return `<div class="st-row pay"><div class="st-l"><b>${r.x.kind === 'discount' ? 'خصم مسموح' : 'دفعة'}${r.x.inv ? ` (فاتورة ${esc(r.x.inv)})` : ''}</b><small>${esc(r.d)}</small></div><div class="st-r"><b class="dn">− ${money(v)}</b><small>الرصيد ${balTxt(bal)}</small></div></div>`; }).join('');
     const chip = (k, a, b) => `<button class="fx-chip" data-f="${a}" data-t="${b}">${k}</button>`;
     const m0 = new Date(now.getFullYear(), now.getMonth(), 1), pm0 = new Date(now.getFullYear(), now.getMonth() - 1, 1), pm1 = new Date(now.getFullYear(), now.getMonth(), 0);
@@ -97,7 +98,7 @@ const tokens = (new URLSearchParams(location.search).get('t') || '').split(',').
       <section class="fx-card"><div class="fx-no"><span>من ${esc(S.from)} لـ ${esc(S.to)}</span></div>
         <div class="st-row open"><div class="st-l"><b>رصيد أول المدة</b></div><div class="st-r"><b>${balTxt(Number(S.opening))}</b></div></div>
         ${items || '<div class="st-empty">مفيش فواتير ولا دفعات في المدة دي</div>'}
-        <div class="fx-acct"><div class="fx-at">ملخص المدة</div><div class="tr prev"><span>رصيد أول المدة</span><b>${money(S.opening)} ج</b></div><div class="tr tot"><span>+ الفواتير</span><b>${money(tin)} ج</b></div><div class="tr paid"><span>− الدفعات والخصومات</span><b>${money(tout)} ج</b></div>
+        <div class="fx-acct"><div class="fx-at">ملخص المدة</div><div class="tr prev"><span>رصيد أول المدة</span><b>${money(S.opening)} ج</b></div><div class="tr tot"><span>+ الفواتير والمبالغ</span><b>${money(tin)} ج</b></div><div class="tr paid"><span>− الدفعات والخصومات</span><b>${money(tout)} ج</b></div>
           <div class="tr rem ${bal < 0 ? 'cr' : ''}"><span>${bal < 0 ? 'رصيد ليك آخر المدة' : 'الباقي عليك آخر المدة'}</span><b>${money(Math.abs(bal))} ج</b></div></div></section>
       ${btns ? `<div class="fx-help">لو في أي استفسار عن حسابك كلّمنا</div>` : ''}<div class="fx-foot">${esc(C.COMPLAINTS || '')}</div></div>
       ${btns ? `<div class="fx-bar">${btns}</div>` : ''}`;
@@ -111,8 +112,8 @@ const tokens = (new URLSearchParams(location.search).get('t') || '').split(',').
     $('#print-area').innerHTML = `<div class="st-print"><div class="sp-h"><img src="../img/logo.jpg"><div><b>${esc(C.COMPANY)}</b><div>كشف حساب: <b>${esc(S.customer.name)}</b></div><div>من ${esc(S.from)} إلى ${esc(S.to)}</div></div></div>
       <table><thead><tr><th>التاريخ</th><th>البيان</th><th>عليه</th><th>له</th><th>الرصيد</th></tr></thead><tbody>
       <tr><td></td><td><b>رصيد أول المدة</b></td><td></td><td></td><td>${money(rb)}</td></tr>
-      ${rows.map(r => { const inv = r.t === 'inv', v = Number(inv ? r.x.total : r.x.amount); rb += inv ? v : -v;
-        return `<tr><td>${esc(r.d)}</td><td>${inv ? 'فاتورة رقم ' + esc(r.x.no) + '<div class="sp-l">' + (r.x.lines || []).map(l => esc(l.name) + ' ' + fmt(l.qty) + '×' + money(l.price)).join('، ') + '</div>' : (r.x.kind === 'discount' ? 'خصم مسموح' : 'دفعة')}</td><td>${inv ? money(v) : ''}</td><td>${inv ? '' : money(v)}</td><td>${money(rb)}</td></tr>`; }).join('')}
+      ${rows.map(r => { const inv = r.t === 'inv', ch = r.x.kind === 'charge', v = Number(inv ? r.x.total : r.x.amount); rb += inv ? v : -v;
+        return `<tr><td>${esc(r.d)}</td><td>${inv ? 'فاتورة رقم ' + esc(r.x.no) + '<div class="sp-l">' + (r.x.lines || []).map(l => esc(l.name) + ' ' + fmt(l.qty) + '×' + money(l.price)).join('، ') + '</div>' : ch ? esc(r.x.note || 'مبلغ') : (r.x.kind === 'discount' ? 'خصم مسموح' : 'دفعة')}</td><td>${inv ? money(v) : ch ? money(-v) : ''}</td><td>${inv || ch ? '' : money(v)}</td><td>${money(rb)}</td></tr>`; }).join('')}
       <tr class="sp-t"><td></td><td>الإجمالي</td><td>${money(tin)}</td><td>${money(tout)}</td><td>${money(rb)}</td></tr></tbody></table>
       <div class="sp-f">رصيد ${rb < 0 ? 'ليك' : 'عليك'} آخر المدة: <b>${money(Math.abs(rb))} ج</b> · رصيدك النهارده: <b>${money(S.balance)} ج</b><br>${esc(C.COMPLAINTS || '')}</div></div>`;
     $('#spdf').onclick = () => { const ps = document.createElement('style'); ps.textContent = '@page{size:A4 portrait;margin:10mm}'; document.head.append(ps); window.print(); };
