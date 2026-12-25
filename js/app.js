@@ -123,16 +123,16 @@ async function showAttachments(ref, refId, title = '', v = null) {
   const rows = await q(sb.from('attachments').select('*').eq('ref_table', ref).eq('ref_id', refId).eq('hidden', false).order('id'));
   const urls = rows.length ? (await sb.storage.from('receipts').createSignedUrls(rows.map(r => r.path), 3600)).data || [] : [];
   const can = canMoney();
-  const vHead = v ? `<div class="att-v"><div class="att-vh"><b>${v.kind === 'in' ? 'إشعار استلام نقدية' : 'إشعار صرف نقدية'}</b><span class="num">${esc(v.no)} · ${esc(v.date)}</span></div>
-      <div>${v.kind === 'in' ? 'استلمنا من' : 'صرفنا إلى'}: <b>${esc(v.party)}</b></div><div>مبلغ: <b class="num">${money(v.amount)}</b> ج</div>${v.statement ? `<div>وذلك عن: ${esc(v.statement)}</div>` : ''}${v.notes ? `<div class="muted">${esc(v.notes)}</div>` : ''}</div>
+  const vHead = v ? `<div class="att-v"><div class="att-vh"><b>${v.kind === 'charge' ? 'مبلغ على العميل (من غير مخزون)' : v.kind === 'in' ? 'إشعار استلام نقدية' : 'إشعار صرف نقدية'}</b><span class="num">${esc(v.no)} · ${esc(v.date)}</span></div>
+      <div>${v.kind === 'charge' ? 'على' : v.kind === 'in' ? 'استلمنا من' : 'صرفنا إلى'}: <b>${esc(v.party)}</b></div><div>مبلغ: <b class="num">${money(v.amount)}</b> ج</div>${v.statement ? `<div>وذلك عن: ${esc(v.statement)}</div>` : ''}${v.notes ? `<div class="muted">${esc(v.notes)}</div>` : ''}</div>
       <div class="section-title" style="margin-top:10px">📎 الورق المرفق</div>` : '';
-  modal({ wide: true, title: (v ? 'إشعار ' + esc(v.no) : '📎 صور الحركة') + (title ? ': ' + esc(title) : ''), body: `${vHead}<div class="att-grid">${rows.map((r, i) => `<div class="att-card"><a href="${esc(urls[i]?.signedUrl || '#')}" target="_blank" rel="noopener"><img src="${esc(urls[i]?.signedUrl || '')}"></a>
+  modal({ wide: true, title: (v ? (v.kind === 'charge' ? 'مبلغ ' : 'إشعار ') + esc(v.no) : '📎 صور الحركة') + (title ? ': ' + esc(title) : ''), body: `${vHead}<div class="att-grid">${rows.map((r, i) => `<div class="att-card"><a href="${esc(urls[i]?.signedUrl || '#')}" target="_blank" rel="noopener"><img src="${esc(urls[i]?.signedUrl || '')}"></a>
       <small class="muted">${esc(uname(r.created_by) || '')} · ${dt(r.created_at)}</small>${can ? ` <button class="btn btn-ghost btn-sm" data-hide="${r.id}">إخفاء</button>` : ''}</div>`).join('') || '<div class="muted">مفيش صور لسه.</div>'}</div>
-    ${can ? attachZone('attx') : ''}`, foot: (v && can && ['customer', 'supplier', 'expense'].includes(ref) ? `<button class="btn btn-danger" id="attcx">إلغاء الحركة</button>` : '') + (v && can && v.edit && ['customer', 'supplier'].includes(ref) ? `<button class="btn btn-warning" id="atted">✎ تعديل</button>` : '') + (v ? `<button class="btn btn-info" id="attpv">${ico('print')} طباعة الإشعار</button>` : '') + (can ? `<button class="btn btn-primary" id="attsv">رفع الصور</button>` : '') },
-  (m, close) => { if (v) $('#attpv', m).onclick = () => printVoucher(v); if (!can) return; const get = bindAttach(m, 'attx');
+    ${can ? attachZone('attx') : ''}`, foot: (v && can && ['customer', 'supplier', 'expense'].includes(ref) ? `<button class="btn btn-danger" id="attcx">إلغاء الحركة</button>` : '') + (v && can && v.edit && ['customer', 'supplier'].includes(ref) ? `<button class="btn btn-warning" id="atted">✎ تعديل</button>` : '') + (v && v.kind !== 'charge' ? `<button class="btn btn-info" id="attpv">${ico('print')} طباعة الإشعار</button>` : '') + (can ? `<button class="btn btn-primary" id="attsv">رفع الصور</button>` : '') },
+  (m, close) => { if ($('#attpv', m)) $('#attpv', m).onclick = () => printVoucher(v); if (!can) return; const get = bindAttach(m, 'attx');
     const edb = $('#atted', m); if (edb) edb.onclick = () => editPayment(ref, refId, v);
     const cxb = $('#attcx', m); if (cxb) cxb.onclick = async () => {   // إلغاء بسجل (مش حذف): الرصيد والخزنة بيرجعوا، والتحويل بين طرفين بيتلغي بطرفيه
-      const why = await ask('إلغاء الحركة', `إشعار ${esc(v.no)} بمبلغ ${money(v.amount)} ج هيتلغي، ورصيد ${esc(v.party)} والخزنة هيرجعوا زي ما كانوا. الحركة مش هتتمسح، هتفضل ظاهرة ملغية بالسبب. اكتب السبب:`, { ok: 'إلغاء الحركة', danger: true, input: 'السبب' }); if (!why) return;
+      const why = await ask('إلغاء الحركة', `${v.kind === 'charge' ? 'مبلغ' : 'إشعار'} ${esc(v.no)} بمبلغ ${money(v.amount)} ج هيتلغي، ${v.kind === 'charge' ? `ورصيد ${esc(v.party)} هيرجع زي ما كان` : `ورصيد ${esc(v.party)} والخزنة هيرجعوا زي ما كانوا`}. الحركة مش هتتمسح، هتفضل ظاهرة ملغية بالسبب. اكتب السبب:`, { ok: 'إلغاء الحركة', danger: true, input: 'السبب' }); if (!why) return;
       await q(sb.rpc('cancel_payment', { p_table: ref, p_id: +refId, p_reason: why })); toast('اتلغت الحركة');
       document.querySelectorAll('.modal-bg').forEach(x => x.remove()); route(); };
     $('#attsv', m).onclick = e => { const fs = get(); if (!fs.length) return toast('اختار صورة الأول', 'err'); busy(e.currentTarget, async () => { await uploadAttachments(ref, refId, fs); document.dispatchEvent(new Event('att-changed')); close(); showAttachments(ref, refId, title, v); }); };
@@ -143,20 +143,21 @@ async function showAttachments(ref, refId, title = '', v = null) {
 // تعديل تحصيل/سداد (054): المبلغ والتاريخ والخزنة والطرف والملاحظة، بسبب بيتسجل. الأرصدة والخزن بتتظبط لوحدها
 function editPayment(ref, id, v) {
   const parties = ref === 'customer' ? (S.customers || []).filter(c => c.active !== false || c.id === v.pid) : (S.suppliers || []);
-  modal({ title: `تعديل ${v.kind === 'in' ? 'تحصيل' : 'سداد'} ${esc(v.no)}`, body: `<div class="row">
+  modal({ title: `تعديل ${v.kind === 'charge' ? 'مبلغ على العميل' : v.kind === 'in' ? 'تحصيل' : 'سداد'} ${esc(v.no)}`, body: `<div class="row">
       <div class="form-group"><label>${ref === 'customer' ? 'العميل' : 'المورد'}</label><select id="epp" data-search>${parties.map(x => `<option value="${x.id}" ${x.id === v.pid ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></div>
       <div class="form-group"><label>المبلغ</label><input id="epa" type="number" step="0.01" min="0" class="num" value="${v.amount}"></div>
       <div class="form-group"><label>التاريخ</label><input id="epd" type="date" value="${esc(v.date)}"></div>
-      <div class="form-group acc-sel"><label>${v.kind === 'in' ? 'دخلت في' : 'اتدفعت من'}</label><select id="epc">${accountOptions(v.acc)}</select></div></div>
-    <div class="form-group"><label>ملحوظة</label><input id="epn" value="${esc(v.notes || '')}"></div>
+      ${v.kind === 'charge' ? '' : `<div class="form-group acc-sel"><label>${v.kind === 'in' ? 'دخلت في' : 'اتدفعت من'}</label><select id="epc">${accountOptions(v.acc)}</select></div>`}</div>
+    <div class="form-group"><label>${v.kind === 'charge' ? 'البيان' : 'ملحوظة'}</label><input id="epn" value="${esc(v.notes || '')}"></div>
     <div class="form-group"><label>سبب التعديل (إجباري، هيتسجل باسمك)</label><input id="epr" placeholder="مثلا: المبلغ اتكتب غلط"></div>`,
     foot: `<button class="btn btn-ghost" data-x>رجوع</button><button class="btn btn-primary" id="eps">حفظ التعديل</button>` },
   (m, close) => { $('#eps', m).onclick = e => {
     const amount = Number($('#epa', m).value), reason = $('#epr', m).value.trim();
     if (!(amount > 0)) return toast('اكتب المبلغ', 'err'); if (!$('#epd', m).value) return toast('اكتب التاريخ', 'err');
+    if (v.kind === 'charge' && !$('#epn', m).value.trim()) { $('#epn', m).focus(); return toast('اكتب البيان', 'err'); }
     if (!reason) { $('#epr', m).focus(); return toast('اكتب سبب التعديل', 'err'); }
     busy(e.currentTarget, async () => {
-      await q(sb.rpc('edit_payment', { p_table: ref, p_id: +id, p_reason: reason, p: { amount, date: $('#epd', m).value, account_id: Number($('#epc', m).value) || null, party_id: Number($('#epp', m).value) || null, notes: $('#epn', m).value.trim() } }));
+      await q(sb.rpc('edit_payment', { p_table: ref, p_id: +id, p_reason: reason, p: { amount, date: $('#epd', m).value, account_id: Number($('#epc', m)?.value) || null, party_id: Number($('#epp', m).value) || null, notes: $('#epn', m).value.trim() } }));
       toast('اتعدلت الحركة'); document.querySelectorAll('.modal-bg').forEach(x => x.remove()); route(); }); }; });
 }
 // عدد الصور لكل حركة (للزرار 📎 في الكشوف)
@@ -738,7 +739,7 @@ async function undoOps() {
   ap.forEach(i => add('فواتير', { created_at: i.approved_at, created_by: i.approved_by }, `اعتماد فاتورة ${i.invoice_no || '#' + i.id} — ${icname(i)} (المخزون والمديونية هيرجعوا)`, () => sb.rpc('cancel_invoice', { p_id: i.id, p_reason: UNDO_WHY })));
   // طرفين التحويل (ت.ط) بيتعرضوا سطر واحد من party_transfers، لأن التراجع بيلغيهم مع بعض
   const solo = x => !x.party_xfer_id;
-  cp.filter(solo).forEach(x => add(x.kind === 'discount' ? 'خصومات' : 'تحصيل', x, `${x.kind === 'discount' ? 'خصم' : 'تحصيل'} ${money(x.amount)} ${x.kind === 'discount' ? 'لـ' : 'من '}${icname(x)}`, pay('customer', x.id)));
+  cp.filter(solo).forEach(x => add(x.kind === 'charge' ? 'مبالغ على العملاء' : x.kind === 'discount' ? 'خصومات' : 'تحصيل', x, x.kind === 'charge' ? `مبلغ ${money(-x.amount)} على ${icname(x)}: ${x.notes}` : `${x.kind === 'discount' ? 'خصم' : 'تحصيل'} ${money(x.amount)} ${x.kind === 'discount' ? 'لـ' : 'من '}${icname(x)}`, pay('customer', x.id)));
   sp.filter(solo).forEach(x => add('سداد', x, `سداد ${money(x.amount)} لمورد ${sup(x.supplier_id)}`, pay('supplier', x.id)));
   ex.filter(solo).forEach(x => add('مصروفات', x, `مصروف ${money(x.amount)}${nt(x)}`, pay('expense', x.id)));
   vo.forEach(x => add('تحويلات', x, `إشعار نقدية ${money(x.amount)}${nt(x)}`, pay('voucher', x.id)));
@@ -3563,6 +3564,32 @@ SCREENS.prices = async (el) => {
   draw();
 };
 
+// مبلغ على العميل (070): بيع حاجة مش في الأصناف ببيان ومبلغ بس. بيزود المديونية من غير مخزون ولا خزنة (kind = charge بالسالب)
+function chargeCustomer(id, after) {
+  const c0 = id ? byId(S.customers, id) : null;
+  modal({ title: 'مبلغ على العميل (من غير مخزون)', body: `<div class="form-group"><label class="req">العميل</label><input id="gc" list="gcl" placeholder="اسم العميل أو التليفون" value="${esc(c0 ? custLabel(c0) : '')}"><datalist id="gcl">${customerOptions()}</datalist></div>
+      <div class="form-group"><label class="req">البيان (بيظهر في كشف الحساب)</label><input id="gn" placeholder="مثلًا: شوية ورق"></div>
+      <div class="row"><div class="form-group"><label class="req">المبلغ</label><input id="ga" type="number" min="0" step="0.01" inputmode="decimal"></div><div class="form-group"><label>التاريخ</label><input type="date" id="gd" value="${today()}"></div></div>
+      ${attachZone('attg')}<div class="summary" id="gbal" hidden></div>
+      <p class="muted" style="font-size:12.5px;margin-bottom:0">بيزود اللي على العميل وبيتحسب مبيعات في تقرير الربح والتصفية الشهرية. المخزون والخزنة مش بيتأثروا.</p>`,
+    foot: `<button class="btn btn-primary" id="gsv">حفظ</button>` },
+  (m, close) => {
+    let cur = null; const getAtt = bindAttach(m, 'attg');
+    const show = () => { const a = Number($('#ga', m).value) || 0; $('#gbal', m).hidden = cur == null; if (cur != null) $('#gbal', m).innerHTML = `<div class="r"><span class="muted">الرصيد قبل</span><b class="num">${money(cur)}</b></div><div class="r net"><span>الرصيد بعد</span><b>${money(cur + a)}</b></div>`; };
+    const load = async () => { const c = findCustomer($('#gc', m).value); cur = c ? await balanceOf(c.id) : null; show(); };
+    $('#gc', m).onchange = load; $('#ga', m).oninput = show; load(); setTimeout(() => $(c0 ? '#gn' : '#gc', m)?.focus(), 50);
+    $('#gsv', m).onclick = e => {
+      const c = findCustomer($('#gc', m).value), a = Number($('#ga', m).value), n = $('#gn', m).value.trim(), d = $('#gd', m).value;
+      if (!c) return toast('اختار العميل', 'err'); if (!n) { $('#gn', m).focus(); return toast('اكتب البيان', 'err'); }
+      if (!(a > 0)) return toast('اكتب المبلغ', 'err'); if (!d) return toast('اكتب التاريخ', 'err');
+      busy(e.currentTarget, async () => {
+        const r = await submitOrQueue({ type: 'insert', table: 'customer_payments', row: { customer_id: c.id, amount: -a, kind: 'charge', pay_date: d, notes: n, account_id: null } }, `مبلغ ${money(a)} ج على ${c.name}`);
+        if (r.queued) localEffect({ customer: c.id, delta: a });
+        else { await uploadAttachments('customer', r.data?.[0]?.id, getAtt()); toast(`اتسجل ${money(a)} على ${c.name}`); }
+        close(); after?.(); }); };
+  });
+}
+
 // ---------- التحصيلات والخصومات ----------
 SCREENS.payments = async (el) => {
   const [cp, spay] = await Promise.all([
@@ -3570,7 +3597,7 @@ SCREENS.payments = async (el) => {
     qSoft(sb.from('supplier_payments').select('*').order('id', { ascending: false }).limit(30)),
   ]);
   const collectors = S.people.filter(p => ['driver', 'rep'].includes(p.kind) && p.active);
-  el.innerHTML = `<div class="cols-2"><div class="page-section"><div class="section-title">${ico('cash')} تحصيل من عميل / خصم</div>
+  el.innerHTML = `<div class="cols-2"><div class="page-section"><div class="section-title">${ico('cash')} تحصيل من عميل / خصم<span class="sp"></span><button class="btn btn-warning btn-sm" id="chg">${ico('plus')} مبلغ على العميل</button></div>
       <div class="form-group"><label class="req">العميل</label><input id="pc" list="pcl" placeholder="اسم العميل أو التليفون"><datalist id="pcl">${customerOptions()}</datalist></div>
       <div class="row"><div class="form-group"><label>النوع</label><select id="pk"><option value="payment">تحصيل</option><option value="discount">خصم مسموح به (بيتسجل مصروف)</option></select></div>
         <div class="form-group"><label class="req">المبلغ</label><input id="pa" type="number" min="0"></div></div>
@@ -3584,12 +3611,13 @@ SCREENS.payments = async (el) => {
       <div class="row"><div class="form-group"><label class="req">المبلغ</label><input id="sa" type="number" min="0"></div><div class="form-group"><label>التاريخ</label><input type="date" id="sdd" value="${today()}"></div></div>
       <div class="row"><div class="form-group"><label>اتدفع من</label><select id="sm2">${partyAccOptions()}</select></div><div class="form-group" style="flex:2"><label>ملاحظات</label><input id="sn2"></div></div>${attachZone('atts')}<button class="btn btn-primary btn-block" id="ssv">حفظ</button></div></div>
     <div class="cols-2"><div class="page-section"><div class="section-title">آخر التحصيلات والخصومات</div>
-      ${cp.length ? table('<th>العميل</th><th class="n">المبلغ</th><th>النوع</th><th>استلمت في</th><th>مع</th><th>التاريخ</th><th></th>', cp.map(x => `<tr class="${x.status === 'cancelled' ? 'dim' : ''}"><td>${esc(icname(x))}</td><td class="n">${money(x.amount)}</td>
-        <td>${x.status === 'cancelled' ? badge('cancelled', 'ملغي') : x.kind === 'discount' ? badge('info', 'خصم') : badge('approved', 'تحصيل')}</td><td>${x.kind === 'discount' ? '—' : esc(accName(x.account_id) || METHOD[x.method] || '')}</td><td>${esc(pname(x.collector_id))}</td><td class="num">${x.pay_date}</td>
+      ${cp.length ? table('<th>العميل</th><th class="n">المبلغ</th><th>النوع</th><th>استلمت في</th><th>مع</th><th>التاريخ</th><th></th>', cp.map(x => `<tr class="${x.status === 'cancelled' ? 'dim' : ''}"><td>${esc(icname(x))}${x.kind === 'charge' ? `<br><small class="muted">${esc(x.notes)}</small>` : ''}</td><td class="n">${money(x.kind === 'charge' ? -x.amount : x.amount)}</td>
+        <td>${x.status === 'cancelled' ? badge('cancelled', 'ملغي') : x.kind === 'charge' ? badge('pending', 'مبلغ عليه') : x.kind === 'discount' ? badge('info', 'خصم') : badge('approved', 'تحصيل')}</td><td>${x.kind !== 'payment' ? '—' : esc(accName(x.account_id) || METHOD[x.method] || '')}</td><td>${esc(pname(x.collector_id))}</td><td class="num">${x.pay_date}</td>
         <td>${x.status === 'posted' ? `${x.kind === 'payment' ? `<button class="icon-btn" title="طباعة إشعار استلام" data-pv="customer:${x.id}">${ico('print')}</button>` : ''}<button class="btn btn-ghost btn-sm" data-cx="customer:${x.id}">إلغاء</button>` : ''}</td></tr>`).join('')) : empty('لسه مفيش')}</div>
     <div class="page-section"><div class="section-title">آخر السداد للموردين</div>
       ${spay.length ? table('<th>المورد</th><th class="n">المبلغ</th><th>الدفع</th><th>التاريخ</th><th></th>', spay.map(x => `<tr class="${x.status === 'cancelled' ? 'dim' : ''}"><td>${esc(byId(S.suppliers, x.supplier_id)?.name)}</td><td class="n">${money(x.amount)}</td><td>${esc(accName(x.account_id) || METHOD[x.method] || '')}</td><td class="num">${x.pay_date}</td>
         <td>${x.status === 'posted' ? `<button class="icon-btn" title="طباعة إشعار صرف" data-pv="supplier:${x.id}">${ico('print')}</button><button class="btn btn-ghost btn-sm" data-cx="supplier:${x.id}">إلغاء</button>` : badge('cancelled', 'ملغي')}</td></tr>`).join('')) : empty('لسه مفيش')}</div></div>`;
+  $('#chg').onclick = () => chargeCustomer(findCustomer($('#pc').value)?.id, () => SCREENS.payments(el));
   let cur = null;
   const showBal = () => {
     const a = Number($('#pa').value) || 0;
@@ -3644,7 +3672,7 @@ SCREENS.balances = async (el) => {
     <div class="page-section"><div class="row" style="align-items:center"><div class="chips" style="margin:0;flex:0 0 auto"><button class="chip" data-tab="c">العملاء</button><button class="chip" data-tab="s">الموردين</button></div>
       <div class="search-box" style="flex:2">${ico('search')}<input id="bq" placeholder="بحث بالاسم" style="padding-inline-start:40px"></div>
       <label style="flex:0 0 auto;display:flex;gap:6px;align-items:center"><input type="checkbox" id="bz" checked> إخفاء الصفر</label>
-      <button class="btn btn-primary btn-sm" id="allc" style="flex:0 0 auto">${ico('print')} كل اللي لينا</button><button class="btn btn-danger btn-sm" id="alls" style="flex:0 0 auto">${ico('print')} كل اللي علينا</button>${isMgr() ? `<button class="btn btn-secondary btn-sm" id="blink" style="flex:0 0 auto">${ico('phone')} لينك الأرصدة للسواقين</button>` : ''}</div><div id="bt" style="margin-top:12px"></div></div>`;
+      ${canMoney() ? `<button class="btn btn-warning btn-sm" id="chg" style="flex:0 0 auto">${ico('plus')} مبلغ على العميل</button>` : ''}<button class="btn btn-primary btn-sm" id="allc" style="flex:0 0 auto">${ico('print')} كل اللي لينا</button><button class="btn btn-danger btn-sm" id="alls" style="flex:0 0 auto">${ico('print')} كل اللي علينا</button>${isMgr() ? `<button class="btn btn-secondary btn-sm" id="blink" style="flex:0 0 auto">${ico('phone')} لينك الأرصدة للسواقين</button>` : ''}</div><div id="bt" style="margin-top:12px"></div></div>`;
   // لينك أرصدة العملاء (لايف، قراءة بس) للسواقين/المناديب — 038
   if (isMgr()) $('#blink').onclick = async () => {
     const cur = (await qSoft(sb.from('public_links').select('token').eq('kind', 'balances')))[0]?.token;
@@ -3663,6 +3691,7 @@ SCREENS.balances = async (el) => {
     printReport(title, `${r.length} ${who} · الإجمالي ${money(sum(r))} ج`, `<table class="sumt"><thead><tr><th>م</th><th>الاسم</th><th>التليفون</th><th>المبلغ</th></tr></thead><tbody>
       ${r.map((x, i) => `<tr><td>${i + 1}</td><td>${esc(x.name)}${x.kind === 's' ? ' (مورد)' : ''}</td><td dir="ltr">${esc(x.phone || '')}</td><td>${money(x.balance)}</td></tr>`).join('')}
       <tr><td></td><td><b>الإجمالي</b></td><td></td><td><b>${money(sum(r))}</b></td></tr></tbody></table>`); };
+  if ($('#chg')) $('#chg').onclick = () => chargeCustomer(null, () => SCREENS.balances(el));
   $('#allc').onclick = () => allList(NP.owed, 'c', 'كل اللي لينا', 'طرف');
   $('#alls').onclick = () => allList(NP.weOwe, 's', 'كل اللي علينا', 'طرف');
   const draw = () => {
@@ -3697,8 +3726,8 @@ async function custMoves(id) {
   const il = []; for (let k = 0; k < invs.length; k += 300) il.push(...await q(sb.from('invoice_lines').select('invoice_id,product_id,qty,price').in('invoice_id', invs.slice(k, k + 300).map(i => i.id)).eq('active', true).order('id')));
   const itemsOf = i => [...il.filter(l => l.invoice_id === i.id).map(l => ({ name: prod(l.product_id)?.name || '#' + l.product_id, qty: +l.qty, price: +l.price })), ...(Number(i.discount) ? [{ name: 'خصم على الفاتورة', qty: null, price: null, v: -Number(i.discount) }] : [])];
   return { open: Number(c.opening_balance), rows: [...invs.map(i => ({ d: i.biz_date, k: 'فاتورة بيع' + (i.sale_type === 'قطاعي' ? ' (قطاعي)' : ''), no: i.invoice_no, dr: Number(byId(tot, i.id)?.total || 0), cr: 0, n: i.notes, inv: i.id, items: itemsOf(i), u: i.approver_name || uname(i.created_by), at: i.approved_at || i.created_at })),
-    ...pays.map(p => ({ d: p.pay_date, k: p.party_xfer_id ? esc((p.notes || 'تحويل').split(' · ')[0]) : p.kind === 'discount' ? 'خصم مسموح به' : (p.invoice_id ? 'دفع مع فاتورة' : 'تحصيل') + ' (' + (accName(p.account_id) || METHOD[p.method] || '') + ')', no: p.party_xfer_id ? 'ت.ط-' + p.party_xfer_id : p.kind === 'payment' ? 'ق-' + p.id : '', dr: Math.max(0, -Number(p.amount)), cr: Math.max(0, Number(p.amount)), n: p.party_xfer_id ? (p.notes || '').split(' · ').slice(1).join(' · ') : p.notes , u: uname(p.created_by), at: p.created_at,
-      pay: p.kind === 'payment' ? { ref: 'customer', id: p.id, kind: +p.amount < 0 ? 'out' : 'in', no: p.party_xfer_id ? 'ت.ط-' + p.party_xfer_id : 'ق-' + p.id, date: p.pay_date, party: c.name, amount: Math.abs(+p.amount), statement: p.party_xfer_id ? (p.notes || '') : (p.invoice_id ? 'دفع مع فاتورة' : 'سداد من الحساب') + (accName(p.account_id) ? ' · في ' + accName(p.account_id) : ''), method: p.method, notes: p.notes, acc: p.account_id, pid: p.customer_id, edit: !p.party_xfer_id && !p.invoice_id } : null }))] };
+    ...pays.map(p => ({ d: p.pay_date, k: p.party_xfer_id ? esc((p.notes || 'تحويل').split(' · ')[0]) : p.kind === 'charge' ? esc(p.notes) : p.kind === 'discount' ? 'خصم مسموح به' : (p.invoice_id ? 'دفع مع فاتورة' : 'تحصيل') + ' (' + (accName(p.account_id) || METHOD[p.method] || '') + ')', no: p.party_xfer_id ? 'ت.ط-' + p.party_xfer_id : p.kind === 'payment' ? 'ق-' + p.id : p.kind === 'charge' ? 'م.ع-' + p.id : '', dr: Math.max(0, -Number(p.amount)), cr: Math.max(0, Number(p.amount)), n: p.party_xfer_id ? (p.notes || '').split(' · ').slice(1).join(' · ') : p.kind === 'charge' ? '' : p.notes , u: uname(p.created_by), at: p.created_at,
+      pay: p.kind === 'charge' ? { ref: 'customer', id: p.id, kind: 'charge', no: 'م.ع-' + p.id, date: p.pay_date, party: c.name, amount: -p.amount, notes: p.notes, pid: p.customer_id, edit: true } : p.kind === 'payment' ? { ref: 'customer', id: p.id, kind: +p.amount < 0 ? 'out' : 'in', no: p.party_xfer_id ? 'ت.ط-' + p.party_xfer_id : 'ق-' + p.id, date: p.pay_date, party: c.name, amount: Math.abs(+p.amount), statement: p.party_xfer_id ? (p.notes || '') : (p.invoice_id ? 'دفع مع فاتورة' : 'سداد من الحساب') + (accName(p.account_id) ? ' · في ' + accName(p.account_id) : ''), method: p.method, notes: p.notes, acc: p.account_id, pid: p.customer_id, edit: !p.party_xfer_id && !p.invoice_id } : null }))] };
 }
 async function suppMoves(id) {
   const s = byId(S.suppliers, id);
@@ -3750,7 +3779,9 @@ async function statement(t, id) {
   m.rows = m.rows.filter(r => r.d);
   const first = m.rows[0]?.d || today();
   const side = t === 'c' ? ['عليه', 'له'] : ['علينا له', 'لينا عنده'];
-  stmtModal(name, m, side, { linked, xlName: `statement-${t}${id}` });
+  const can = t === 'c' && canMoney();
+  stmtModal(name, m, side, { linked, xlName: `statement-${t}${id}`, head: can ? `<div class="chips" style="margin-bottom:8px"><button class="chip" data-chg>+ مبلغ على العميل (من غير مخزون)</button></div>` : '',
+    onMd: can ? (md, close) => { $('[data-chg]', md).onclick = () => chargeCustomer(id, () => { close(); route(); statement(t, id); }); } : undefined });
 }
 // كشف حساب بشكل الإكسل؛ «تفصيلي» (الافتراضي) بيعرض كل فاتورة صنف صنف: التاريخ، الصنف، الكمية، السعر، القيمة، وبعدين إجمالي الفاتورة والرصيد
 function stmtModal(name, m, side, { linked = '', xlName = 'statement', head = '', onMd } = {}) {
@@ -4813,13 +4844,14 @@ SCREENS.reports = async (el) => {
           m => m.addEventListener('click', ev => { const r = ev.target.closest('[data-inv]'); if (r) showInvoice(+r.dataset.inv); })); };
       return;
     } else if (tab === 'profit') {
-      const [{ invs, ls, of }, { ps, ls: pl }, ex, adv] = await Promise.all([sales(a, b), purch(a, b), q(sb.from('expenses').select('amount,item_id').eq('status', 'posted').gte('exp_date', a).lte('exp_date', b)), q(sb.from('expense_items').select('id').eq('name', 'سلف'))]);
-      const sale = invs.reduce((x, i) => x + linesTotal(of(i.id)) - i.discount, 0);
+      const [{ invs, ls, of }, { ps, ls: pl }, ex, adv, chg] = await Promise.all([sales(a, b), purch(a, b), q(sb.from('expenses').select('amount,item_id').eq('status', 'posted').gte('exp_date', a).lte('exp_date', b)), q(sb.from('expense_items').select('id').eq('name', 'سلف')),
+        q(sb.from('customer_payments').select('amount').eq('status', 'posted').eq('kind', 'charge').gte('pay_date', a).lte('pay_date', b))]);
+      const extra = chg.reduce((x, c) => x - Number(c.amount), 0), sale = invs.reduce((x, i) => x + linesTotal(of(i.id)) - i.discount, 0) + extra;
       const buy = ps.reduce((x, p) => x + pSign(p) * pl.filter(l => l.purchase_id === p.id).reduce((y, l) => y + l.qty * l.cost, 0) - Number(p.discount || 0), 0);
       const cost = ls.reduce((x, l) => x + l.qty * Number(l.cost || 0), 0), exp = ex.filter(e => !adv.some(v => v.id === e.item_id)).reduce((x, e) => x + Number(e.amount), 0);
       html = `<div class="stats"><div class="stat-card s-ok"><span class="lb">المبيعات</span><span class="v">${money(sale)}</span></div><div class="stat-card s-warn"><span class="lb">المشتريات</span><span class="v">${money(buy)}</span></div>
         <div class="stat-card s-danger"><span class="lb">المصروفات</span><span class="v">${money(exp)}</span></div><div class="stat-card s-info"><span class="lb">الربح (بيع − شراء − مصروفات)</span><span class="v">${money(sale - buy - exp)}</span></div></div>
-        <div class="alert alert-info">للمقارنة: مكسب البضاعة اللي اتباعت فعلًا (بيع − تكلفتها بسعر الجملة) = <b class="num">${money(sale - cost)}</b>، وبعد المصروفات = <b class="num">${money(sale - cost - exp)}</b></div>`;
+        <div class="alert alert-info">للمقارنة: مكسب البضاعة اللي اتباعت فعلًا (بيع − تكلفتها بسعر الجملة) = <b class="num">${money(sale - extra - cost)}</b>، وبعد المصروفات = <b class="num">${money(sale - extra - cost - exp)}</b>${extra ? `<br>المبيعات فيها <b class="num">${money(extra)}</b> مبالغ على العملاء من غير مخزون (من غير تكلفة مسجلة)` : ''}</div>`;
     }
     $('#rr').innerHTML = html;
   };
@@ -4839,12 +4871,13 @@ const monthEnd = m => { const d = new Date(m + 'T12:00:00Z'); d.setUTCMonth(d.ge
 const monthName = m => new Date(m + 'T12:00:00Z').toLocaleDateString('ar-EG', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 async function computeMonth(m) {
   const a = m, b = monthEnd(m);
-  const [invs, ps, ex, disc, rules] = await Promise.all([
+  const [invs, ps, ex, disc, rules, chg] = await Promise.all([
     q(sb.from('invoices').select('id,biz_date,discount,customer_id,driver_id').eq('status', 'approved').gte('biz_date', a).lte('biz_date', b)),
     q(sb.from('purchases').select('*').eq('status', 'posted').gte('purchase_date', a).lte('purchase_date', b)),
     q(sb.from('expenses').select('exp_date,item_id,amount,vehicle_id').eq('status', 'posted').gte('exp_date', a).lte('exp_date', b)),
     q(sb.from('customer_payments').select('pay_date,amount').eq('status', 'posted').eq('kind', 'discount').gte('pay_date', a).lte('pay_date', b)),
-    q(sb.from('profit_rules').select('*').eq('active', true).order('sort').order('id'))]);
+    q(sb.from('profit_rules').select('*').eq('active', true).order('sort').order('id')),
+    q(sb.from('customer_payments').select('pay_date,amount').eq('status', 'posted').eq('kind', 'charge').gte('pay_date', a).lte('pay_date', b))]);
   const chunk = async (t, col, ids, sel) => { const out = []; for (let i = 0; i < ids.length; i += 300) out.push(...await q(sb.from(t).select(sel).in(col, ids.slice(i, i + 300)))); return out; };
   const ls = (await chunk('invoice_lines', 'invoice_id', invs.map(i => i.id), 'invoice_id,product_id,qty,price,cost,active')).filter(l => l.active);
   const pl = await chunk('purchase_lines', 'purchase_id', ps.map(p => p.id), 'purchase_id,qty,cost');
@@ -4852,6 +4885,7 @@ async function computeMonth(m) {
   const days = new Map(), day = d => days.get(d) || days.set(d, { d, sales: 0, purch: 0, exp: 0 }).get(d);
   const invTot = new Map(); ls.forEach(l => invTot.set(l.invoice_id, (invTot.get(l.invoice_id) || 0) + l.qty * l.price));
   invs.forEach(i => day(i.biz_date).sales += (invTot.get(i.id) || 0) - Number(i.discount || 0));
+  const charges = chg.reduce((x, c) => x - Number(c.amount), 0); chg.forEach(c => day(c.pay_date).sales -= Number(c.amount));   // مبالغ على العملاء (070)
   ps.forEach(p => day(p.purchase_date).purch += pSign(p) * pl.filter(l => l.purchase_id === p.id).reduce((x, l) => x + l.qty * l.cost, 0) - Number(p.discount || 0));
   const expBy = new Map(); ex.forEach(e => { const n = items.find(i => i.id === e.item_id)?.name || '—'; if (n === 'سلف') return; day(e.exp_date).exp += Number(e.amount); expBy.set(n, (expBy.get(n) || 0) + Number(e.amount)); });
   disc.forEach(d => { day(d.pay_date).exp += Number(d.amount); expBy.set('خصومات للعملاء', (expBy.get('خصومات للعملاء') || 0) + Number(d.amount)); });
@@ -4859,7 +4893,7 @@ async function computeMonth(m) {
   const T = [...days.values()].reduce((t, x) => ({ sales: t.sales + x.sales, purch: t.purch + x.purch, exp: t.exp + x.exp }), { sales: 0, purch: 0, exp: 0 });
   const cost = ls.reduce((x, l) => x + l.qty * Number(l.cost || 0), 0);
   return { month: m, from: a, to: b, computed_at: new Date().toISOString(), invoices: invs.length, purchases: ps.length,
-    totals: { ...T, gross: T.sales - T.purch, net: T.sales - T.purch - T.exp, cost, goodsProfit: T.sales - cost },
+    totals: { ...T, gross: T.sales - T.purch, net: T.sales - T.purch - T.exp, cost, charges, goodsProfit: T.sales - charges - cost },
     daily: [...days.values()].sort((x, y) => x.d.localeCompare(y.d)), expenses: [...expBy].sort((x, y) => y[1] - x[1]).map(([name, v]) => ({ name, v })),
     items: [...itemsBy.values()].sort((x, y) => y.v - x.v), adjustments: [], rules: rules.map(r => ({ name: r.name, pct: Number(r.pct), rem: r.is_remainder })) };
 }
@@ -4876,7 +4910,7 @@ function renderMonth(D, { editable = false } = {}) {
   return `<div class="stats">${k('المبيعات', t.sales, 's-ok')}${k('المشتريات', t.purch, 's-warn')}${k('مجمل الربح (بيع − شراء)', t.gross, 's-info')}${k('المصروفات', t.exp, 's-danger')}${k('صافي الربح', t.net, t.net < 0 ? 's-danger' : 's-ok')}</div>
     <div class="alert alert-info">للمقارنة: مكسب البضاعة اللي اتباعت فعلًا (بيع − تكلفتها) = <b class="num">${money(t.goodsProfit)}</b> · ${D.invoices} فاتورة بيع · ${D.purchases} فاتورة شراء</div>
     <div class="cols-2"><div class="page-section"><div class="section-title">قائمة الدخل</div>
-      ${table('<th>البند</th><th class="n">المبلغ</th>', `<tr><td>المبيعات</td><td class="n">${money(t.sales)}</td></tr><tr><td>(−) المشتريات</td><td class="n">${money(t.purch)}</td></tr><tr><td><b>مجمل الربح</b></td><td class="n"><b>${money(t.gross)}</b></td></tr>
+      ${table('<th>البند</th><th class="n">المبلغ</th>', `<tr><td>المبيعات${t.charges ? `<br><small class="muted">منها مبالغ على العملاء من غير مخزون: ${money(t.charges)}</small>` : ''}</td><td class="n">${money(t.sales)}</td></tr><tr><td>(−) المشتريات</td><td class="n">${money(t.purch)}</td></tr><tr><td><b>مجمل الربح</b></td><td class="n"><b>${money(t.gross)}</b></td></tr>
         ${D.expenses.map(e => `<tr><td>(−) ${esc(e.name)}</td><td class="n">${money(e.v)}</td></tr>`).join('')}<tr><td><b>صافي الربح</b></td><td class="n"><b>${money(t.net)}</b></td></tr>
         ${(D.adjustments || []).map((a, i) => `<tr><td>(${a.v < 0 ? '−' : '+'}) ${esc(a.name)}${editable ? ` <button class="icon-btn" data-adel="${i}">${ico('x')}</button>` : ''}</td><td class="n">${money(Math.abs(a.v))}</td></tr>`).join('')}
         <tr><td><b>الصافي للتوزيع</b></td><td class="n"><b>${money(dist.base)}</b></td></tr>`, { max: false })}
@@ -4900,7 +4934,7 @@ function exportExcel(name, sheets) {
 }
 function monthSheets(D) {
   const t = D.totals, dist = distribute(D);
-  return [{ name: 'الملخص', rows: [['البند', 'المبلغ'], ['المبيعات', t.sales], ['المشتريات', t.purch], ['مجمل الربح', t.gross], ...D.expenses.map(e => ['(−) ' + e.name, e.v]), ['صافي الربح', t.net], ...(D.adjustments || []).map(a => [a.name, a.v]), ['الصافي للتوزيع', dist.base]] },
+  return [{ name: 'الملخص', rows: [['البند', 'المبلغ'], ['المبيعات', t.sales], ...(t.charges ? [['منها مبالغ على العملاء من غير مخزون', t.charges]] : []), ['المشتريات', t.purch], ['مجمل الربح', t.gross], ...D.expenses.map(e => ['(−) ' + e.name, e.v]), ['صافي الربح', t.net], ...(D.adjustments || []).map(a => [a.name, a.v]), ['الصافي للتوزيع', dist.base]] },
     { name: 'توزيع الأرباح', rows: [['البند', 'النسبة', 'المبلغ'], ...dist.rows.map(r => [r.name, r.pct == null ? 'من الباقي' : r.pct + '%', r.v])] },
     { name: 'يومي', rows: [['اليوم', 'المبيعات', 'المشتريات', 'المصروفات', 'ربح اليوم'], ...D.daily.map(x => [x.d, x.sales, x.purch, x.exp, x.sales - x.purch - x.exp])] },
     { name: 'الأصناف', rows: [['الصنف', 'الكمية', 'المبيعات', 'التكلفة', 'المكسب'], ...D.items.map(i => [i.name, i.q, i.v, i.c, i.v - i.c])] },
