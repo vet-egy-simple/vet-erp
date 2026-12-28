@@ -1,6 +1,6 @@
 // برنامج الحسابات والمخزن - الشركة البيطرية
 // مكتبة Supabase محفوظة جوه البرنامج نفسه (ملف واحد) بدل 9 ملفات من CDN ورا بعض: أسرع بكتير في أول فتح
-import { makeBigFetch } from './bigfetch.js?v=202612230345';
+import { makeBigFetch } from './bigfetch.js?v=202612260110';
 const { createClient } = window.supabase;
 
 const C = window.VET_CONFIG;
@@ -12,6 +12,20 @@ const fmt = n => Number(n || 0).toLocaleString('en-US', { maximumFractionDigits:
 const money = n => Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const today = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Africa/Cairo' });
 const addDays = (d, n) => { const x = new Date(d + 'T12:00:00'); x.setDate(x.getDate() + n); return x.toISOString().slice(0, 10); };
+// يوم الشغل: المخزن بيجهز طلبيات بكرة بالليل، فاللي بعد نص الليل لحد 5 الفجر لسه تبع اليوم اللي قبله
+const workDay = (s = Date.now()) => new Date(new Date(s).getTime() - 5 * 3600e3).toLocaleDateString('en-CA', { timeZone: 'Africa/Cairo' });
+// شفت المخزن (078): أمين المخزن بيفتح ويقفل، وفواتير الشفت بتروح للمحاسب لما يتقفل. اللي نسي يقفله بيتحسب مقفول من 5 الفجر
+const shiftDay = x => workDay(x.opened_at);
+const shiftOpen = x => !x.closed_at && shiftDay(x) >= workDay();
+const loadShifts = async () => { const { data, error } = await sb.from('wh_shifts').select('*').order('id', { ascending: false }).limit(40); if (!error) S.shifts = data; return S.shifts || []; };
+const shiftOf = i => i.shift_id && (S.shifts || []).find(x => x.id === i.shift_id);
+// يوم الفاتورة = يوم الشفت بتاعها، والقديمة اللي من غير شفت = يوم ما اتعملت
+const invShiftDay = i => { const x = shiftOf(i); return x ? shiftDay(x) : workDay(i.created_at); };
+// آخر يوم وصل للمحاسب: يوم آخر شفت اتقفل، ولو مفيش شفتات لسه يبقى امبارح
+const lastReadyDay = () => (S.shifts || []).filter(x => !shiftOpen(x)).map(shiftDay).sort().pop() || addDays(workDay(), -1);
+// فاتورة مستنية: 'new' = الشفت لسه مفتوح، 'y' = آخر شفت اتقفل، 'old' = متأخرة من شفتات قبله
+const pendBucket = i => { const x = shiftOf(i), d = invShiftDay(i); if (x ? shiftOpen(x) : i.source !== 'accountant' && d >= workDay()) return 'new'; return d >= lastReadyDay() ? 'y' : 'old'; };
+const dayName = d => new Date(d + 'T12:00:00').toLocaleDateString('ar-EG', { weekday: 'long', day: 'numeric', month: 'long' });
 const dt = s => s ? new Date(s).toLocaleString('ar-EG', { timeZone: 'Africa/Cairo', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '';
 const tm = s => s ? new Date(s).toLocaleTimeString('ar-EG', { timeZone: 'Africa/Cairo', hour: 'numeric', minute: '2-digit' }) : '';
 const longDate = () => new Date().toLocaleDateString('ar-EG', { timeZone: 'Africa/Cairo', weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
@@ -641,7 +655,7 @@ async function indicators() {
   for (const s of S.stock.values()) { const [st] = stockState(s); if (st === 'low' || st === 'out' && s.min_qty > 0) low++; if (st === 'stale') stale++; }
   const [{ count: back }, pend, preq] = await Promise.all([
     backQ(sb.from('invoices').select('id', { count: 'exact', head: true }).eq('status', 'cancelled').is('delivered_ack_at', null)),
-    canMoney() ? sb.from('invoices').select('id', { count: 'exact', head: true }).eq('status', 'pending') : { count: 0 },
+    canMoney() ? loadShifts().then(() => sb.from('invoices').select('created_at,source,shift_id').eq('status', 'pending')) : { data: [] },
     isMgr() ? sb.from('price_requests').select('id', { count: 'exact', head: true }).eq('status', 'pending') : { count: 0 },
   ]);
   const el = $('#inds'); if (!el) return;
@@ -653,7 +667,7 @@ async function indicators() {
     <a class="ind w" href="#stock/stale"><b>${stale}</b><span>رواكد</span></a>`}
     ${S.me.role === 'warehouse' ? `<a class="ind i" href="#back"><b>${back || 0}</b><span>راجعلك</span></a>` : ''}</span>`;
   const setCnt = (k, n) => { const b = $(`[data-cnt="${k}"]`); if (b) { b.hidden = !n; b.textContent = n; } };
-  setCnt('back', back); setCnt('approve', pend.count); setCnt('pricereq', preq.count);
+  setCnt('back', back); setCnt('approve', (pend.data || []).filter(i => pendBucket(i) === 'y').length); setCnt('pricereq', preq.count);
 }
 
 // تذكير يومي: من الساعة 5 العصر، كل ساعة، لو لسه فيه فواتير متطبعتش أو متبعتتش واتساب
@@ -808,12 +822,13 @@ function live() {
   // سجل الفواتير مش هنا: المستخدم بيراجع فيه وعايزه يتحدّث بس لما يعمل ريفرش بنفسه
   const LIVE = ['bookings', 'today', 'approve', 'back', 'dash'];
   try {
-    sb.channel('invoices-live').on('postgres_changes', { event: '*', schema: 'public', table: 'invoices' }, () => {
+    const onLive = () => {
       clearTimeout(t); t = setTimeout(() => {
         indicators();
         if (LIVE.includes(S.route) && !S.dirty && !$('.modal-bg') && !document.activeElement?.matches('input,textarea,select')) route();
       }, 800);
-    }).subscribe();
+    };
+    sb.channel('invoices-live').on('postgres_changes', { event: '*', schema: 'public', table: 'invoices' }, onLive).on('postgres_changes', { event: '*', schema: 'public', table: 'wh_shifts' }, () => { shiftBar(); onLive(); }).subscribe();
   } catch (e) { console.warn('live', e); }
 }
 async function route() {
@@ -1196,6 +1211,22 @@ async function orphanDrafts() {
     out.push({ k, d }); }
   return out;
 }
+// شريط الشفت عند أمين المخزن: بداية / قفل
+async function shiftBar() {
+  if (!$('#shft')) return;
+  try { await loadShifts(); } catch { return; }
+  const last = (S.shifts || [])[0], open = last && shiftOpen(last) ? last : null, inDay = last && !open && last.closed_at && !last.auto_closed && shiftDay(last) === workDay() && Date.now() - new Date(last.closed_at) < 4 * 3600e3;   // نفس حد الإضافة المتأخرة في 078
+  const cnt = async x => (await sb.from('invoices').select('id', { count: 'exact', head: true }).eq('shift_id', x.id).neq('status', 'cancelled')).count || 0;
+  const n = open || inDay ? await cnt(last) : 0, box = $('#shft'); if (!box) return;
+  box.innerHTML = open ? `<div class="shft on"><span class="dot"></span><b>الشفت شغال</b><span>من ${tm(open.opened_at)} · <b class="num">${n}</b> فاتورة${open.auto_opened ? ' · اتفتح لوحده مع أول فاتورة' : ''}</span><span class="sp"></span><button class="btn btn-danger" id="shx">■ قفل الشفت</button></div>`
+    : `<div class="shft"><b>${inDay ? 'الشفت اتقفل' : 'مفيش شفت مفتوح'}</b><span>${inDay ? `${tm(last.closed_at)} · <b class="num">${n}</b> فاتورة راحت للمحاسب. لو عملت فاتورة دلوقتي هتتضاف عليه وتروحله على طول` : 'افتح الشفت قبل ما تبدأ فواتير النهارده'}</span><span class="sp"></span>${inDay ? '<button class="btn btn-ghost btn-sm" id="shr">قفلته بالغلط؟ افتحه تاني</button>' : ''}<button class="btn btn-success" id="sho">▶ بداية شفت${inDay ? ' جديد' : ''}</button></div>`;
+  const run = (b, fn, args, msg) => busy(b, async () => { await q(sb.rpc(fn, args)); toast(msg); await shiftBar(); });
+  if ($('#sho')) $('#sho').onclick = async e => { const b = e.currentTarget; if (inDay && !await ask('شفت جديد', 'فيه شفت اتقفل النهارده. تبدأ واحد جديد؟ لو لسه بتكمّل نفس الشغل، افتح القديم أحسن.', { ok: 'ابدأ جديد' })) return; run(b, 'wh_shift_open', {}, 'الشفت بدأ'); };
+  if ($('#shr')) $('#shr').onclick = e => run(e.currentTarget, 'wh_shift_reopen', { p_id: last.id }, 'الشفت اتفتح تاني');
+  if ($('#shx')) $('#shx').onclick = async e => { const b = e.currentTarget, k = await cnt(open);
+    if (!await ask('قفل الشفت', `فيه <b class="num">${k}</b> فاتورة من ${tm(open.opened_at)} لدلوقتي. هيروحوا للمحاسب مع بعض. خلصت؟`, { ok: 'أيوه، اقفل الشفت' })) return;
+    run(b, 'wh_shift_close', { p_id: open.id }, `الشفت اتقفل، و${k} فاتورة راحت للمحاسب`); };
+}
 SCREENS.invoice = async (el) => {
   const DK = whKey();
   const draft = JSON.parse(localStorage[DK] || 'null');
@@ -1206,7 +1237,7 @@ SCREENS.invoice = async (el) => {
   el.innerHTML = `<div class="page-header"><h2>${editId ? 'تعديل فاتورة #' + editId : 'فاتورة جديدة'}</h2><span class="status-badge ${editId ? 'st-pending' : 'st-info'}">${editId ? 'تعديل' : 'جديدة'}</span>
       <div class="meta"><span>${ico('calendar')} ${today()}</span><span>أمين المخزن: ${esc(S.me.full_name)}</span></div><span class="sp"></span>
       <button class="btn btn-ghost btn-sm" id="keys">اختصارات <span class="kbd">?</span></button></div>
-    <div id="orph"></div>
+    <div id="shft"></div><div id="orph"></div>
     <div class="split wh-inv"><div>
       <div class="search-box">${ico('search')}<input class="search-lg" id="ps" placeholder="ابحث باسم الصنف أو الشركة... (F2)" autocomplete="off"></div>
       <div class="chips">${kinds.map(k => `<button class="chip ${k === filter ? 'on' : ''}" data-k="${esc(k)}">${esc(k)}</button>`).join('')}<span class="faint" id="pc" style="margin-inline-start:auto;align-self:center"></span></div>
@@ -1228,6 +1259,7 @@ SCREENS.invoice = async (el) => {
       <button class="btn btn-primary btn-lg btn-block" id="savep">حفظ وطباعة <span class="kbd">F9</span></button>
       <div class="btn-row" style="margin-top:8px"><button class="btn btn-secondary" id="save">حفظ بس <span class="kbd">F8</span></button><button class="btn btn-ghost" id="clr">${ico('x')} تفريغ</button></div>
     </div></div>`;
+  shiftBar();
   if (draft?.customer) $('#cu').value = draft.customer;
   if (draft?.cph) $('#cph').value = draft.cph;
   if (draft?.cad) $('#cad').value = draft.cad;
@@ -2687,7 +2719,7 @@ async function dayInvoices(el, mode) {
   const lines = invs.length ? await q(sb.from('invoice_lines').select('invoice_id,qty,price').in('invoice_id', invs.map(i => i.id)).eq('active', true)) : [];
   const tot = id => linesTotal(lines.filter(l => l.invoice_id === id)) - Number(invs.find(i => i.id === id)?.discount || 0);
   const drv = i => !wh && i.status === 'pending' ? `<select class="sm" data-id="${i.id}" style="min-width:140px">${peopleOptions('driver', i.driver_id)}</select>` : `<b>${esc(pname(i.driver_id) || '—')}</b>`;
-  el.innerHTML = `<div class="page-header"><h2>فواتير يوم</h2><input type="date" id="bd" value="${d}" style="width:170px"><span class="sp"></span>
+  el.innerHTML = (wh ? '<div id="shft"></div>' : '') + `<div class="page-header"><h2>فواتير يوم</h2><input type="date" id="bd" value="${d}" style="width:170px"><span class="sp"></span>
       <div class="meta"><span>${invs.length} فاتورة</span><span>${money(invs.reduce((t, i) => t + tot(i.id), 0))} ج</span>
       <span class="text-warning">${invs.filter(i => !i.driver_id).length} من غير مندوب</span><span>${invs.filter(i => !i.printed_at).length} لسه متطبعتش</span></div></div>
     <div class="page-section">${invs.length ? `<div class="btn-row" style="margin-bottom:10px;flex-wrap:wrap">
@@ -2700,6 +2732,7 @@ async function dayInvoices(el, mode) {
         <td><b>${esc(icname(i))}</b>${i.notes ? `<br><small class="muted">${esc(i.notes)}</small>` : ''}</td><td class="num">${tm(i.created_at)}</td><td class="n">${money(tot(i.id))}</td>
         <td>${drv(i)}</td><td>${stBadge(i.status)}</td><td>${i.printed_at ? badge('approved', 'اتطبعت' + (i.print_count > 1 ? ' ×' + i.print_count : '')) : badge('pending', 'لسه')}</td>${wh ? `<td style="white-space:nowrap">${i.status === 'pending' && i.created_by === me ? `<button class="btn btn-ghost btn-sm" data-ed="${i.id}">تعديل</button> <button class="btn btn-ghost btn-sm text-danger" data-cx="${i.id}">إلغاء</button>` : '<span class="faint">—</span>'}</td>` : ''}</tr>`).join(''))}`
       : empty('مفيش فواتير من المخزن اليوم ده', 'أول ما أمين المخزن يعمل فاتورة هتظهر هنا', 'file')}</div>`;
+  if (wh) shiftBar();
   const picked = () => $$('.ick:checked', el).map(c => +c.value);
   const cnt = () => { const n = $('#ic'); if (n) n.textContent = picked().length + ' محدد'; };
   const again = () => route();
@@ -2844,9 +2877,13 @@ async function reviewInvoices({ date = today(), driver = '', startId = null, onD
 }
 
 // ---------- المحاسب: اعتماد الفواتير ----------
+// التاب وفلتر قايمة الفواتير: بيفضلوا زي ما هم بعد كل اعتماد أو تحديث لحظي، وبيرجعوا لـ«آخر شفت» لما تخرج من الشاشة
+let apvF = 'y', apvT = 'inv';
+window.addEventListener('hashchange', () => { apvF = 'y'; apvT = 'inv'; });
 SCREENS.approve = async (el) => {
   // من غير نت: آخر نسخة من الفواتير المستنية، ومن غير اللي اتعتمدت على الجهاز ده ومستنية الرفع
   const doneHere = new Set((await queueAll().catch(() => [])).filter(x => /^approve_invoice2?$/.test(x.op?.name)).flatMap(x => [x.op.args.p.id, ...(x.op.args.p.merge_ids || [])]).filter(Boolean));
+  await loadShifts().catch(() => {});
   const [invs0, bks] = await Promise.all([
     qCached('approve_invs', sb.from('invoices').select('*').eq('status', 'pending').order('id')),
     qCached('approve_bks', sb.from('bookings').select('*').eq('status', 'open').lte('booking_date', addDays(today(), 1)).order('id')),
@@ -2865,7 +2902,7 @@ SCREENS.approve = async (el) => {
     i.style.borderColor = past ? 'var(--danger, #c0392b)' : ''; i.style.fontWeight = past ? '700' : ''; l.className = past ? 'text-danger' : 'muted'; l.textContent = past ? (invDay() === addDays(today(), -1) ? 'امبارح' : 'يوم فات') + ': هتدخل في حسابات اليوم ده' : ''; };
   let SPA = null; // أسعار النوع الخاص المختار (045)
   const priceFor = p => E.price_mode && !['طيور', 'كتاكيت'].includes(p?.kind) && SPA?.get(p?.id) ? SPA.get(p.id).price : Number(E.sale_type === 'قطاعي' && Number(p?.retail_price) > 0 ? p.retail_price : p?.sale_price || 0);
-  let tab = 'inv', bal = null;
+  let tab = apvT, bal = null;
   const used = () => new Set([E.id, ...E.merge_ids].filter(Boolean));
   // المحاسبين: من «السواقين والمناديب والمحاسبين» + يوزرات المحاسبين، واليوزر الحالي لو محاسب
   const accts = [...new Set([...S.people.filter(p => p.kind === 'accountant' && p.active).map(p => p.name),
@@ -2874,7 +2911,7 @@ SCREENS.approve = async (el) => {
   const defAcct = accts.some(a => a.name === localStorage.approver) ? localStorage.approver : (S.me.role === 'accountant' ? S.me.full_name : (accts.length === 1 ? accts[0].name : ''));
   const hourAgo = Date.now() - 3600e3;
 
-  el.innerHTML = `<div class="split-3"><div class="page-section queue" id="qwrap"><div class="tabs"><button data-t="inv">فواتير (<span id="qi"></span>)</button><button data-t="pay" title="اكتب المدفوع على الفواتير المعتمدة من دفتر النقدية">المدفوع</button><button data-t="held" title="الأصناف اللي اتفككت من الفواتير ولسه مع المناديب">مع المناديب (<span id="qh">·</span>)</button><span id="qb" hidden></span></div><div id="qu"></div></div>
+  el.innerHTML = `<div class="split-3"><div class="page-section queue" id="qwrap"><div class="tabs"><button data-t="inv">فواتير (<span id="qi"></span>)</button><button data-t="pay" title="اكتب المدفوع على الفواتير المعتمدة من دفتر النقدية">المدفوع</button><button data-t="held" title="الفواتير اللي خرجت ولسه متقفلتش، والأصناف اللي اتفككت ولسه مع المناديب">مع المناديب (<span id="qh">·</span>)</button><span id="qb" hidden></span></div><div id="qu"></div></div>
     <div class="page-section"><div class="drop" id="drop">${ico('inbox')} اسحب فاتورة من المخزن هنا عشان يتضاف للفاتورة المفتوحة، أو دوس عليه من القائمة</div>
       <div class="ws-head"><h3 id="wt">فاتورة جديدة</h3><span id="wst"></span><div class="meta" id="wm"></div><span style="flex:1"></span><button class="btn btn-secondary btn-sm" id="erv" title="اتنقل بين فواتير النهارده واحدة واحدة (→ ←) واكتب المدفوع">→ ← الفواتير</button><button class="btn btn-success btn-sm" id="eqp">${ico('cash')} سداد سريع</button><button class="btn btn-ghost btn-sm" id="eclr">${ico('plus')} فاتورة جديدة</button></div>
       <div id="walert"></div>
@@ -2926,18 +2963,51 @@ SCREENS.approve = async (el) => {
     box.onclick = e => { const b = e.target.closest('[data-py]'); if (b) { e.stopPropagation(); return busy(b, () => save(b.closest('.pay-card'))); }
       const c = e.target.closest('.pay-card'); if (c && !e.target.closest('input,select,label')) reviewInvoices({ date: PD, driver: PV, startId: +c.dataset.pi, onDone: drawPay }); };
   };
+  // فواتير نفس العميل اللي اتعتمدت بعد فاتورة المخزن (نفس اليوم لحد يومين بعده): بتقول مين المندوب اللي راحله، ولو نفس الأصناف جواها يبقى غالبًا مكررة
+  let SEEN = [], SL = [];
+  const loadSeen = async () => {
+    const due = invs.filter(i => i.customer_id && pendBucket(i) !== 'new'); if (!due.length || !navigator.onLine) return;
+    SEEN = await q(sb.from('invoices').select('id,invoice_no,customer_id,driver_id,biz_date,approved_at').eq('status', 'approved').in('customer_id', [...new Set(due.map(i => i.customer_id))]).gte('biz_date', due.map(invShiftDay).sort()[0]).order('id'));
+    SL = SEEN.length ? await q(sb.from('invoice_lines').select('invoice_id,product_id,qty').in('invoice_id', SEEN.map(x => x.id)).eq('active', true)) : [];
+    if (!$('#qwrap')?.isConnected || !qw.isConnected) return;
+    if (tab === 'inv') drawQ(); else if (tab === 'held') drawHeld();
+  };
+  const seenOf = i => { const d = invShiftDay(i); return SEEN.filter(x => x.customer_id === i.customer_id && new Date(x.approved_at) > new Date(i.created_at) && x.biz_date >= d && x.biz_date <= addDays(d, 2)); };
+  const sumQty = (ls, pid) => ls.filter(l => l.product_id === pid).reduce((a, l) => a + Number(l.qty), 0);
+  const dupOf = i => { const ls = il.filter(l => l.invoice_id === i.id); return ls.length ? seenOf(i).find(x => { const xl = SL.filter(l => l.invoice_id === x.id); return ls.every(l => sumQty(xl, l.product_id) >= sumQty(ls, l.product_id)); }) : null; };
+  const guess = i => i.driver_id ? null : seenOf(i).find(x => x.driver_id);
+  const drvOf = i => i.driver_id || guess(i)?.driver_id || 0;
+  const invCard = (i, items) => { const ls = il.filter(l => l.invoice_id === i.id), late = pendBucket(i) === 'old', g = guess(i), dup = dupOf(i);
+    return `<div class="qcard" draggable="true" data-t="inv" data-id="${i.id}"><div class="t"><b>${new Date(i.created_at) > hourAgo ? '<i class="new"></i>' : ''}${esc(icname(i))}</b><span class="num faint">#${i.id}</span></div>
+      <small>${esc(uname(i.created_by) || 'المخزن')} · ${late || items ? dt(i.created_at) : tm(i.created_at)}</small><small>${ls.length} صنف · <b class="num">${money(linesTotal(ls) - i.discount)}</b> ج</small>
+      ${items ? `<small>${ls.map(l => `${esc(prod(l.product_id)?.name)} <b class="num">${fmt(l.qty)}</b>`).join('، ')}</small>` : ''}
+      ${dup ? `<small class="text-danger">⚠ نفس الأصناف موجودة في فاتورة معتمدة ${dup.invoice_no || '#' + dup.id}: راجعها قبل ما تعتمد</small>` : ''}
+      ${g ? `<small class="text-warning">غالبًا مع ${esc(pname(g.driver_id))} (راح للعميل بفاتورة ${g.invoice_no || '#' + g.id})</small>` : ''}
+      <select class="sm qdrv" data-qd="${i.id}" title="المندوب اللي خد الفاتورة: بيتحفظ على طول">${peopleOptions('driver', i.driver_id).replace('—', 'اختار المندوب')}</select>
+      ${pendBucket(i) !== 'new' ? `<button class="btn btn-outline btn-sm qret" data-ret="${i.id}" title="مخرجتش أو رجعت: هتظهر عند أمين المخزن في «راجعلك» يستلمها">↩ رجّعها للمخزن</button>` : ''}</div>`; };
+  // رجوع من القايمة على طول من غير ما نلمس الفاتورة المفتوحة (نفس اللي بيعمله زرار «رجّعها لأمين المخزن»)
+  const retInv = async id => { const i = invs.find(x => x.id === id); if (!i) return;
+    const why = await ask('ترجع للمخزن', `فاتورة <b>${esc(icname(i))}</b> #${i.id} مش هتتعتمد ومش هتتحسب على العميل، وهتظهر عند أمين المخزن في «راجعلك» يستلم البضاعة. اكتب السبب:`, { ok: '↩ رجّعها', danger: true, input: 'مثلًا: العميل مستلمش' }); if (!why) return;
+    await q(sb.rpc('cancel_invoice', { p_id: id, p_reason: why })); invs.splice(invs.indexOf(i), 1); toast(`فاتورة #${id} رجعت للمخزن`); tab === 'held' ? drawHeld() : drawQ(); indicators(); };
+  const setDrv = async t => { const i = invs.find(x => x.id === +t.dataset.qd), old = i.driver_id || '';
+    try { await q(sb.rpc('set_driver', { p_kind: 'invoice', p_id: i.id, p_driver: t.value ? +t.value : null })); }
+    catch (e) { t.value = old; return toast(isNetErr(e) ? 'مفيش نت: المندوب متسجلش' : e.message || 'المندوب متسجلش', 'err'); }
+    i.driver_id = t.value ? +t.value : null; toast(i.driver_id ? `فاتورة #${i.id} مع ${pname(i.driver_id)}` : 'اتشال المندوب'); tab === 'held' ? drawHeld() : drawQ(); };
   const drawQ = () => {
     if (tab === 'pay' || tab === 'held') { $$('#qwrap .tabs button').forEach(b => b.classList.toggle('on', b.dataset.t === tab)); return tab === 'pay' ? drawPay() : $('#hl') ? null : drawHeld(); }
     const u = used();
-    const qi = invs.filter(i => !u.has(i.id)), qb = bks.filter(b => !E.booking_ids.includes(b.id));
-    $('#qi').textContent = qi.length; $('#qb').textContent = qb.length;
+    const all = invs.filter(i => !u.has(i.id)), qb = bks.filter(b => !E.booking_ids.includes(b.id));
+    const n = { y: 0, old: 0, new: 0 }; all.forEach(i => n[pendBucket(i)]++);
+    const qi = all.filter(i => pendBucket(i) === apvF);
+    $('#qi').textContent = n.y; $('#qb').textContent = qb.length; heldCount();
     $$('#qwrap .tabs button').forEach(b => b.classList.toggle('on', b.dataset.t === tab));
-    $('#qu').innerHTML = (tab === 'inv' ? qi.map(i => { const ls = il.filter(l => l.invoice_id === i.id);
-      return `<div class="qcard" draggable="true" data-t="inv" data-id="${i.id}"><div class="t"><b>${new Date(i.created_at) > hourAgo ? '<i class="new"></i>' : ''}${esc(icname(i))}</b><span class="num faint">#${i.id}</span></div>
-        <small>${esc(uname(i.created_by) || 'المخزن')} · ${tm(i.created_at)}</small><small>${ls.length} صنف · <b class="num">${money(linesTotal(ls) - i.discount)}</b> ج · ${esc(pname(i.driver_id) || 'من غير سواق')}</small></div>`; }).join('')
+    let day = '';
+    const head = `<div class="qf">${[['y', 'آخر شفت'], ['old', 'متأخرة'], ['new', 'لسه بتتجهز']].map(([k, t]) => `<button class="chip ${apvF === k ? 'on' : ''} ${k === 'old' && n.old ? 'late' : ''}" data-qf="${k}">${t} <b class="num">${n[k]}</b></button>`).join('')}
+      <small class="muted">${apvF === 'y' ? `شفت ${dayName(lastReadyDay())}: اللي مستني الاعتماد` : apvF === 'old' ? 'من شفتات قبل كده، لسه لا اتعتمدت ولا رجعت المخزن' : 'المخزن لسه بيجهزها، وهتيجي هنا لما يقفل الشفت'}</small></div>`;
+    $('#qu').innerHTML = (tab === 'inv' ? head : '') + ((tab === 'inv' ? qi.map(i => { const d = invShiftDay(i), sep = apvF === 'old' && d !== day ? `<div class="qday">شفت ${dayName(d)}</div>` : ''; day = d; return sep + invCard(i); }).join('')
       : qb.map(b => `<div class="qcard" draggable="true" data-t="bk" data-id="${b.id}"><div class="t"><b>${esc(icname(b))}</b><span class="faint num">${b.booking_date}</span></div>
         <small>${bl.filter(l => l.booking_id === b.id).map(l => `${esc(prod(l.product_id)?.name)} ${fmt(l.qty)}`).join('، ')}</small><small>${esc(pname(b.driver_id) || 'من غير سواق')}</small></div>`).join(''))
-      || empty(tab === 'inv' ? 'مفيش فواتير مستنية' : 'مفيش حجوزات مستنية', '', 'check');
+      || empty(tab !== 'inv' ? 'مفيش حجوزات مستنية' : apvF === 'y' ? 'فواتير آخر شفت كلها خلصت' : apvF === 'old' ? 'مفيش فواتير متأخرة' : 'مفيش فواتير بتتجهز دلوقتي', tab === 'inv' && apvF === 'y' && n.old ? `فيه ${n.old} فاتورة متأخرة من شفتات قبله` : '', 'check'));
     // الأصناف اللي اتفككت من الفاتورة المفتوحة: بتبان فوق القايمة إنها لسه مع المندوب
     if (tab === 'inv' && E.held.length) $('#qu').insertAdjacentHTML('afterbegin', `<div class="held-now"><div class="muted" style="font-size:12px;padding:6px 8px 2px">✂ اتفكت من الفاتورة المفتوحة (هتتسجل مع الاعتماد)</div>${E.held.map((h, k) => `<div class="qcard held-card"><div class="t"><b>${esc(prod(h.product_id)?.name)}</b><span class="num">${fmt(h.qty)}</span></div>
       <small>لسه مع المندوب <b>${esc(pname(E.driver_id) || '— اختار المندوب')}</b> · ${esc(h.reason)}</small><button class="btn btn-ghost btn-sm" data-unh="${k}" title="يرجع للفاتورة ويتحسب على العميل">↩ رجّعه للفاتورة</button></div>`).join('')}</div>`);
@@ -2966,27 +3036,31 @@ SCREENS.approve = async (el) => {
     const l = E.lines.find(x => x.product_id === h.product_id && x._src === h.src && x.price === h.price);
     if (l) l.qty = +(l.qty + h.qty).toFixed(3); else { const x = { product_id: h.product_id, qty: h.qty, price: h.price, _src: h.src }; orig.set(x, { qty: h.qty, price: h.price }); E.lines.push(x); }
     drawE(); };
-  // تاب «مع المناديب»: كل الأصناف المتفككة اللي لسه مرجعتش، والمحاسب يسجل رجوعها للمخزن (كله أو جزء) أو يقفلها بسبب
+  // تاب «مع المناديب»: كل الأصناف المتفككة اللي لسه مرجعتش + فواتير امبارح والمتأخرة اللي لسه متقفلتش، والمحاسب يسجل رجوعها للمخزن (كله أو جزء) أو يقفلها بسبب
   let HV = sessionStorage.heldDrv || '', HS = false;
   const drawHeld = async () => {
     $('#qu').innerHTML = `<div style="padding:8px;display:flex;gap:6px;flex-wrap:wrap"><select id="hv" style="flex:1"><option value="">كل المناديب</option>${S.people.filter(p => p.kind === 'driver').map(p => `<option value="${p.id}" ${String(p.id) === HV ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>
       <label style="display:flex;gap:4px;align-items:center;font-size:13px"><input type="checkbox" id="hs" ${HS ? 'checked' : ''}> اللي اتقفلت كمان</label>
-      <small class="muted" style="width:100%">الأصناف دي اتفككت من فواتير ومش متباعة: لسه مع المندوب. لما ترجع المخزن سجّلها هنا.</small></div><div id="hl">${empty('بيحمّل...')}</div>`;
+      <small class="muted" style="width:100%">اللي المفروض يتقفل أو يرجع المخزن مع كل مندوب: الفواتير اللي لسه متعتمدتش (آخر شفت والمتأخرة)، والأصناف المتفككة. اللي لسه بتتجهز مش هنا.</small></div><div id="hl">${empty('بيحمّل...')}</div>`;
     $('#hv').onchange = e => { HV = sessionStorage.heldDrv = e.target.value; drawHeld(); };
     $('#hs').onchange = e => { HS = e.target.checked; drawHeld(); };
     let qq = sb.from('held_items').select('*').order('id', { ascending: false }).limit(300); if (!HS) qq = qq.eq('status', 'open'); if (HV) qq = qq.eq('driver_id', +HV);
-    let xs; try { xs = await q(qq); } catch (e) { const b = $('#hl'); if (b) b.innerHTML = empty('مش قادر أجيب الأصناف المتفككة', /held_items/.test(e.message || '') ? 'قاعدة البيانات لسه متحدثتش (044)' : esc(e.message || ''), 'x'); return; }
+    let xs; try { xs = await q(qq); } catch (e) { if (isNetErr(e)) xs = []; else { const b = $('#hl'); if (b) b.innerHTML = empty('مش قادر أجيب الأصناف المتفككة', /held_items/.test(e.message || '') ? 'قاعدة البيانات لسه متحدثتش (044)' : esc(e.message || ''), 'x'); return; } }
     const ev = xs.length ? await q(sb.from('held_item_events').select('*').in('held_id', xs.map(x => x.id)).order('id')).catch(() => []) : [];
     const box = $('#hl'); if (!box) return;
-    heldCount();
-    const by = new Map(); xs.forEach(x => { const k = x.driver_id || 0; if (!by.has(k)) by.set(k, []); by.get(k).push(x); });
-    box.innerHTML = xs.length ? [...by].map(([d, rows]) => `<div class="section-title" style="padding:6px 8px;font-size:14px">${esc(pname(d) || 'من غير مندوب')} <small class="muted">${rows.filter(r => r.status === 'open').length} صنف مفتوح</small></div>` + rows.map(x => {
+    heldCount(true);
+    const by = new Map(), grp = k => { if (!by.has(k)) by.set(k, { rows: [], inv: [] }); return by.get(k); };
+    dueInvs().filter(i => !HV || drvOf(i) === +HV).forEach(i => grp(drvOf(i)).inv.push(i)); xs.forEach(x => grp(x.driver_id || 0).rows.push(x));
+    const nOpen = rows => rows.filter(r => r.status === 'open').length;
+    // «من غير مندوب» في الآخر، واللي معاه أكتر في الأول
+    const gs = [...by].sort(([a, x], [b, y]) => !a - !b || (y.inv.length + nOpen(y.rows)) - (x.inv.length + nOpen(x.rows)));
+    box.innerHTML = gs.length ? gs.map(([d, { rows, inv }]) => `<div class="qday">${esc(pname(d) || 'لسه متحددش المندوب')} <small>${[inv.length ? `${inv.length} فاتورة لسه متقفلتش` : '', nOpen(rows) ? `${nOpen(rows)} صنف متفكك لسه مرجعش` : ''].filter(Boolean).join(' · ')}</small></div>` + inv.map(i => invCard(i, true)).join('') + rows.map(x => {
       const rem = +(x.qty - x.returned_qty - x.closed_qty).toFixed(3), hist = ev.filter(e => e.held_id === x.id);
       return `<div class="qcard held-card ${x.status === 'done' ? 'done' : ''}" data-h="${x.id}" data-rem="${rem}"><div class="t"><b>${esc(prod(x.product_id)?.name || '#' + x.product_id)}</b><span class="num">${fmt(rem)}${rem !== +x.qty ? ` <small class="faint">من ${fmt(x.qty)}</small>` : ''}</span></div>
         <small>${esc(cname(x.customer_id) || '')} · ${x.biz_date} · ${esc(x.reason)}</small>
         ${hist.map(e => `<small class="muted">${e.kind === 'return' ? '↩ رجع المخزن' : '✓ اتقفل'} ${fmt(e.qty)} · ${dt(e.created_at)}${e.created_by_name ? ' · ' + esc(e.created_by_name) : ''}${e.notes ? ' · ' + esc(e.notes) : ''}</small>`).join('')}
         ${x.status === 'open' ? `<div style="display:flex;gap:6px;margin-top:4px"><button class="btn btn-success btn-sm" data-hr="return">↩ رجع المخزن</button><button class="btn btn-ghost btn-sm" data-hr="close" title="مثلا اتباع في فاتورة تانية">قفل بسبب</button></div>` : badge('approved', 'اتقفل')}</div>`; }).join('')).join('')
-      : empty(HS ? 'مفيش أصناف اتفككت' : 'مفيش أصناف مع المناديب', '', 'check');
+      : empty(HV ? 'مفيش حاجة مع المندوب ده' : 'مفيش حاجة مع المناديب', '', 'check');
     box.onclick = e => { const b = e.target.closest('[data-hr]'); if (!b) return; const c = b.closest('[data-h]'), kind = b.dataset.hr, rem = +c.dataset.rem, nm = $('.t b', c).textContent;
       modal({ title: kind === 'return' ? `رجوع للمخزن: ${esc(nm)}` : `قفل: ${esc(nm)}`, body: `<div class="row"><div class="form-group"><label class="req">الكمية</label><input id="hq" type="number" min="0" max="${rem}" value="${rem}"><small class="muted">لسه مع المندوب ${fmt(rem)}</small></div>
         <div class="form-group" style="flex:2"><label class="${kind === 'close' ? 'req' : ''}">${kind === 'close' ? 'السبب' : 'ملاحظة'}</label><input id="hn" placeholder="${kind === 'close' ? 'مثلا: اتباع في فاتورة رقم ...' : 'اختياري'}"></div></div>`,
@@ -2997,7 +3071,10 @@ SCREENS.approve = async (el) => {
           busy(ev2.currentTarget, async () => { await q(sb.rpc('settle_held_item', { p_id: +c.dataset.h, p_qty: qn, p_kind: kind, p_notes: n || null })); close(); toast(kind === 'return' ? `اتسجل رجوع ${fmt(qn)} ${nm} للمخزن` : 'اتقفل'); drawHeld(); }); };
       }); };
   };
-  const heldCount = () => sb.from('held_items').select('id', { count: 'exact', head: true }).eq('status', 'open').then(r => { const x = $('#qh'); if (x && !r.error) x.textContent = r.count; }, () => {});
+  const dueInvs = () => { const u = used(); return invs.filter(i => !u.has(i.id) && pendBucket(i) !== 'new'); };
+  let heldN = null; // الأصناف المتفككة المفتوحة، بتتقري من القاعدة أول مرة وبعد كل تسجيل رجوع
+  const heldCount = async fresh => { if (heldN == null || fresh) { const r = await sb.from('held_items').select('id', { count: 'exact', head: true }).eq('status', 'open').then(r => r, () => null); if (r && !r.error) heldN = r.count; }
+    const x = $('#qh'); if (x) x.textContent = dueInvs().length + (heldN || 0); };
   const orig = new Map(); // الكمية والسعر الأصليين لكل سطر جاي من المخزن
   const drawE = () => {
     const c = byId(S.customers, E.customer_id);
@@ -3143,17 +3220,22 @@ SCREENS.approve = async (el) => {
   qw.ondragover = e => { e.preventDefault(); qw.classList.add('over'); };
   qw.ondragleave = () => qw.classList.remove('over');
   qw.ondrop = e => { e.preventDefault(); qw.classList.remove('over'); const [t, id] = e.dataTransfer.getData('text').split(':'); if (t === 'back') giveBack(+id); };
-  $('#qwrap .tabs').onclick = e => { const t = e.target.closest('[data-t]')?.dataset.t; if (t) { tab = t; drawQ(); } };
+  $('#qwrap .tabs').onclick = e => { const t = e.target.closest('[data-t]')?.dataset.t; if (t) { tab = apvT = t; drawQ(); } };
   $('#qu').addEventListener('dragstart', e => { const c = e.target.closest('.qcard'); e.dataTransfer.setData('text', c.dataset.t + ':' + c.dataset.id); });
   $('#qu').onclick = async e => {
+    if (e.target.closest('select')) return;
+    const rt = e.target.closest('[data-ret]'); if (rt) return busy(rt, () => retInv(+rt.dataset.ret));
+    const qf = e.target.closest('[data-qf]'); if (qf) { apvF = qf.dataset.qf; return drawQ(); }
     const uh = e.target.closest('[data-unh]'); if (uh) return unhold(+uh.dataset.unh);
     const c = e.target.closest('.qcard'); if (!c || c.classList.contains('pay-card') || c.classList.contains('held-card')) return;
     if (E.lines.length) {
       const keep = await ask('فيه فاتورة مفتوحة', 'تضيف دي على الفاتورة المفتوحة؟ ولا تقفل المفتوحة من غير حفظ وتفتح دي لوحدها؟', { ok: 'ضيفها على المفتوحة' });
       if (!keep) { if (!(await ask('تقفل المفتوحة؟', 'التعديلات اللي في الفاتورة المفتوحة هتضيع.', { ok: 'اقفلها وافتح الجديدة', danger: true }))) return; reset(); }
     }
+    if (tab === 'held') { tab = apvT = 'inv'; apvF = pendBucket(invs.find(i => i.id === +c.dataset.id)); }
     take(c.dataset.t, +c.dataset.id);
   };
+  $('#qu').addEventListener('change', e => { if (e.target.dataset.qd) setDrv(e.target); });
   const drop = $('#drop');
   drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); };
   drop.ondragleave = () => drop.classList.remove('over');
@@ -3289,7 +3371,7 @@ SCREENS.approve = async (el) => {
     $('#edr1').onclick = () => { delete dr.at; Object.assign(E, dr); $('#edraft').remove(); const cc = byId(S.customers, E.customer_id); $('#ec').value = cc ? custLabel(cc) : ''; $('#ed').value = E.driver_id || ''; $('#en').value = E.notes || ''; $('#edi').value = E.discount || 0; if (!E.inv_date || E.inv_date < addDays(today(), -7) || E.inv_date > today()) E.inv_date = today(); showDay(); S.dirty = true; drawE(); loadBal(); loadLast(); };
     $('#edr2').onclick = () => { localStorage.removeItem(DK); $('#edraft').remove(); };
   }
-  drawE(); heldCount();
+  drawE(); loadSeen().catch(() => {});
   if (E.price_mode) setModeA(E.price_mode);
 };
 

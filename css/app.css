@@ -824,3 +824,18 @@ select.book-acc { width: auto; max-width: 170px; min-width: 0; padding-block: 5p
 select.book-acc.other { background-color: #FFF3D6 !important; border-color: #D69A32 !important; color: #7A5200 !important; }
 .pay-card .book-row { display: flex; align-items: center; gap: 6px; margin: 4px 0 0; font-size: 12px; font-weight: 400; color: #718096; }
 .pay-card select.book-acc { flex: 1; max-width: none; height: 30px; min-height: 0; padding-block: 0; font-size: 12px; }
+
+/* اعتماد الفواتير: فلتر امبارح / متأخرة / بكرة */
+.qf{display:flex;flex-wrap:wrap;gap:6px;padding:8px;border-bottom:1px solid var(--border)}
+.qf .chip{padding:4px 10px;font-size:13px}
+.qf .chip.late:not(.on){border-color:#D97706;color:#B45309;background:#FFF4E5}
+.qf small{width:100%;font-size:12px}
+.qday{padding:7px 12px;background:#E8EFF4;color:#14263F;font-weight:700;font-size:14px;border-bottom:1px solid var(--border)}
+.qday small{color:var(--text-secondary);font-weight:600;font-size:12px}
+.qcard .qdrv{margin-top:5px;width:100%;height:32px;padding:2px 8px;font-size:13px}
+.qcard .qret{margin-top:5px;width:100%}
+
+/* شفت المخزن */
+.shft{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin-bottom:12px;padding:10px 14px;border:1px solid #D69A32;border-radius:12px;background:#FFF8E8;color:#5C4306}
+.shft.on{border-color:#168568;background:#EAF7F1;color:#0E4F3D}
+.shft .sp{flex:1}.shft .dot{width:10px;height:10px;border-radius:50%;background:#168568}
