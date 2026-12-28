@@ -4526,13 +4526,18 @@ SCREENS.expenses = async (el) => {
     const rs = await qSoft(qq), ok = rs.filter(r => r.status === 'posted'); const AC = await attCounts('expense', rs.map(r => r.id));
     const grp = key => { const m = new Map(); ok.forEach(r => m.set(key(r), (m.get(key(r)) || 0) + Number(r.amount))); return [...m].sort((a, b) => b[1] - a[1]); };
     const iname = id => items.find(i => i.id === id)?.name || '', vname = id => vehicles.find(v => v.id === id)?.name || '';
-    // خصومات العملاء (خصم مسموح به): عرض بس، بتتحسب مصروف في التصفية الشهرية تحت «خصومات للعملاء»
-    const ds = $('#xfi').value || $('#xfv').value ? [] : await qSoft(sb.from('customer_payments').select('id,pay_date,customer_id,amount,notes').eq('status', 'posted').eq('kind', 'discount').gte('pay_date', $('#x1').value).lte('pay_date', $('#x2').value).order('pay_date', { ascending: false }));
+    // خصومات العملاء = خصم مسموح به (من التحصيل) + الخصم اللي على فواتير البيع. مصروف هنا وفي التصفية الشهرية (المبيعات هناك قبل الخصم، فمفيش خصم مرتين)
+    const [dp, di] = $('#xfi').value || $('#xfv').value ? [[], []] : await Promise.all([
+      qSoft(sb.from('customer_payments').select('id,pay_date,customer_id,amount,notes').eq('status', 'posted').eq('kind', 'discount').gte('pay_date', $('#x1').value).lte('pay_date', $('#x2').value).order('pay_date', { ascending: false })),
+      qSoft(sb.from('invoices').select('id,invoice_no,biz_date,customer_id,discount').eq('status', 'approved').neq('discount', 0).gte('biz_date', $('#x1').value).lte('biz_date', $('#x2').value).order('biz_date', { ascending: false }))]);
+    await ensureCustomers([...dp, ...di].map(r => r.customer_id));
+    const ds = [...dp.map(r => ({ ...r, t: 'خصم مسموح به' })), ...di.map(i => ({ pay_date: i.biz_date, customer_id: i.customer_id, amount: i.discount, t: 'خصم على فاتورة ' + (i.invoice_no || '#' + i.id), inv: i.id }))].sort((a, b) => b.pay_date.localeCompare(a.pay_date));
+    const sumOf = xs => xs.reduce((a, r) => a + Number(r.amount ?? r.discount), 0);
     const dTot = ds.reduce((a, r) => a + Number(r.amount), 0);
     const total = ok.reduce((a, r) => a + Number(r.amount), 0), gTot = total + dTot;
     const byItem = grp(r => iname(r.item_id)); if (dTot) byItem.push(['خصومات للعملاء', dTot]); byItem.sort((a, b) => b[1] - a[1]);
-    const dHtml = ds.length ? `<div class="section-title" style="margin-top:12px">خصومات للعملاء (خصم مسموح به)</div><div class="alert alert-info">الخصم بيتسجل من صفحة التحصيل وبينزّل مديونية العميل، وبيتحسب مصروف في التصفية الشهرية. هنا للعرض بس.</div>` + table('<th>التاريخ</th><th>العميل</th><th class="n">المبلغ</th><th>ملاحظات</th>',
-      ds.map(r => `<tr><td class="num">${r.pay_date}</td><td>${esc(cname(r.customer_id) || '#' + r.customer_id)}</td><td class="n">${money(r.amount)}</td><td><small>${esc(r.notes || '')}</small></td></tr>`).join(''), { max: false, foot: `<div class="tbl-foot"><span>${ds.length} خصم</span><span>الإجمالي: <b class="num">${money(dTot)}</b></span></div>` }) : '';
+    const dHtml = ds.length ? `<div class="section-title" style="margin-top:12px">خصومات للعملاء</div><div class="alert alert-info">على فواتير البيع: <b class="num">${money(sumOf(di))}</b> · خصم مسموح به: <b class="num">${money(sumOf(dp))}</b>. الخصم مش خارج من الخزنة، وبيتحسب مصروف في التصفية الشهرية.</div>` + table('<th>التاريخ</th><th>النوع</th><th>العميل</th><th class="n">المبلغ</th><th>ملاحظات</th>',
+      ds.map(r => `<tr><td class="num">${r.pay_date}</td><td>${esc(r.t)}</td><td>${esc(cname(r.customer_id) || '#' + r.customer_id)}</td><td class="n">${money(r.amount)}</td><td><small>${esc(r.notes || '')}</small></td></tr>`).join(''), { max: false, foot: `<div class="tbl-foot"><span>${ds.length} خصم</span><span>الإجمالي: <b class="num">${money(dTot)}</b></span></div>` }) : '';
     html = `<div class="cols-2"><div><div class="section-title">حسب البند</div>${table('<th>البند</th><th class="n">المبلغ</th><th class="n">%</th>', byItem.map(([k, v]) => `<tr><td>${esc(k)}</td><td class="n">${money(v)}</td><td class="n">${gTot ? Math.round(v / gTot * 100) : 0}%</td></tr>`).join(''), { max: false, foot: dTot ? `<div class="tbl-foot"><span>المصروفات + الخصومات</span><b class="num">${money(gTot)}</b></div>` : '' })}</div>
       <div><div class="section-title">حسب العربية</div>${table('<th>العربية</th><th class="n">المبلغ</th>', grp(r => vname(r.vehicle_id) || 'من غير عربية').map(([k, v]) => `<tr><td>${esc(k)}</td><td class="n">${money(v)}</td></tr>`).join(''), { max: false })}</div></div>
       <div class="section-title" style="margin-top:12px">التفاصيل</div>` + (rs.length ? table('<th>م-</th><th>التاريخ</th><th>البند</th><th>العربية</th><th>السواق/الموظف</th><th class="n">المبلغ</th><th>الدفع</th><th>ملاحظات</th><th></th>',
@@ -4851,16 +4856,18 @@ async function computeMonth(m) {
   const items = await q(sb.from('expense_items').select('id,name'));
   const days = new Map(), day = d => days.get(d) || days.set(d, { d, sales: 0, purch: 0, exp: 0 }).get(d);
   const invTot = new Map(); ls.forEach(l => invTot.set(l.invoice_id, (invTot.get(l.invoice_id) || 0) + l.qty * l.price));
-  invs.forEach(i => day(i.biz_date).sales += (invTot.get(i.id) || 0) - Number(i.discount || 0));
+  // المبيعات قبل الخصم، وخصم الفواتير بيتحسب مصروف مع «خصومات للعملاء» (الصافي زي ما هو)
+  invs.forEach(i => day(i.biz_date).sales += (invTot.get(i.id) || 0));
+  const invDisc = invs.reduce((x, i) => x + Number(i.discount || 0), 0);
   const charges = chg.reduce((x, c) => x - Number(c.amount), 0); chg.forEach(c => day(c.pay_date).sales -= Number(c.amount));   // مبالغ على العملاء (070)
   ps.forEach(p => day(p.purchase_date).purch += pSign(p) * pl.filter(l => l.purchase_id === p.id).reduce((x, l) => x + l.qty * l.cost, 0) - Number(p.discount || 0));
   const expBy = new Map(); ex.forEach(e => { const n = items.find(i => i.id === e.item_id)?.name || '—'; if (n === 'سلف') return; day(e.exp_date).exp += Number(e.amount); expBy.set(n, (expBy.get(n) || 0) + Number(e.amount)); });
-  disc.forEach(d => { day(d.pay_date).exp += Number(d.amount); expBy.set('خصومات للعملاء', (expBy.get('خصومات للعملاء') || 0) + Number(d.amount)); });
+  [...disc, ...invs.filter(i => Number(i.discount)).map(i => ({ pay_date: i.biz_date, amount: i.discount }))].forEach(d => { day(d.pay_date).exp += Number(d.amount); expBy.set('خصومات للعملاء', (expBy.get('خصومات للعملاء') || 0) + Number(d.amount)); });
   const itemsBy = new Map(); ls.forEach(l => { const o = itemsBy.get(l.product_id) || { name: prod(l.product_id)?.name || '#' + l.product_id, q: 0, v: 0, c: 0 }; o.q += Number(l.qty); o.v += l.qty * l.price; o.c += l.qty * Number(l.cost || 0); itemsBy.set(l.product_id, o); });
   const T = [...days.values()].reduce((t, x) => ({ sales: t.sales + x.sales, purch: t.purch + x.purch, exp: t.exp + x.exp }), { sales: 0, purch: 0, exp: 0 });
   const cost = ls.reduce((x, l) => x + l.qty * Number(l.cost || 0), 0);
   return { month: m, from: a, to: b, computed_at: new Date().toISOString(), invoices: invs.length, purchases: ps.length,
-    totals: { ...T, gross: T.sales - T.purch, net: T.sales - T.purch - T.exp, cost, charges, goodsProfit: T.sales - charges - cost },
+    totals: { ...T, gross: T.sales - T.purch, net: T.sales - T.purch - T.exp, cost, charges, invDisc, goodsProfit: T.sales - invDisc - charges - cost },
     daily: [...days.values()].sort((x, y) => x.d.localeCompare(y.d)), expenses: [...expBy].sort((x, y) => y[1] - x[1]).map(([name, v]) => ({ name, v })),
     items: [...itemsBy.values()].sort((x, y) => y.v - x.v), adjustments: [], rules: rules.map(r => ({ name: r.name, pct: Number(r.pct), rem: r.is_remainder })) };
 }
@@ -4877,7 +4884,7 @@ function renderMonth(D, { editable = false } = {}) {
   return `<div class="stats">${k('المبيعات', t.sales, 's-ok')}${k('المشتريات', t.purch, 's-warn')}${k('مجمل الربح (بيع − شراء)', t.gross, 's-info')}${k('المصروفات', t.exp, 's-danger')}${k('صافي الربح', t.net, t.net < 0 ? 's-danger' : 's-ok')}</div>
     <div class="alert alert-info">للمقارنة: مكسب البضاعة اللي اتباعت فعلًا (بيع − تكلفتها) = <b class="num">${money(t.goodsProfit)}</b> · ${D.invoices} فاتورة بيع · ${D.purchases} فاتورة شراء</div>
     <div class="cols-2"><div class="page-section"><div class="section-title">قائمة الدخل</div>
-      ${table('<th>البند</th><th class="n">المبلغ</th>', `<tr><td>المبيعات${t.charges ? `<br><small class="muted">منها مبالغ على العملاء من غير مخزون: ${money(t.charges)}</small>` : ''}</td><td class="n">${money(t.sales)}</td></tr><tr><td>(−) المشتريات</td><td class="n">${money(t.purch)}</td></tr><tr><td><b>مجمل الربح</b></td><td class="n"><b>${money(t.gross)}</b></td></tr>
+      ${table('<th>البند</th><th class="n">المبلغ</th>', `<tr><td>المبيعات${t.invDisc ? ' (قبل الخصم)' : ''}${t.charges ? `<br><small class="muted">منها مبالغ على العملاء من غير مخزون: ${money(t.charges)}</small>` : ''}</td><td class="n">${money(t.sales)}</td></tr><tr><td>(−) المشتريات</td><td class="n">${money(t.purch)}</td></tr><tr><td><b>مجمل الربح</b></td><td class="n"><b>${money(t.gross)}</b></td></tr>
         ${D.expenses.map(e => `<tr><td>(−) ${esc(e.name)}</td><td class="n">${money(e.v)}</td></tr>`).join('')}<tr><td><b>صافي الربح</b></td><td class="n"><b>${money(t.net)}</b></td></tr>
         ${(D.adjustments || []).map((a, i) => `<tr><td>(${a.v < 0 ? '−' : '+'}) ${esc(a.name)}${editable ? ` <button class="icon-btn" data-adel="${i}">${ico('x')}</button>` : ''}</td><td class="n">${money(Math.abs(a.v))}</td></tr>`).join('')}
         <tr><td><b>الصافي للتوزيع</b></td><td class="n"><b>${money(dist.base)}</b></td></tr>`, { max: false })}
