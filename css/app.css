@@ -818,3 +818,9 @@ html,body{overflow-x:hidden}
 @media(min-width:601px) and (max-width:900px){.xg td.xg-w{grid-column:1/2}.xg td.xg-m{grid-column:2/4}}
 .att-saved{align-items:center;margin:8px 0}.att-saved .att-th img,#pshots .att-th img{width:120px;height:76px;display:block}
 @media print{.att-saved{display:none!important}}
+
+/* دفتر النقدية: الحساب جنب المبلغ. أصفر = مش الخزنة الرئيسية */
+select.book-acc { width: auto; max-width: 170px; min-width: 0; padding-block: 5px; font-size: 12.5px; font-weight: 600; }
+select.book-acc.other { background-color: #FFF3D6 !important; border-color: #D69A32 !important; color: #7A5200 !important; }
+.pay-card .book-row { display: flex; align-items: center; gap: 6px; margin: 4px 0 0; font-size: 12px; font-weight: 400; color: #718096; }
+.pay-card select.book-acc { flex: 1; max-width: none; height: 30px; min-height: 0; padding-block: 0; font-size: 12px; }
