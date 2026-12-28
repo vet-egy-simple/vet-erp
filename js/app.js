@@ -14,8 +14,17 @@ const today = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Africa/C
 const addDays = (d, n) => { const x = new Date(d + 'T12:00:00'); x.setDate(x.getDate() + n); return x.toISOString().slice(0, 10); };
 // يوم الشغل: المخزن بيجهز طلبيات بكرة بالليل، فاللي بعد نص الليل لحد 5 الفجر لسه تبع اليوم اللي قبله
 const workDay = (s = Date.now()) => new Date(new Date(s).getTime() - 5 * 3600e3).toLocaleDateString('en-CA', { timeZone: 'Africa/Cairo' });
-// فاتورة مخزن مستنية: 'y' = اتعملت امبارح (المفروض تتقفل النهارده)، 'old' = متأخرة من قبل كده، 'new' = بتتجهز لبكرة
-const pendBucket = i => { const d = workDay(i.created_at), y = addDays(workDay(), -1); return d > y ? 'new' : d === y ? 'y' : 'old'; };
+// شفت المخزن (078): أمين المخزن بيفتح ويقفل، وفواتير الشفت بتروح للمحاسب لما يتقفل. اللي نسي يقفله بيتحسب مقفول من 5 الفجر
+const shiftDay = x => workDay(x.opened_at);
+const shiftOpen = x => !x.closed_at && shiftDay(x) >= workDay();
+const loadShifts = async () => { const { data, error } = await sb.from('wh_shifts').select('*').order('id', { ascending: false }).limit(40); if (!error) S.shifts = data; return S.shifts || []; };
+const shiftOf = i => i.shift_id && (S.shifts || []).find(x => x.id === i.shift_id);
+// يوم الفاتورة = يوم الشفت بتاعها، والقديمة اللي من غير شفت = يوم ما اتعملت
+const invShiftDay = i => { const x = shiftOf(i); return x ? shiftDay(x) : workDay(i.created_at); };
+// آخر يوم وصل للمحاسب: يوم آخر شفت اتقفل، ولو مفيش شفتات لسه يبقى امبارح
+const lastReadyDay = () => (S.shifts || []).filter(x => !shiftOpen(x)).map(shiftDay).sort().pop() || addDays(workDay(), -1);
+// فاتورة مستنية: 'new' = الشفت لسه مفتوح، 'y' = آخر شفت اتقفل، 'old' = متأخرة من شفتات قبله
+const pendBucket = i => { const x = shiftOf(i), d = invShiftDay(i); if (x ? shiftOpen(x) : i.source !== 'accountant' && d >= workDay()) return 'new'; return d >= lastReadyDay() ? 'y' : 'old'; };
 const dayName = d => new Date(d + 'T12:00:00').toLocaleDateString('ar-EG', { weekday: 'long', day: 'numeric', month: 'long' });
 const dt = s => s ? new Date(s).toLocaleString('ar-EG', { timeZone: 'Africa/Cairo', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '';
 const tm = s => s ? new Date(s).toLocaleTimeString('ar-EG', { timeZone: 'Africa/Cairo', hour: 'numeric', minute: '2-digit' }) : '';
@@ -646,7 +655,7 @@ async function indicators() {
   for (const s of S.stock.values()) { const [st] = stockState(s); if (st === 'low' || st === 'out' && s.min_qty > 0) low++; if (st === 'stale') stale++; }
   const [{ count: back }, pend, preq] = await Promise.all([
     backQ(sb.from('invoices').select('id', { count: 'exact', head: true }).eq('status', 'cancelled').is('delivered_ack_at', null)),
-    canMoney() ? sb.from('invoices').select('created_at').eq('status', 'pending') : { data: [] },
+    canMoney() ? loadShifts().then(() => sb.from('invoices').select('created_at,source,shift_id').eq('status', 'pending')) : { data: [] },
     isMgr() ? sb.from('price_requests').select('id', { count: 'exact', head: true }).eq('status', 'pending') : { count: 0 },
   ]);
   const el = $('#inds'); if (!el) return;
@@ -813,12 +822,13 @@ function live() {
   // سجل الفواتير مش هنا: المستخدم بيراجع فيه وعايزه يتحدّث بس لما يعمل ريفرش بنفسه
   const LIVE = ['bookings', 'today', 'approve', 'back', 'dash'];
   try {
-    sb.channel('invoices-live').on('postgres_changes', { event: '*', schema: 'public', table: 'invoices' }, () => {
+    const onLive = () => {
       clearTimeout(t); t = setTimeout(() => {
         indicators();
         if (LIVE.includes(S.route) && !S.dirty && !$('.modal-bg') && !document.activeElement?.matches('input,textarea,select')) route();
       }, 800);
-    }).subscribe();
+    };
+    sb.channel('invoices-live').on('postgres_changes', { event: '*', schema: 'public', table: 'invoices' }, onLive).on('postgres_changes', { event: '*', schema: 'public', table: 'wh_shifts' }, () => { shiftBar(); onLive(); }).subscribe();
   } catch (e) { console.warn('live', e); }
 }
 async function route() {
@@ -1201,6 +1211,22 @@ async function orphanDrafts() {
     out.push({ k, d }); }
   return out;
 }
+// شريط الشفت عند أمين المخزن: بداية / قفل
+async function shiftBar() {
+  if (!$('#shft')) return;
+  try { await loadShifts(); } catch { return; }
+  const last = (S.shifts || [])[0], open = last && shiftOpen(last) ? last : null, inDay = last && !open && last.closed_at && !last.auto_closed && shiftDay(last) === workDay() && Date.now() - new Date(last.closed_at) < 4 * 3600e3;   // نفس حد الإضافة المتأخرة في 078
+  const cnt = async x => (await sb.from('invoices').select('id', { count: 'exact', head: true }).eq('shift_id', x.id).neq('status', 'cancelled')).count || 0;
+  const n = open || inDay ? await cnt(last) : 0, box = $('#shft'); if (!box) return;
+  box.innerHTML = open ? `<div class="shft on"><span class="dot"></span><b>الشفت شغال</b><span>من ${tm(open.opened_at)} · <b class="num">${n}</b> فاتورة${open.auto_opened ? ' · اتفتح لوحده مع أول فاتورة' : ''}</span><span class="sp"></span><button class="btn btn-danger" id="shx">■ قفل الشفت</button></div>`
+    : `<div class="shft"><b>${inDay ? 'الشفت اتقفل' : 'مفيش شفت مفتوح'}</b><span>${inDay ? `${tm(last.closed_at)} · <b class="num">${n}</b> فاتورة راحت للمحاسب. لو عملت فاتورة دلوقتي هتتضاف عليه وتروحله على طول` : 'افتح الشفت قبل ما تبدأ فواتير النهارده'}</span><span class="sp"></span>${inDay ? '<button class="btn btn-ghost btn-sm" id="shr">قفلته بالغلط؟ افتحه تاني</button>' : ''}<button class="btn btn-success" id="sho">▶ بداية شفت${inDay ? ' جديد' : ''}</button></div>`;
+  const run = (b, fn, args, msg) => busy(b, async () => { await q(sb.rpc(fn, args)); toast(msg); await shiftBar(); });
+  if ($('#sho')) $('#sho').onclick = async e => { const b = e.currentTarget; if (inDay && !await ask('شفت جديد', 'فيه شفت اتقفل النهارده. تبدأ واحد جديد؟ لو لسه بتكمّل نفس الشغل، افتح القديم أحسن.', { ok: 'ابدأ جديد' })) return; run(b, 'wh_shift_open', {}, 'الشفت بدأ'); };
+  if ($('#shr')) $('#shr').onclick = e => run(e.currentTarget, 'wh_shift_reopen', { p_id: last.id }, 'الشفت اتفتح تاني');
+  if ($('#shx')) $('#shx').onclick = async e => { const b = e.currentTarget, k = await cnt(open);
+    if (!await ask('قفل الشفت', `فيه <b class="num">${k}</b> فاتورة من ${tm(open.opened_at)} لدلوقتي. هيروحوا للمحاسب مع بعض. خلصت؟`, { ok: 'أيوه، اقفل الشفت' })) return;
+    run(b, 'wh_shift_close', { p_id: open.id }, `الشفت اتقفل، و${k} فاتورة راحت للمحاسب`); };
+}
 SCREENS.invoice = async (el) => {
   const DK = whKey();
   const draft = JSON.parse(localStorage[DK] || 'null');
@@ -1211,7 +1237,7 @@ SCREENS.invoice = async (el) => {
   el.innerHTML = `<div class="page-header"><h2>${editId ? 'تعديل فاتورة #' + editId : 'فاتورة جديدة'}</h2><span class="status-badge ${editId ? 'st-pending' : 'st-info'}">${editId ? 'تعديل' : 'جديدة'}</span>
       <div class="meta"><span>${ico('calendar')} ${today()}</span><span>أمين المخزن: ${esc(S.me.full_name)}</span></div><span class="sp"></span>
       <button class="btn btn-ghost btn-sm" id="keys">اختصارات <span class="kbd">?</span></button></div>
-    <div id="orph"></div>
+    <div id="shft"></div><div id="orph"></div>
     <div class="split wh-inv"><div>
       <div class="search-box">${ico('search')}<input class="search-lg" id="ps" placeholder="ابحث باسم الصنف أو الشركة... (F2)" autocomplete="off"></div>
       <div class="chips">${kinds.map(k => `<button class="chip ${k === filter ? 'on' : ''}" data-k="${esc(k)}">${esc(k)}</button>`).join('')}<span class="faint" id="pc" style="margin-inline-start:auto;align-self:center"></span></div>
@@ -1233,6 +1259,7 @@ SCREENS.invoice = async (el) => {
       <button class="btn btn-primary btn-lg btn-block" id="savep">حفظ وطباعة <span class="kbd">F9</span></button>
       <div class="btn-row" style="margin-top:8px"><button class="btn btn-secondary" id="save">حفظ بس <span class="kbd">F8</span></button><button class="btn btn-ghost" id="clr">${ico('x')} تفريغ</button></div>
     </div></div>`;
+  shiftBar();
   if (draft?.customer) $('#cu').value = draft.customer;
   if (draft?.cph) $('#cph').value = draft.cph;
   if (draft?.cad) $('#cad').value = draft.cad;
@@ -2692,7 +2719,7 @@ async function dayInvoices(el, mode) {
   const lines = invs.length ? await q(sb.from('invoice_lines').select('invoice_id,qty,price').in('invoice_id', invs.map(i => i.id)).eq('active', true)) : [];
   const tot = id => linesTotal(lines.filter(l => l.invoice_id === id)) - Number(invs.find(i => i.id === id)?.discount || 0);
   const drv = i => !wh && i.status === 'pending' ? `<select class="sm" data-id="${i.id}" style="min-width:140px">${peopleOptions('driver', i.driver_id)}</select>` : `<b>${esc(pname(i.driver_id) || '—')}</b>`;
-  el.innerHTML = `<div class="page-header"><h2>فواتير يوم</h2><input type="date" id="bd" value="${d}" style="width:170px"><span class="sp"></span>
+  el.innerHTML = (wh ? '<div id="shft"></div>' : '') + `<div class="page-header"><h2>فواتير يوم</h2><input type="date" id="bd" value="${d}" style="width:170px"><span class="sp"></span>
       <div class="meta"><span>${invs.length} فاتورة</span><span>${money(invs.reduce((t, i) => t + tot(i.id), 0))} ج</span>
       <span class="text-warning">${invs.filter(i => !i.driver_id).length} من غير مندوب</span><span>${invs.filter(i => !i.printed_at).length} لسه متطبعتش</span></div></div>
     <div class="page-section">${invs.length ? `<div class="btn-row" style="margin-bottom:10px;flex-wrap:wrap">
@@ -2705,6 +2732,7 @@ async function dayInvoices(el, mode) {
         <td><b>${esc(icname(i))}</b>${i.notes ? `<br><small class="muted">${esc(i.notes)}</small>` : ''}</td><td class="num">${tm(i.created_at)}</td><td class="n">${money(tot(i.id))}</td>
         <td>${drv(i)}</td><td>${stBadge(i.status)}</td><td>${i.printed_at ? badge('approved', 'اتطبعت' + (i.print_count > 1 ? ' ×' + i.print_count : '')) : badge('pending', 'لسه')}</td>${wh ? `<td style="white-space:nowrap">${i.status === 'pending' && i.created_by === me ? `<button class="btn btn-ghost btn-sm" data-ed="${i.id}">تعديل</button> <button class="btn btn-ghost btn-sm text-danger" data-cx="${i.id}">إلغاء</button>` : '<span class="faint">—</span>'}</td>` : ''}</tr>`).join(''))}`
       : empty('مفيش فواتير من المخزن اليوم ده', 'أول ما أمين المخزن يعمل فاتورة هتظهر هنا', 'file')}</div>`;
+  if (wh) shiftBar();
   const picked = () => $$('.ick:checked', el).map(c => +c.value);
   const cnt = () => { const n = $('#ic'); if (n) n.textContent = picked().length + ' محدد'; };
   const again = () => route();
@@ -2849,12 +2877,13 @@ async function reviewInvoices({ date = today(), driver = '', startId = null, onD
 }
 
 // ---------- المحاسب: اعتماد الفواتير ----------
-// التاب وفلتر قايمة الفواتير: بيفضلوا زي ما هم بعد كل اعتماد أو تحديث لحظي، وبيرجعوا لـ«فواتير امبارح» لما تخرج من الشاشة
+// التاب وفلتر قايمة الفواتير: بيفضلوا زي ما هم بعد كل اعتماد أو تحديث لحظي، وبيرجعوا لـ«آخر شفت» لما تخرج من الشاشة
 let apvF = 'y', apvT = 'inv';
 window.addEventListener('hashchange', () => { apvF = 'y'; apvT = 'inv'; });
 SCREENS.approve = async (el) => {
   // من غير نت: آخر نسخة من الفواتير المستنية، ومن غير اللي اتعتمدت على الجهاز ده ومستنية الرفع
   const doneHere = new Set((await queueAll().catch(() => [])).filter(x => /^approve_invoice2?$/.test(x.op?.name)).flatMap(x => [x.op.args.p.id, ...(x.op.args.p.merge_ids || [])]).filter(Boolean));
+  await loadShifts().catch(() => {});
   const [invs0, bks] = await Promise.all([
     qCached('approve_invs', sb.from('invoices').select('*').eq('status', 'pending').order('id')),
     qCached('approve_bks', sb.from('bookings').select('*').eq('status', 'open').lte('booking_date', addDays(today(), 1)).order('id')),
@@ -2938,12 +2967,12 @@ SCREENS.approve = async (el) => {
   let SEEN = [], SL = [];
   const loadSeen = async () => {
     const due = invs.filter(i => i.customer_id && pendBucket(i) !== 'new'); if (!due.length || !navigator.onLine) return;
-    SEEN = await q(sb.from('invoices').select('id,invoice_no,customer_id,driver_id,biz_date,approved_at').eq('status', 'approved').in('customer_id', [...new Set(due.map(i => i.customer_id))]).gte('biz_date', due.map(i => workDay(i.created_at)).sort()[0]).order('id'));
+    SEEN = await q(sb.from('invoices').select('id,invoice_no,customer_id,driver_id,biz_date,approved_at').eq('status', 'approved').in('customer_id', [...new Set(due.map(i => i.customer_id))]).gte('biz_date', due.map(invShiftDay).sort()[0]).order('id'));
     SL = SEEN.length ? await q(sb.from('invoice_lines').select('invoice_id,product_id,qty').in('invoice_id', SEEN.map(x => x.id)).eq('active', true)) : [];
     if (!$('#qwrap')?.isConnected || !qw.isConnected) return;
     if (tab === 'inv') drawQ(); else if (tab === 'held') drawHeld();
   };
-  const seenOf = i => { const d = workDay(i.created_at); return SEEN.filter(x => x.customer_id === i.customer_id && new Date(x.approved_at) > new Date(i.created_at) && x.biz_date >= d && x.biz_date <= addDays(d, 2)); };
+  const seenOf = i => { const d = invShiftDay(i); return SEEN.filter(x => x.customer_id === i.customer_id && new Date(x.approved_at) > new Date(i.created_at) && x.biz_date >= d && x.biz_date <= addDays(d, 2)); };
   const sumQty = (ls, pid) => ls.filter(l => l.product_id === pid).reduce((a, l) => a + Number(l.qty), 0);
   const dupOf = i => { const ls = il.filter(l => l.invoice_id === i.id); return ls.length ? seenOf(i).find(x => { const xl = SL.filter(l => l.invoice_id === x.id); return ls.every(l => sumQty(xl, l.product_id) >= sumQty(ls, l.product_id)); }) : null; };
   const guess = i => i.driver_id ? null : seenOf(i).find(x => x.driver_id);
@@ -2973,12 +3002,12 @@ SCREENS.approve = async (el) => {
     $('#qi').textContent = n.y; $('#qb').textContent = qb.length; heldCount();
     $$('#qwrap .tabs button').forEach(b => b.classList.toggle('on', b.dataset.t === tab));
     let day = '';
-    const head = `<div class="qf">${[['y', 'امبارح'], ['old', 'متأخرة'], ['new', 'بتتجهز لبكرة']].map(([k, t]) => `<button class="chip ${apvF === k ? 'on' : ''} ${k === 'old' && n.old ? 'late' : ''}" data-qf="${k}">${t} <b class="num">${n[k]}</b></button>`).join('')}
-      <small class="muted">${apvF === 'y' ? `فواتير ${dayName(addDays(workDay(), -1))} اللي مستنية الاعتماد` : apvF === 'old' ? 'فواتير من قبل امبارح لسه لا اتعتمدت ولا رجعت المخزن' : 'المخزن بيجهزها دلوقتي، وهتظهر في «امبارح» بكرة'}</small></div>`;
-    $('#qu').innerHTML = (tab === 'inv' ? head : '') + ((tab === 'inv' ? qi.map(i => { const d = workDay(i.created_at), sep = apvF === 'old' && d !== day ? `<div class="qday">${dayName(d)}</div>` : ''; day = d; return sep + invCard(i); }).join('')
+    const head = `<div class="qf">${[['y', 'آخر شفت'], ['old', 'متأخرة'], ['new', 'لسه بتتجهز']].map(([k, t]) => `<button class="chip ${apvF === k ? 'on' : ''} ${k === 'old' && n.old ? 'late' : ''}" data-qf="${k}">${t} <b class="num">${n[k]}</b></button>`).join('')}
+      <small class="muted">${apvF === 'y' ? `شفت ${dayName(lastReadyDay())}: اللي مستني الاعتماد` : apvF === 'old' ? 'من شفتات قبل كده، لسه لا اتعتمدت ولا رجعت المخزن' : 'المخزن لسه بيجهزها، وهتيجي هنا لما يقفل الشفت'}</small></div>`;
+    $('#qu').innerHTML = (tab === 'inv' ? head : '') + ((tab === 'inv' ? qi.map(i => { const d = invShiftDay(i), sep = apvF === 'old' && d !== day ? `<div class="qday">شفت ${dayName(d)}</div>` : ''; day = d; return sep + invCard(i); }).join('')
       : qb.map(b => `<div class="qcard" draggable="true" data-t="bk" data-id="${b.id}"><div class="t"><b>${esc(icname(b))}</b><span class="faint num">${b.booking_date}</span></div>
         <small>${bl.filter(l => l.booking_id === b.id).map(l => `${esc(prod(l.product_id)?.name)} ${fmt(l.qty)}`).join('، ')}</small><small>${esc(pname(b.driver_id) || 'من غير سواق')}</small></div>`).join(''))
-      || empty(tab !== 'inv' ? 'مفيش حجوزات مستنية' : apvF === 'y' ? 'فواتير امبارح كلها خلصت' : apvF === 'old' ? 'مفيش فواتير متأخرة' : 'المخزن لسه معملش فواتير لبكرة', tab === 'inv' && apvF === 'y' && n.old ? `فيه ${n.old} فاتورة متأخرة من أيام قبلها` : '', 'check'));
+      || empty(tab !== 'inv' ? 'مفيش حجوزات مستنية' : apvF === 'y' ? 'فواتير آخر شفت كلها خلصت' : apvF === 'old' ? 'مفيش فواتير متأخرة' : 'مفيش فواتير بتتجهز دلوقتي', tab === 'inv' && apvF === 'y' && n.old ? `فيه ${n.old} فاتورة متأخرة من شفتات قبله` : '', 'check'));
     // الأصناف اللي اتفككت من الفاتورة المفتوحة: بتبان فوق القايمة إنها لسه مع المندوب
     if (tab === 'inv' && E.held.length) $('#qu').insertAdjacentHTML('afterbegin', `<div class="held-now"><div class="muted" style="font-size:12px;padding:6px 8px 2px">✂ اتفكت من الفاتورة المفتوحة (هتتسجل مع الاعتماد)</div>${E.held.map((h, k) => `<div class="qcard held-card"><div class="t"><b>${esc(prod(h.product_id)?.name)}</b><span class="num">${fmt(h.qty)}</span></div>
       <small>لسه مع المندوب <b>${esc(pname(E.driver_id) || '— اختار المندوب')}</b> · ${esc(h.reason)}</small><button class="btn btn-ghost btn-sm" data-unh="${k}" title="يرجع للفاتورة ويتحسب على العميل">↩ رجّعه للفاتورة</button></div>`).join('')}</div>`);
@@ -3012,7 +3041,7 @@ SCREENS.approve = async (el) => {
   const drawHeld = async () => {
     $('#qu').innerHTML = `<div style="padding:8px;display:flex;gap:6px;flex-wrap:wrap"><select id="hv" style="flex:1"><option value="">كل المناديب</option>${S.people.filter(p => p.kind === 'driver').map(p => `<option value="${p.id}" ${String(p.id) === HV ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>
       <label style="display:flex;gap:4px;align-items:center;font-size:13px"><input type="checkbox" id="hs" ${HS ? 'checked' : ''}> اللي اتقفلت كمان</label>
-      <small class="muted" style="width:100%">اللي المفروض يتقفل أو يرجع المخزن مع كل مندوب: فواتير امبارح والمتأخرة اللي لسه متعتمدتش، والأصناف المتفككة. فواتير بكرة مش هنا.</small></div><div id="hl">${empty('بيحمّل...')}</div>`;
+      <small class="muted" style="width:100%">اللي المفروض يتقفل أو يرجع المخزن مع كل مندوب: الفواتير اللي لسه متعتمدتش (آخر شفت والمتأخرة)، والأصناف المتفككة. اللي لسه بتتجهز مش هنا.</small></div><div id="hl">${empty('بيحمّل...')}</div>`;
     $('#hv').onchange = e => { HV = sessionStorage.heldDrv = e.target.value; drawHeld(); };
     $('#hs').onchange = e => { HS = e.target.checked; drawHeld(); };
     let qq = sb.from('held_items').select('*').order('id', { ascending: false }).limit(300); if (!HS) qq = qq.eq('status', 'open'); if (HV) qq = qq.eq('driver_id', +HV);
