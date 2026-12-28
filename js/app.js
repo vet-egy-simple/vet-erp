@@ -19,7 +19,19 @@ const STATUS = { pending: 'مستنية اعتماد', approved: 'معتمدة',
 const METHOD = { cash: 'كاش', transfer: 'تحويل بنكي', wallet: 'محفظة / إنستاباي', cheque: 'شيك', other: 'أخرى' };
 // العهد اتلغت (072): حسابات kind='custody' القديمة للسجل بس، ومتظهرش في أي اختيار
 const ACC_KIND = { cash: 'خزنة', wallet: 'محفظة', bank: 'بنك' };
-const defAccount = () => { const a = (S.accounts || []).filter(x => x.active && x.kind !== 'custody'); return (a.find(x => x.id === +localStorage.defAcct) || a.find(x => x.kind === 'cash') || a[0])?.id; };
+// كل خانات الحساب بتبدأ بالخزنة الرئيسية على كل الأجهزة. «الحساب الافتراضي للجهاز» اتلغى (29/12): كان بيوّدي الكاش على محفظة من غير ما حد ياخد باله
+const defAccount = () => { const a = (S.accounts || []).filter(x => x.active && x.kind !== 'custody'); return (a.find(x => x.name === 'الخزنة الرئيسية') || a.find(x => x.kind === 'cash') || a[0])?.id; };
+// تنضيف مرة واحدة: الافتراضي القديم بيتشال، ومن المسودات المحفوظة كمان
+try {
+  const old = localStorage.defAcct;
+  if (old) {
+    for (const k of Object.keys(localStorage)) {
+      if (!/^(accDraft_|xgrid:)/.test(k)) continue;
+      try { const d = JSON.parse(localStorage[k]); if (String(d.pay_account) === old) delete d.pay_account; (d.rows || []).forEach(x => { if (String(x.m) === old) delete x.m; }); localStorage[k] = JSON.stringify(d); } catch { /* مسودة تالفة */ }
+    }
+    localStorage.removeItem('defAcct');
+  }
+} catch { /* المتصفح مانع التخزين */ }
 const accountOptions = (sel = defAccount()) => Object.entries(ACC_KIND).map(([k, v]) => { const xs = (S.accounts || []).filter(a => a.active && a.kind === k);
   return xs.length ? `<optgroup label="${v}">${xs.map(a => `<option data-acc value="${a.id}" ${a.id === sel ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</optgroup>` : ''; }).join('')
   + (S.accounts || []).filter(a => a.kind === 'custody' && a.id === sel).map(a => `<option value="${a.id}" selected>${esc(a.name)} (قديم)</option>`).join('');   // تعديل حركة قديمة: حسابها يفضل باين
@@ -29,8 +41,8 @@ const partyAccOptions = (sel = defAccount()) => accountOptions(sel)
   + `<optgroup label="موردين">${(S.suppliers || []).map(x => `<option data-acc value="s:${x.id}">${esc(x.name)}</option>`).join('')}</optgroup>`
   + `<optgroup label="أشخاص (سواقين/موظفين/شركاء)">${(S.people || []).filter(x => x.active && (x.kind !== 'partner' || isMgr())).map(x => `<option data-acc value="p:${x.id}">${esc(x.name)}</option>`).join('')}</optgroup>`;
 const partyOf = v => { const m = /^([csp]):(\d+)$/.exec(v || ''); return m ? { t: { c: 'customer', s: 'supplier', p: 'person' }[m[1]], id: +m[2] } : null; };
-// دفتر النقدية: الفلوس كاش، فالحساب بيبدأ دايمًا بالخزنة الرئيسية (مش «الافتراضي على الجهاز»)، وباين جنب المبلغ. غير الخزنة بيتلوّن
-const bookAcc = () => { const a = (S.accounts || []).filter(x => x.active && x.kind === 'cash'); return (a.find(x => x.name === 'الخزنة الرئيسية') || a[0])?.id || defAccount(); };
+// دفتر النقدية: الفلوس كاش، فالحساب بيبدأ دايمًا بالخزنة الرئيسية، وباين جنب المبلغ. غير الخزنة بيتلوّن
+const bookAcc = defAccount;
 const bookAccSelect = (id, sel = bookAcc()) => `<select ${id} class="book-acc ${sel === bookAcc() ? '' : 'other'}" title="الفلوس نزلت فين">${Object.keys(ACC_KIND).flatMap(k => (S.accounts || []).filter(a => a.active && a.kind === k)).map(a => `<option value="${a.id}" ${a.id === sel ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select>`;
 document.addEventListener('change', e => { if (e.target.matches?.('.book-acc')) e.target.classList.toggle('other', +e.target.value !== bookAcc()); });
 const accName = id => (S.accounts || []).find(a => a.id === id)?.name || '';
@@ -4601,7 +4613,7 @@ SCREENS.treasury = async (el) => {
       <button class="btn btn-success" id="tin" style="flex:0 0 auto">إشعار استلام نقدية</button><button class="btn btn-danger" id="tout" style="flex:0 0 auto">إشعار صرف نقدية</button></div>
     ${[...Object.entries(ACC_KIND), ['custody', 'عهد قديمة (اتلغت، للسجل بس)']].map(([k, v]) => { const xs = all.filter(a => a.kind === k); if (!xs.length) return '';
       return `<div class="section-title" style="margin-top:14px">${v}</div>` + table(`<th>الحساب</th>${k === 'custody' ? '<th>السواق</th>' : '<th>الرقم</th>'}<th class="n">الرصيد</th><th>آخر حركة</th><th></th>`,
-        xs.map(a => { const b = Number(B.get(a.id)?.balance || 0); return `<tr class="click ${a.active ? '' : 'dim'}" data-acc="${a.id}"><td><b>${esc(a.name)}</b>${a.id === +localStorage.defAcct ? ' ' + badge('info', 'الافتراضي عندي') : ''}</td><td>${esc(k === 'custody' ? pname(a.holder_id) : a.number || '—')}</td>
+        xs.map(a => { const b = Number(B.get(a.id)?.balance || 0); return `<tr class="click ${a.active ? '' : 'dim'}" data-acc="${a.id}"><td><b>${esc(a.name)}</b></td><td>${esc(k === 'custody' ? pname(a.holder_id) : a.number || '—')}</td>
           <td class="n ${b < 0 ? 'text-danger' : ''}"><b>${money(b)}</b></td><td class="num">${B.get(a.id)?.last_move || '—'}</td>
           <td style="white-space:nowrap"><span class="btn btn-ghost btn-sm">كشف حساب</span>${mgr && k !== 'custody' ? ` <button class="btn btn-ghost btn-sm" data-edit="${a.id}">تعديل</button>` : ''}</td></tr>`; }).join(''), { max: false }); }).join('')}
     ${all.length ? '' : empty('مفيش حسابات', 'المدير يضيف الخزن والمحافظ من «حساب جديد»')}</div>`;
@@ -4658,8 +4670,7 @@ async function accStatement(id, after) {
   const a = (S.accounts || []).find(x => x.id === id);
   const rows = await q(sb.from('v_account_moves').select('*').eq('account_id', id).order('v_date').order('created_at'));
   const AC = await attCounts(['customer', 'supplier', 'expense', 'voucher', 'transfer', 'person'], [...new Set(rows.map(r => r.id))]);
-  modal({ wide: true, title: `كشف حساب: ${esc(a.name)}`, body: `<div class="row" style="align-items:flex-end"><div class="form-group"><label>من</label><input type="date" id="k1" value="${addDays(today(), -30)}"></div><div class="form-group"><label>إلى</label><input type="date" id="k2" value="${today()}"></div>
-      <div class="form-group" style="flex:2"><label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="kdef" ${id === +localStorage.defAcct ? 'checked' : ''}> ده الحساب الافتراضي عندي في السداد</label></div></div><div id="kt"></div>`,
+  modal({ wide: true, title: `كشف حساب: ${esc(a.name)}`, body: `<div class="row" style="align-items:flex-end"><div class="form-group"><label>من</label><input type="date" id="k1" value="${addDays(today(), -30)}"></div><div class="form-group"><label>إلى</label><input type="date" id="k2" value="${today()}"></div></div><div id="kt"></div>`,
     foot: `<button class="btn btn-info" id="kp">${ico('print')} طباعة</button>` },
   (m) => {
     let html = '';
@@ -4681,7 +4692,6 @@ async function accStatement(id, after) {
       };
     };
     $('#k1', m).onchange = $('#k2', m).onchange = draw; draw();
-    $('#kdef', m).onchange = e => { if (e.target.checked) localStorage.defAcct = id; else if (+localStorage.defAcct === id) localStorage.removeItem('defAcct'); };
     $('#kp', m).onclick = () => printReport('كشف حساب: ' + a.name, `من ${$('#k1', m).value} إلى ${$('#k2', m).value}`, html);
   });
 }
