@@ -29,6 +29,10 @@ const partyAccOptions = (sel = defAccount()) => accountOptions(sel)
   + `<optgroup label="موردين">${(S.suppliers || []).map(x => `<option data-acc value="s:${x.id}">${esc(x.name)}</option>`).join('')}</optgroup>`
   + `<optgroup label="أشخاص (سواقين/موظفين/شركاء)">${(S.people || []).filter(x => x.active && (x.kind !== 'partner' || isMgr())).map(x => `<option data-acc value="p:${x.id}">${esc(x.name)}</option>`).join('')}</optgroup>`;
 const partyOf = v => { const m = /^([csp]):(\d+)$/.exec(v || ''); return m ? { t: { c: 'customer', s: 'supplier', p: 'person' }[m[1]], id: +m[2] } : null; };
+// دفتر النقدية: الفلوس كاش، فالحساب بيبدأ دايمًا بالخزنة الرئيسية (مش «الافتراضي على الجهاز»)، وباين جنب المبلغ. غير الخزنة بيتلوّن
+const bookAcc = () => { const a = (S.accounts || []).filter(x => x.active && x.kind === 'cash'); return (a.find(x => x.name === 'الخزنة الرئيسية') || a[0])?.id || defAccount(); };
+const bookAccSelect = (id, sel = bookAcc()) => `<select ${id} class="book-acc ${sel === bookAcc() ? '' : 'other'}" title="الفلوس نزلت فين">${Object.keys(ACC_KIND).flatMap(k => (S.accounts || []).filter(a => a.active && a.kind === k)).map(a => `<option value="${a.id}" ${a.id === sel ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select>`;
+document.addEventListener('change', e => { if (e.target.matches?.('.book-acc')) e.target.classList.toggle('other', +e.target.value !== bookAcc()); });
 const accName = id => (S.accounts || []).find(a => a.id === id)?.name || '';
 
 // ---------- اختيار بالبحث لأي حساب (15/12): اكتب حرف أو اتنين من الاسم ← النتايج ← أسهم و Enter ----------
@@ -2750,7 +2754,10 @@ async function reviewInvoices({ date = today(), driver = '', startId = null, onD
       b.innerHTML = empty('بيحمّل...');
       const [x] = await fetchInvoices([ids[i]]); if (!x) return;
       const cur = ids[i], inv = x.inv, disc = Number(inv.discount || 0), sub = linesTotal(x.lines), t = sub - disc, rem = t - x.paid;
-      const pb = inv.customer_id ? await prevBalanceAt(inv).catch(() => null) : null; if (ids[i] !== cur) return;
+      const [pb, oldPay] = await Promise.all([inv.customer_id ? prevBalanceAt(inv).catch(() => null) : null,
+        x.paid > 0.009 ? qSoft(sb.from('customer_payments').select('id,account_id').eq('invoice_id', inv.id).eq('status', 'posted').eq('kind', 'payment').order('id')) : []]); if (ids[i] !== cur) return;
+      // متسجل عليها مدفوع قبل كده: يفضل على نفس حسابه إلا لو غيّره
+      const payAcc0 = (S.accounts || []).find(a => a.active && a.kind !== 'custody' && a.id === (oldPay || []).filter(p => p.account_id).pop()?.account_id)?.id || bookAcc();
       const sg = v => `<b class="num ${v > 0.009 ? 'text-danger' : v < -0.009 ? 'text-success' : ''}">${money(v)}</b>${v < -0.009 ? ' <small class="muted">(له)</small>' : ''}`;
       const cu = inv.customer_id ? byId(S.customers, inv.customer_id) : null, ph = cu?.phone || inv.customer_phone_text, ad = cu?.address || inv.customer_address_text;
       const info = [['التاريخ', inv.biz_date], ['اتعملت', tm(inv.created_at)], inv.approved_at && ['اتعتمدت', tm(inv.approved_at)], ['المندوب', pname(inv.driver_id) || 'من غير مندوب'],
@@ -2759,7 +2766,7 @@ async function reviewInvoices({ date = today(), driver = '', startId = null, onD
       b.innerHTML = `<div class="row" style="align-items:center;flex-wrap:wrap;gap:8px"><b style="font-size:17px">${esc(icname(inv))}</b>${stBadge(inv.status)}<span class="muted">${inv.invoice_no ? 'رقم ' + inv.invoice_no : '#' + inv.id}</span></div>
         ${inv.status === 'approved' ? `<div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;margin:8px 0;padding:10px 12px;border:2px solid var(--success,#1e8e5a);border-radius:10px;background:rgba(30,142,90,.06)">
           ${pb ? `<span>السابق: ${sg(pb.prev)}</span>` : ''}<span>الفاتورة: <b class="num">${money(t)}</b></span>${pb ? `<span>مع السابق: ${sg(pb.prev + t)}</span>` : ''}
-          <span style="display:flex;align-items:center;gap:6px"><b>مدفوع</b><input id="rvi" type="number" min="0" inputmode="decimal" value="${x.paid || ''}" placeholder="0" style="width:120px;font-size:16px;font-weight:700"><button class="btn btn-success btn-sm" id="rvs" title="يتسجل في حساب العميل ويروح للفاتورة اللي بعدها (Enter)">حفظ</button><button class="btn btn-ghost btn-sm" id="rva" title="الفاتورة كلها اتدفعت">كلها</button></span><span style="display:flex;gap:6px"><button class="btn btn-outline btn-sm" id="rvr" title="ينزّل كمية مرتجعة من أصناف الفاتورة ويرجّعها المخزن">↩ مرتجع</button><button class="btn btn-outline btn-sm" id="rvd2" title="خصم بمبلغ من إجمالي الفاتورة">خصم</button></span>
+          <span style="display:flex;align-items:center;gap:6px"><b>مدفوع</b><input id="rvi" type="number" min="0" inputmode="decimal" value="${x.paid || ''}" placeholder="0" style="width:120px;font-size:16px;font-weight:700"><span class="muted">على</span>${bookAccSelect('id="rvacc"', payAcc0)}<button class="btn btn-success btn-sm" id="rvs" title="يتسجل في حساب العميل ويروح للفاتورة اللي بعدها (Enter)">حفظ</button><button class="btn btn-ghost btn-sm" id="rva" title="الفاتورة كلها اتدفعت">كلها</button></span><span style="display:flex;gap:6px"><button class="btn btn-outline btn-sm" id="rvr" title="ينزّل كمية مرتجعة من أصناف الفاتورة ويرجّعها المخزن">↩ مرتجع</button><button class="btn btn-outline btn-sm" id="rvd2" title="خصم بمبلغ من إجمالي الفاتورة">خصم</button></span>
           ${pb ? `<span>الرصيد بعد: <b class="num" id="rvafter"></b></span>` : ''}</div>` : '<div class="alert alert-warning" style="margin:8px 0;padding:6px 10px">الفاتورة لسه متعتمدتش، اعتمدها الأول من القايمة عشان تكتب المدفوع</div>'}
         <div class="muted" style="display:flex;flex-wrap:wrap;gap:4px 14px;margin:6px 0;font-size:13px">${info.map(([k, v]) => `<span>${k}: <b style="color:var(--text,inherit)">${esc(String(v))}</b></span>`).join('')}</div>
         ${inv.notes ? `<div class="alert alert-warning" style="margin:6px 0;padding:6px 10px">ملاحظات: ${esc(inv.notes)}</div>` : ''}
@@ -2776,13 +2783,13 @@ async function reviewInvoices({ date = today(), driver = '', startId = null, onD
       const inp = $('#rvi', b); if (inp) { setTimeout(() => inp.select(), 30);
         const aft = () => { const o = $('#rvafter', b); if (o && pb) { const v = pb.prev + t - (Number(inp.value) || 0); o.textContent = money(v); o.className = 'num ' + (v > 0.009 ? 'text-danger' : v < -0.009 ? 'text-success' : ''); } };
         aft(); inp.oninput = aft;
-        const save = () => busy($('#rvs', b), async () => { const v = Number(inp.value) || 0; if (v < 0) return toast('المبلغ غلط', 'err');
+        const save = () => busy($('#rvs', b), async () => { const v = Number(inp.value) || 0; if (v < 0) return toast('المبلغ غلط', 'err'); const acc = +$('#rvacc', b).value || bookAcc();
           if (Math.abs(v - x.paid) < 0.01) { if (i < ids.length - 1) { i++; show(); } return; }
-          if (v > x.paid) await q(sb.from('customer_payments').insert({ customer_id: x.inv.customer_id, amount: v - x.paid, kind: 'payment', invoice_id: x.inv.id, collector_id: x.inv.driver_id || null, account_id: defAccount() || null, notes: 'من دفتر النقدية' }));
+          if (v > x.paid) await q(sb.from('customer_payments').insert({ customer_id: x.inv.customer_id, amount: v - x.paid, kind: 'payment', invoice_id: x.inv.id, collector_id: x.inv.driver_id || null, account_id: acc, notes: 'من دفتر النقدية' }));
           else { const ps = await q(sb.from('customer_payments').select('id').eq('invoice_id', x.inv.id).eq('status', 'posted').eq('kind', 'payment'));
             for (const p of ps) await q(sb.rpc('cancel_payment', { p_table: 'customer', p_id: p.id, p_reason: 'تعديل المدفوع على الفاتورة' }));
-            if (v > 0) await q(sb.from('customer_payments').insert({ customer_id: x.inv.customer_id, amount: v, kind: 'payment', invoice_id: x.inv.id, collector_id: x.inv.driver_id || null, account_id: defAccount() || null, notes: 'من دفتر النقدية (تعديل)' })); }
-          changed = true; toast(`اتسجل المدفوع على ${icname(x.inv)}: ${money(v)}`); if (i < ids.length - 1) i++; show(); });
+            if (v > 0) await q(sb.from('customer_payments').insert({ customer_id: x.inv.customer_id, amount: v, kind: 'payment', invoice_id: x.inv.id, collector_id: x.inv.driver_id || null, account_id: acc, notes: 'من دفتر النقدية (تعديل)' })); }
+          changed = true; toast(`اتسجل المدفوع على ${icname(x.inv)}: ${money(v)} (${accName(acc)})`); if (i < ids.length - 1) i++; show(); });
         $('#rvs', b).onclick = save; inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); save(); } };
         $('#rva', b).onclick = () => { inp.value = Math.max(t, 0); aft(); inp.focus(); };
         $('#rve', b).onclick = () => editSaleInvoice(x.inv.id, () => { changed = true; show(); });
@@ -2896,15 +2903,16 @@ SCREENS.approve = async (el) => {
     box.innerHTML = rows.length ? `<div class="muted" style="padding:0 8px 6px;font-size:12px">${rows.length} فاتورة · فاضل آجل <b class="num">${money(rows.reduce((a, r) => a + Math.max(0, r.rem), 0))}</b></div>` + rows.map(r => `<div class="qcard pay-card" data-pi="${r.i.id}" data-c="${r.i.customer_id}" data-v="${r.i.driver_id || ''}" data-rem="${r.rem}">
         <div class="t"><b>${esc(icname(r.i))}</b><span class="num faint">${r.i.invoice_no || '#' + r.i.id}</span></div>
         <small>${esc(pname(r.i.driver_id) || 'من غير مندوب')} · الفاتورة <b class="num">${money(r.t)}</b>${r.pd ? ` · مدفوع ${money(r.pd)}` : ''}</small>
-        <div style="display:flex;gap:6px;align-items:center;margin-top:4px">${r.rem > 0.009 ? `<input class="pyi" type="number" min="0" inputmode="decimal" placeholder="باقي ${money(r.rem)}" style="flex:1"><button class="btn btn-success btn-sm" data-py>حفظ</button>` : '<span class="status-badge st-approved">خالصة</span>'}</div></div>`).join('') : empty('مفيش فواتير معتمدة في اليوم ده', '', 'check');
+        <div style="display:flex;gap:6px;align-items:center;margin-top:4px">${r.rem > 0.009 ? `<input class="pyi" type="number" min="0" inputmode="decimal" placeholder="باقي ${money(r.rem)}" style="flex:1;min-width:0"><button class="btn btn-success btn-sm" data-py>حفظ</button>` : '<span class="status-badge st-approved">خالصة</span>'}</div>${r.rem > 0.009 ? `<label class="book-row">نزلت على ${bookAccSelect('data-pacc')}</label>` : ''}</div>`).join('') : empty('مفيش فواتير معتمدة في اليوم ده', '', 'check');
     const save = async card => { const inp = $('.pyi', card), a = Number(inp.value); if (!(a > 0)) return toast('اكتب المبلغ', 'err');
       if (a - +card.dataset.rem > 0.009 && !(await ask('المبلغ أكبر من الباقي', `الباقي ${money(card.dataset.rem)} بس. الزيادة هتنزل من حسابه القديم. تكمل؟`, { ok: 'كمل' }))) return;
-      await q(sb.from('customer_payments').insert({ customer_id: +card.dataset.c, amount: a, kind: 'payment', invoice_id: +card.dataset.pi, collector_id: +card.dataset.v || null, account_id: defAccount() || null, notes: 'من دفتر النقدية' }));
-      toast(`اتسجل ${money(a)} على ${cname(+card.dataset.c)}`); const nx = card.nextElementSibling; const ni = nx && $('.pyi', nx) ? +nx.dataset.pi : null;
+      const acc = +$('[data-pacc]', card).value || bookAcc();
+      await q(sb.from('customer_payments').insert({ customer_id: +card.dataset.c, amount: a, kind: 'payment', invoice_id: +card.dataset.pi, collector_id: +card.dataset.v || null, account_id: acc, notes: 'من دفتر النقدية' }));
+      toast(`اتسجل ${money(a)} على ${cname(+card.dataset.c)} (${accName(acc)})`); const nx = card.nextElementSibling; const ni = nx && $('.pyi', nx) ? +nx.dataset.pi : null;
       await drawPay(); if (ni) $(`[data-pi="${ni}"] .pyi`)?.focus(); };
     box.onkeydown = e => { if (e.key === 'Enter' && e.target.matches('.pyi')) { e.preventDefault(); save(e.target.closest('.pay-card')); } };
     box.onclick = e => { const b = e.target.closest('[data-py]'); if (b) { e.stopPropagation(); return busy(b, () => save(b.closest('.pay-card'))); }
-      const c = e.target.closest('.pay-card'); if (c && !e.target.closest('input')) reviewInvoices({ date: PD, driver: PV, startId: +c.dataset.pi, onDone: drawPay }); };
+      const c = e.target.closest('.pay-card'); if (c && !e.target.closest('input,select,label')) reviewInvoices({ date: PD, driver: PV, startId: +c.dataset.pi, onDone: drawPay }); };
   };
   const drawQ = () => {
     if (tab === 'pay' || tab === 'held') { $$('#qwrap .tabs button').forEach(b => b.classList.toggle('on', b.dataset.t === tab)); return tab === 'pay' ? drawPay() : $('#hl') ? null : drawHeld(); }
