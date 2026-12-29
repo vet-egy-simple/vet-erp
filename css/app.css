@@ -839,3 +839,26 @@ select.book-acc.other { background-color: #FFF3D6 !important; border-color: #D69
 .shft{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin-bottom:12px;padding:10px 14px;border:1px solid #D69A32;border-radius:12px;background:#FFF8E8;color:#5C4306}
 .shft.on{border-color:#168568;background:#EAF7F1;color:#0E4F3D}
 .shft .sp{flex:1}.shft .dot{width:10px;height:10px;border-radius:50%;background:#168568}
+
+/* طلبات المخزن عند المحاسب: بحث وألوان */
+.qsearch{position:relative;padding:8px 8px 0}.qsearch[hidden]{display:none}.qsearch input{width:100%;height:38px;padding-inline-start:38px!important}.qsearch svg{position:absolute;inset-inline-start:18px;top:19px;width:16px;height:16px;color:#5B7083;pointer-events:none}
+.qcard.qc-y{border-inline-start:5px solid #168568!important;background:#F3FBF7}
+.qcard.qc-old{border-inline-start:5px solid #D97706!important;background:#FFF8EC}
+.qcard.qc-new{border-inline-start:5px solid #94A3B8!important;background:#F6F8FA}
+.qcard.qc-y:hover{background:#E6F6EE}.qcard.qc-old:hover{background:#FFF0D6}.qcard.qc-new:hover{background:#EBF0F4}
+.qrow{display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin:5px 0}
+.qamt{font-weight:800;font-size:15px;color:#164A5B;margin-inline-end:auto}
+.qtag{padding:1px 8px;border-radius:10px;font-size:11.5px;font-weight:700;white-space:nowrap}
+.qtag.n{background:#E3ECF3;color:#245A83}.qtag.late{background:#D97706;color:#fff}.qtag.prep{background:#CBD5E1;color:#334155}
+.qtag.drv{background:#D5F0E3;color:#0E5B44}.qtag.nodrv{background:#FBE0E3;color:#A51C30}
+.qitems{display:flex;flex-wrap:wrap;gap:4px;margin:3px 0}.qitems span{background:#fff;border:1px solid #DCE4E9;border-radius:6px;padding:1px 6px;font-size:12px;color:#243746}.qitems .more{background:#E3ECF3;color:#245A83;font-weight:700}
+.qnote{margin-top:4px;padding:3px 8px;border-radius:6px;background:#FFF9C4;color:#5C4B00;font-size:12px}
+.qwarn{margin-top:4px;padding:4px 8px;border-radius:6px;background:#FBE0E3;color:#A51C30;font-size:12px;font-weight:700}
+.qhint{margin-top:4px;padding:3px 8px;border-radius:6px;background:#E2EEFB;color:#1F5C99;font-size:12px}
+.qcard .qret{background:#fff;color:#B45309;border:1px solid #D97706}.qcard .qret:hover{background:#D97706;color:#fff}
+.qf .chip.qk-y{border-color:#168568;color:#0E5B44}.qf .chip.qk-y.on{background:#168568;color:#fff}
+.qf .chip.qk-old{border-color:#D97706;color:#B45309}.qf .chip.qk-old.on{background:#D97706;border-color:#D97706;color:#fff}
+.qf .chip.qk-new{border-color:#94A3B8;color:#475569}.qf .chip.qk-new.on{background:#64748B;border-color:#64748B;color:#fff}
+/* أرصدة: تعليم ونسخ */
+.bsel{position:sticky;top:64px;z-index:5;display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;margin-top:12px;padding:10px 14px;border-radius:10px;border:1px solid #168568;background:#EAF7F1;color:#0E4F3D}.bsel[hidden]{display:none}.bsel .sp{flex:1}
+td.bck{cursor:pointer;width:36px}tr.picked>td{background:#EAF7F1!important}
