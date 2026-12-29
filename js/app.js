@@ -3547,6 +3547,7 @@ SCREENS.purchase = async (el) => {
   sbx.ondrop = e => { e.preventDefault(); sbx.classList.remove('on'); scan(e.dataTransfer.files); };
   sbx.addEventListener('paste', e => { const f = [...(e.clipboardData?.items || [])].filter(x => x.kind === 'file').map(x => x.getAsFile()).filter(Boolean); if (f.length) { e.preventDefault(); scan(f); } });
   $('#psave').onclick = async e => {
+    const bt = e.currentTarget;   // لازم قبل أي await: بعد رسالة التأكيد currentTarget بيبقى فاضي والحفظ مبيحصلش
     if (!$('#su').value) return toast('اختار المورد', 'err');
     const rs = rows().filter(x => $('.pp', x.r).value.trim());
     if (!rs.length) return toast('الفاتورة فاضية', 'err');
@@ -3557,7 +3558,7 @@ SCREENS.purchase = async (el) => {
     const chk = rs.filter(x => x.r._scan?.st === 'chk'), net = rs.reduce((a, x) => a + x.qty * x.cost, 0) - (Number($('#pdisc').value) || 0);
     const off = scanTotal != null && rs.some(x => x.r._scan) && Math.abs(net - scanTotal) > 1;
     if ((chk.length || off) && !(await ask('راجع قبل الحفظ', `${chk.length ? `${chk.length} صنف لسه أصفر ومحتاج تأكيد: ${chk.map(x => esc(x.p.name)).join('، ')}<br>` : ''}${off ? `الصافي ${money(net)} والمكتوب في صورة الفاتورة ${money(scanTotal)}<br>` : ''}تحفظ كده؟`, { ok: 'احفظ' }))) return;
-    await busy(e.currentTarget, async () => {
+    await busy(bt, async () => {
       // شراء من عميل: بيتربط بمورد بنفس الاسم (أو يتعمل)، والشراء ينزل من اللي عليه
       const sv = $('#su').value, suId = sv.startsWith('c') ? (await asSupplier(byId(S.customers, +sv.slice(1)))).id : +sv;
       const id = await q(sb.rpc('post_purchase', { p: { supplier_id: suId, supplier_invoice_no: $('#sn').value, purchase_date: $('#sd').value, notes: $('#pnotes').value.trim() || null, discount: Number($('#pdisc').value) || 0, paid: Number($('#ppd').value) || 0, pay_account: +$('#ppm').value || null,
