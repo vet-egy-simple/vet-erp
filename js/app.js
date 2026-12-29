@@ -4204,6 +4204,14 @@ SCREENS.master = async (el, arg) => {
   const rows = (await q(sb.from(tab).select('*').order('id'))).filter(r => !(tab === 'customers' && r.person_id));
   const canEdit = !M.mgr || isMgr();
   let term = '', showOff = false, fMain = '', fSub = '';
+  // #master/products/رقم: صنف واحد بس (جاي من اعتماد أسعار الجملة)
+  const one = tab === 'products' && location.hash.startsWith('#master/') ? rows.find(r => r.id === +location.hash.split('/')[2]) : null;
+  const oneCard = () => { const w = Number(one.wholesale_price || 0), p = Number(one.sale_price || 0), d = p - w, inL = one.active && one.pub_show && p > 0;
+    const why = !one.active ? 'الصنف متوقف' : !one.pub_show ? 'علامة «في ليستة البيع» مش متعلّمة' : 'مالوش سعر بيع';
+    const bx = (t, v, c = '') => `<div><small class="muted">${t}</small><b class="num ${c}">${v}</b></div>`;
+    return `<div class="page-section one-p"><div class="section-title">${esc(one.name)}<span style="flex:1"></span><a class="btn btn-ghost btn-sm" href="#master/products">كل الأصناف</a><a class="btn btn-ghost btn-sm" href="#pricereq">رجوع لاعتماد الأسعار</a></div>
+      <div class="one-g">${isMgr() ? bx('سعر الجملة', w ? money(w) : '⚠ صفر', w ? '' : 'text-danger') : ''}${bx('سعر البيع', p ? money(p) : '⚠ مفيش', p ? '' : 'text-danger')}${isMgr() && p && w ? bx('المكسب', `${money(d)} (${(d / p * 100).toFixed(1)}%)`, d > 0 ? 'text-success' : 'text-danger') : ''}${isMgr() ? bx('سعر قبلي', Number(one.qebli_price) ? money(one.qebli_price) : 'مفيش', Number(one.qebli_price) ? '' : 'muted') : ''}${bx('ليستة البيع', inL ? '✓ موجود' : '✗ مش موجود', inL ? 'text-success' : 'text-danger')}</div>
+      ${inL ? (one.pub_main ? `<div class="muted">القسم: ${esc([one.pub_main, one.pub_sub].filter(catNorm).join(' ← '))}</div>` : '') : `<div class="text-danger">مش ظاهر في الليستة: ${why}</div>`}</div>`; };
   const isP = tab === 'products', extra = { pub_main: new Set(), pub_sub: new Set() };
   // كل التصنيفات الموجودة (مكتوبة مرة واحدة بعد التنظيف)؛ للفرعي: اللي تحت القسم المختار الأول
   const memo = new Map();
@@ -4228,15 +4236,16 @@ SCREENS.master = async (el, arg) => {
   el.innerHTML = `<div class="page-header"><h2>${M.t}</h2><span class="muted">(${rows.filter(r => r.active).length} شغال)</span><span class="sp"></span>
       <div class="search-box" style="width:260px">${ico('search')}<input id="mf" placeholder="بحث" style="padding-inline-start:40px"></div>
       <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="moff"> المتوقف كمان</label>${isMgr() && IO[tab] ? `<a class="btn btn-secondary btn-sm" href="#io/${tab}">${ico('file')} استيراد/تصدير Excel</a>` : ''}</div>
-    ${isP ? `<div class="page-section"><div class="row" style="align-items:flex-end"><div class="form-group"><label>فلتر: قسم الليستة</label><select id="fmain"></select></div>
+    ${one ? oneCard() : ''}
+    ${isP ? `<div class="page-section" ${one ? 'hidden' : ''}><div class="row" style="align-items:flex-end"><div class="form-group"><label>فلتر: قسم الليستة</label><select id="fmain"></select></div>
       <div class="form-group"><label>فلتر: القسم الفرعي</label><select id="fsub"></select></div><span style="flex:1"></span>
       ${isMgr() ? `<button class="btn btn-secondary" id="catmerge" style="flex:0 0 auto;white-space:nowrap">توحيد التصنيفات المتكررة</button><button class="btn btn-secondary" id="qbsync" style="flex:0 0 auto;white-space:nowrap" title="بيقرا أسعار قائمة قبلي من الشيت ويحطها في عمود «سعر قبلي»">تحديث أسعار قبلي</button>` : ''}</div></div>` : ''}
-    ${canEdit ? `<div class="page-section"><div class="section-title">${ico('plus')} إضافة جديد</div><div class="row" id="newr" style="align-items:flex-end">${M.cols.map(c => `<div class="form-group"><label>${c[1]}</label>${input(c, c[2] === 'n' ? 0 : null)}</div>`).join('')}
+    ${canEdit ? `<div class="page-section" ${one ? 'hidden' : ''}><div class="section-title">${ico('plus')} إضافة جديد</div><div class="row" id="newr" style="align-items:flex-end">${M.cols.map(c => `<div class="form-group"><label>${c[1]}</label>${input(c, c[2] === 'n' ? 0 : null)}</div>`).join('')}
       <div class="form-group" style="flex:0"><button class="btn btn-primary" data-add>إضافة</button></div></div></div>` : ''}
     <div class="page-section"><div id="mt" class="mtbl"></div><p class="muted" style="font-size:12.5px;margin-bottom:0">مفيش مسح: لو حاجة مبقتش شغالة شيل علامة «شغال». سعر الجملة والأرصدة الافتتاحية للمدير بس.</p></div>`;
   const draw = () => {
     const fOk = (k, f, r) => !f || (f === '__none' ? !catNorm(r[k]) : catKey(r[k]) === catKey(f));
-    const rs = rows.filter(r => (showOff || r.active) && Object.values(r).join(' ').includes(term) && (!isP || (fOk('pub_main', fMain, r) && fOk('pub_sub', fSub, r))));
+    const rs = one && !term ? [one] : rows.filter(r => (showOff || r.active) && Object.values(r).join(' ').includes(term) && (!isP || (fOk('pub_main', fMain, r) && fOk('pub_sub', fSub, r))));
     $('#mt').innerHTML = rs.length ? table(`<th>م</th>${M.cols.map(c => `<th>${c[1]}</th>`).join('')}<th>شغال</th><th></th>`,
       rs.map((r, i) => `<tr data-id="${r.id}" class="${r.active ? '' : 'dim'}"><td class="idx">${i + 1}</td>${M.cols.map(c => `<td>${input(c, r[c[0]], r.pub_main)}</td>`).join('')}
       <td><input type="checkbox" data-k="active" ${r.active ? 'checked' : ''} ${canEdit ? '' : 'disabled'}></td><td>${canEdit ? '<button class="btn btn-secondary btn-sm" data-save hidden>حفظ</button>' : ''}</td></tr>`).join(''),
@@ -5221,7 +5230,7 @@ SCREENS.pricereq = async (el) => {
     <div class="section-title" style="font-size:17px">مستني موافقتك <small>(${pend.length})</small></div>
     ${pend.length ? `<div class="cols-3">${pend.map(r => { const p = prod(r.product_id), lb = lastBuy(r), ref = lb ? Number(lb.cost) : Number(r.old_price), d = r.new_price - ref, up = d > 0;
       const sp = Number(p?.sale_price || 0), margin = sp ? ((sp - r.new_price) / sp * 100) : null;
-      return `<div class="page-section"><div class="section-title">${esc(p?.name)} <small>${esc(p?.kind || '')}</small></div>
+      return `<div class="page-section"><div class="section-title"><a href="#master/products/${r.product_id}" title="افتحه في الأصناف">${esc(p?.name)}</a> <small>${esc(p?.kind || '')}</small></div>
         <div class="row" style="text-align:center;margin-bottom:12px">
           ${val('كان مشتريه بـ', lb ? money(lb.cost) + `<br><small class="muted">فاتورة #${lb.purchase_id}</small>` : '<span class="faint" style="font-size:13px">لا يوجد شراء سابق</span>')}
           ${val('سعر الجملة في القايمة', Number(r.old_price) ? money(r.old_price) : '<span class="faint" style="font-size:13px">لا يوجد سعر سابق</span>')}
@@ -5231,9 +5240,10 @@ SCREENS.pricereq = async (el) => {
         <div class="form-group"><label>سعر الجملة اللي هيتعتمد</label><input type="number" value="${r.new_price}" data-p="${r.id}"></div>
         <div class="btn-row"><button class="btn btn-success" data-ok="${r.id}">${ico('check')} اعتماد</button><button class="btn btn-danger" data-no="${r.id}">رفض</button></div></div>`; }).join('')}</div>`
       : `<div class="page-section">${empty('مفيش طلبات مستنية', 'أي فاتورة شراء بسعر جملة مختلف هتظهر هنا', 'check')}</div>`}
-    <div class="page-section"><div class="section-title">اللي اتحسم قبل كده</div>
-    ${done.length ? table('<th>الصنف</th><th class="n">كان</th><th class="n">اتطلب</th><th class="n">اتعتمد</th><th>الحالة</th><th>إمتى</th>', done.map(r => `<tr><td>${esc(prod(r.product_id)?.name)}</td><td class="n">${Number(r.old_price) ? money(r.old_price) : '—'}</td><td class="n">${money(r.new_price)}</td><td class="n">${r.final_price != null ? money(r.final_price) : '—'}</td><td>${r.status === 'approved' ? badge('approved', 'اتعتمد') : badge('cancelled', 'اترفض')}</td><td class="num">${dt(r.decided_at)}</td></tr>`).join('')) : empty('لسه مفيش')}</div>`;
+    <div class="page-section"><div class="section-title">اللي اتحسم قبل كده <small>دوس على الصنف تفتحه في الأصناف</small></div>
+    ${done.length ? table('<th>الصنف</th><th class="n">كان</th><th class="n">اتطلب</th><th class="n">اتعتمد</th><th>الحالة</th><th>إمتى</th>', done.map(r => `<tr class="click" data-go="${r.product_id}" title="افتحه في الأصناف"><td><a href="#master/products/${r.product_id}">${esc(prod(r.product_id)?.name)}</a></td><td class="n">${Number(r.old_price) ? money(r.old_price) : '—'}</td><td class="n">${money(r.new_price)}</td><td class="n">${r.final_price != null ? money(r.final_price) : '—'}</td><td>${r.status === 'approved' ? badge('approved', 'اتعتمد') : badge('cancelled', 'اترفض')}</td><td class="num">${dt(r.decided_at)}</td></tr>`).join('')) : empty('لسه مفيش')}</div>`;
   el.onclick = async e => {
+    const go = e.target.closest('[data-go]'); if (go && !e.target.closest('a')) { location.hash = '#master/products/' + go.dataset.go; return; }
     const b = e.target.closest('[data-ok],[data-no]'); if (!b) return;
     const ok = b.dataset.ok, id = +(ok || b.dataset.no);
     if (!ok && !(await ask('رفض السعر', 'سعر الجملة هيفضل زي ما هو. متأكد؟', { ok: 'رفض', danger: true }))) return;
