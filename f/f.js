@@ -57,7 +57,7 @@ const tokens = (new URLSearchParams(location.search).get('t') || '').split(',').
     ${(() => { const L = ok[ok.length - 1], after = L.prev_balance != null ? L.prev_balance + L.lines.reduce((a, l) => a + l.qty * l.price, 0) - Number(L.discount || 0) - Number(L.paid || 0) : null;
       return bal != null && (after == null || Math.abs(after - bal) > 0.009) ? `<div class="fx-bal">${after == null ? 'رصيد حضرتك الحالي' : 'رصيد حضرتك لحد النهارده'}: <b dir="ltr">${money(bal)}</b> ج</div>` : ''; })()}
     ${ok.map(card).join('')}
-    <button class="fx-stmt" id="stmt">📄 كشف حسابي<small>كل فواتيرك ودفعاتك ورصيدك</small></button>
+    ${bal != null ? '<button class="fx-stmt" id="stmt">📄 كشف حسابي<small>كل فواتيرك ودفعاتك ورصيدك</small></button>' : ''}
     ${btns ? `<div class="fx-help">لو في أي استفسار عن الفاتورة كلّمنا</div>` : ''}
     <div class="fx-foot">${esc(C.COMPLAINTS || '')}</div></div>
     ${btns ? `<div class="fx-bar">${btns}</div>` : ''}`;
@@ -66,7 +66,7 @@ const tokens = (new URLSearchParams(location.search).get('t') || '').split(',').
   const invView = $('#app').innerHTML, invPrint = $('#print-area').innerHTML;
   const backInv = () => { $('#app').innerHTML = invView; $('#print-area').className = 'a4'; $('#print-area').innerHTML = invPrint; bind(); scrollTo(0, 0); };
   const bind = () => { $('#pubp').onclick = () => { const ps = document.createElement('style'); ps.textContent = '@page{size:A4 portrait;margin:0}'; document.head.append(ps); window.print(); };
-    $('#stmt').onclick = () => statement(); };
+    if ($('#stmt')) $('#stmt').onclick = () => statement(); };
   bind();
 
   // ---------- كشف الحساب (نفس رمز الفاتورة، قراءة بس) ----------

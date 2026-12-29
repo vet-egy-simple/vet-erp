@@ -3918,7 +3918,7 @@ SCREENS.balances = async (el) => {
     const th = (k, t, n) => `<th class="sortable ${n ? 'n' : ''}" data-s="${k}">${t}${sortK === k ? (dir > 0 ? ' ▲' : ' ▼') : ''}</th>`;
     shown = rows;
     $('#bt').innerHTML = rows.length ? table(`<th style="width:36px"><input type="checkbox" id="ba" title="علّم كل اللي ظاهر"></th><th>م</th>${th('name', 'الاسم')}${th('balance', tab === 'c' ? 'الرصيد (عليه)' : 'الرصيد (علينا)', 1)}${tab === 'c' ? th('last', 'آخر حركة') : ''}<th></th>`,
-      rows.map((x, i) => `<tr class="click ${SEL.has(tab + ':' + x.id) ? 'picked' : ''}" data-id="${x.id}"><td class="bck"><input type="checkbox" data-pk="${x.id}" ${SEL.has(tab + ':' + x.id) ? 'checked' : ''} aria-label="${esc(x.name)}"></td><td class="idx">${i + 1}</td><td><b>${esc(x.name)}</b>${x.linked ? ' ' + badge('info', 'عميل ومورد') : ''}</td><td class="n ${x.balance < 0 ? 'text-success' : ''}">${money(x.balance)}</td>${tab === 'c' ? `<td class="num">${x.last || '—'}</td>` : ''}<td><span class="btn btn-ghost btn-sm">كشف حساب</span></td></tr>`).join(''),
+      rows.map((x, i) => `<tr class="click ${SEL.has(tab + ':' + x.id) ? 'picked' : ''}" data-id="${x.id}"><td class="bck"><input type="checkbox" data-pk="${x.id}" ${SEL.has(tab + ':' + x.id) ? 'checked' : ''} aria-label="${esc(x.name)}"></td><td class="idx">${i + 1}</td><td><b>${esc(x.name)}</b>${x.linked ? ' ' + badge('info', 'عميل ومورد') : ''}</td><td class="n ${x.balance < 0 ? 'text-success' : ''}">${money(x.balance)}</td>${tab === 'c' ? `<td class="num">${x.last || '—'}</td>` : ''}<td style="white-space:nowrap"><span class="btn btn-ghost btn-sm">كشف حساب</span>${tab === 'c' && canMoney() ? ` <button type="button" class="btn btn-success btn-sm" data-cl="${x.id}">📱 لينك العميل</button>` : ''}</td></tr>`).join(''),
       { foot: `<div class="tbl-foot"><span>${rows.length}</span><span>الإجمالي: <b class="num">${money(rows.reduce((a, x) => a + x.balance, 0))}</b></span></div>` }) : empty('مفيش أرصدة');
     drawSel();
   };
@@ -3927,6 +3927,7 @@ SCREENS.balances = async (el) => {
     const pk = e.target.closest('.bck'); if (pk) { const i = $('input', pk); if (e.target !== i) i.checked = !i.checked; pick(shown.find(x => x.id === +i.dataset.pk), i.checked); pk.parentElement.classList.toggle('picked', i.checked); drawSel(); return; }
     const t = e.target.closest('[data-tab]')?.dataset.tab; if (t) { tab = t; draw(); return; }
     const s = e.target.closest('[data-s]')?.dataset.s; if (s) { dir = sortK === s ? -dir : (s === 'name' ? 1 : -1); sortK = s; draw(); return; }
+    const cl = e.target.closest('[data-cl]'); if (cl) return busy(cl, () => customerLink(+cl.dataset.cl));
     const tr = e.target.closest('tr[data-id]'); if (tr) statement(tab, +tr.dataset.id);
   };
   $('#bq').oninput = e => { term = e.target.value.trim(); draw(); };
@@ -3982,6 +3983,22 @@ function printReport(title, sub, html, { landscape = false } = {}) {
   setTimeout(() => window.print(), 80);
 }
 // كشف حساب زي الإكسل: التاريخ، البيان، رقم المستند، مدين، دائن، الرصيد، المحاسب، ملاحظات
+// لينك حساب العميل (081): صفحة لايف بالبلدي فيها اللي عليه وفواتيره ودفعاته. لينك ثابت لكل عميل، وبيتوقف في ثانية
+async function customerLink(id) {
+  const c = byId(S.customers, id), t = await q(sb.rpc('customer_link', { p_customer: id })); if (!t) return;
+  const mk = k => new URL('f/c.html?t=' + k, location.origin + location.pathname.replace(/[^/]*$/, '')).href, url = mk(t), ph = waPhone(c.phone);
+  const msg = `السلام عليكم ${c.name}\nده لينك حسابك عندنا في ${C.COMPANY}.\nافتحه في أي وقت تشوف اللي عليك، وكل فاتورة خدتها، وكل مبلغ دفعته:\n${url}`;
+  modal({ title: 'لينك حساب: ' + esc(c.name), body: `<p style="margin-top:0">ابعت اللينك ده للعميل <b>مرة واحدة</b>. كل ما يفتحه هيلاقي حسابه وفواتيره لحد اللحظة دي، من غير باسورد.</p>
+      <input readonly dir="ltr" id="clu" value="${esc(url)}" style="width:100%">
+      ${ph ? '' : '<div class="alert alert-warn" style="margin-top:10px">العميل ده مالوش رقم موبايل مظبوط، فالواتساب هيفتح وتختار إنت الاسم.</div>'}
+      <p class="muted" style="margin-bottom:0">أي حد معاه اللينك هيشوف حساب العميل ده بس. لو راح لحد غلط، دوس «وقّف اللينك» وابعت غيره.</p>`,
+    foot: `<a class="btn btn-success" target="_blank" rel="noopener" href="https://wa.me/${ph || ''}?text=${encodeURIComponent(msg)}">ابعته واتساب</a><button class="btn btn-primary" id="clc">نسخ</button><a class="btn btn-secondary" target="_blank" rel="noopener" href="${esc(url)}">افتحه وشوفه</a><button class="btn btn-danger" id="clx">وقّف اللينك</button>` },
+  (m, close) => {
+    $('#clc', m).onclick = async () => { try { await navigator.clipboard.writeText(url); toast('اتنسخ'); } catch { $('#clu', m).select(); toast('حدّدته لك، انسخه', 'warn'); } };
+    $('#clx', m).onclick = async e => { const bt = e.currentTarget; if (!await ask('وقف اللينك', `لينك «${esc(c.name)}» هيقف فورًا عند أي حد معاه. ولما تفتح «لينك العميل» تاني هيتعمل لينك جديد. تكمل؟`, { ok: 'وقّفه', danger: true })) return;
+      await busy(bt, async () => { await q(sb.rpc('revoke_customer_link', { p_customer: id })); toast('اللينك وقف'); close(); }); };
+  });
+}
 async function statement(t, id) {
   let m, name, linked = '';
   if (t === 'c') {
@@ -3997,8 +4014,8 @@ async function statement(t, id) {
   const first = m.rows[0]?.d || today();
   const side = t === 'c' ? ['عليه', 'له'] : ['علينا له', 'لينا عنده'];
   const can = t === 'c' && canMoney();
-  stmtModal(name, m, side, { linked, xlName: `statement-${t}${id}`, head: can ? `<div class="chips" style="margin-bottom:8px"><button class="chip" data-chg>+ مبلغ على العميل (من غير مخزون)</button></div>` : '',
-    onMd: can ? (md, close) => { $('[data-chg]', md).onclick = () => chargeCustomer(id, () => { close(); route(); statement(t, id); }); } : undefined });
+  stmtModal(name, m, side, { linked, xlName: `statement-${t}${id}`, head: can ? `<div class="chips" style="margin-bottom:8px"><button class="chip" data-chg>+ مبلغ على العميل (من غير مخزون)</button><button class="chip" data-clk>📱 لينك العميل</button></div>` : '',
+    onMd: can ? (md, close) => { $('[data-clk]', md).onclick = e => busy(e.currentTarget, () => customerLink(id)); $('[data-chg]', md).onclick = () => chargeCustomer(id, () => { close(); route(); statement(t, id); }); } : undefined });
 }
 // كشف حساب بشكل الإكسل؛ «تفصيلي» (الافتراضي) بيعرض كل فاتورة صنف صنف: التاريخ، الصنف، الكمية، السعر، القيمة، وبعدين إجمالي الفاتورة والرصيد
 function stmtModal(name, m, side, { linked = '', xlName = 'statement', head = '', onMd } = {}) {
