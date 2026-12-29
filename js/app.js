@@ -5073,14 +5073,24 @@ SCREENS.reports = async (el) => {
           m => m.addEventListener('click', ev => { const r = ev.target.closest('[data-inv]'); if (r) showInvoice(+r.dataset.inv); })); };
       return;
     } else if (tab === 'profit') {
-      const [{ invs, ls, of }, { ps, ls: pl }, ex, adv, chg] = await Promise.all([sales(a, b), purch(a, b), q(sb.from('expenses').select('amount,item_id').eq('status', 'posted').gte('exp_date', a).lte('exp_date', b)), q(sb.from('expense_items').select('id').eq('name', 'سلف')),
-        q(sb.from('customer_payments').select('amount').eq('status', 'posted').eq('kind', 'charge').gte('pay_date', a).lte('pay_date', b))]);
+      const [{ invs, ls, of }, { ps, ls: pl }, ex, adv, chg] = await Promise.all([sales(a, b), purch(a, b), q(sb.from('expenses').select('amount,item_id,exp_date').eq('status', 'posted').gte('exp_date', a).lte('exp_date', b)), q(sb.from('expense_items').select('id').eq('name', 'سلف')),
+        q(sb.from('customer_payments').select('amount,pay_date').eq('status', 'posted').eq('kind', 'charge').gte('pay_date', a).lte('pay_date', b))]);
       const extra = chg.reduce((x, c) => x - Number(c.amount), 0), sale = invs.reduce((x, i) => x + linesTotal(of(i.id)) - i.discount, 0) + extra;
       const buy = ps.reduce((x, p) => x + pSign(p) * pl.filter(l => l.purchase_id === p.id).reduce((y, l) => y + l.qty * l.cost, 0) - Number(p.discount || 0), 0);
       const cost = ls.reduce((x, l) => x + l.qty * Number(l.cost || 0), 0), exp = ex.filter(e => !adv.some(v => v.id === e.item_id)).reduce((x, e) => x + Number(e.amount), 0);
       html = `<div class="stats"><div class="stat-card s-ok"><span class="lb">المبيعات</span><span class="v">${money(sale)}</span></div><div class="stat-card s-warn"><span class="lb">المشتريات</span><span class="v">${money(buy)}</span></div>
         <div class="stat-card s-danger"><span class="lb">المصروفات</span><span class="v">${money(exp)}</span></div><div class="stat-card s-info"><span class="lb">الربح (بيع − شراء − مصروفات)</span><span class="v">${money(sale - buy - exp)}</span></div></div>
         <div class="alert alert-info">للمقارنة: مكسب البضاعة اللي اتباعت فعلًا (بيع − تكلفتها بسعر الجملة) = <b class="num">${money(sale - extra - cost)}</b>، وبعد المصروفات = <b class="num">${money(sale - extra - cost - exp)}</b>${extra ? `<br>المبيعات فيها <b class="num">${money(extra)}</b> مبالغ على العملاء من غير مخزون (من غير تكلفة مسجلة)` : ''}</div>`;
+      // يوم بيوم: نفس حسبة المربعات بالظبط، فمجموع الأيام = المربعات
+      const days = new Map(), at = d => { if (!days.has(d)) days.set(d, { s: 0, p: 0, e: 0 }); return days.get(d); };
+      invs.forEach(i => at(i.biz_date).s += linesTotal(of(i.id)) - Number(i.discount || 0)); chg.forEach(c => at(c.pay_date).s -= Number(c.amount));
+      const pt = new Map(); pl.forEach(l => pt.set(l.purchase_id, (pt.get(l.purchase_id) || 0) + l.qty * l.cost));
+      ps.forEach(p => at(p.purchase_date).p += pSign(p) * (pt.get(p.id) || 0) - Number(p.discount || 0));
+      ex.filter(e => !adv.some(v => v.id === e.item_id)).forEach(e => at(e.exp_date).e += Number(e.amount));
+      const net = n => `<b class="${n < 0 ? 'text-danger' : 'text-success'}">${money(n)}</b>`, z = n => n ? money(n) : '<span class="faint">—</span>';
+      if (days.size) html += `<div class="section-title" style="margin-top:16px">يوم بيوم <small>المبيعات − المشتريات − المصروفات</small></div>` + table('<th>اليوم</th><th class="n">المبيعات</th><th class="n">المشتريات</th><th class="n">المصروفات</th><th class="n">الصافي</th>',
+        [...days].sort((x, y) => x[0].localeCompare(y[0])).map(([d, o]) => `<tr><td><b>${new Date(d + 'T12:00:00').toLocaleDateString('ar-EG', { weekday: 'long' })}</b> <span class="num muted">${d}</span></td><td class="n">${z(o.s)}</td><td class="n">${z(o.p)}</td><td class="n">${z(o.e)}</td><td class="n">${net(o.s - o.p - o.e)}</td></tr>`).join('')
+        + `<tr class="tot-row"><td><b>الإجمالي</b></td><td class="n"><b>${money(sale)}</b></td><td class="n"><b>${money(buy)}</b></td><td class="n"><b>${money(exp)}</b></td><td class="n">${net(sale - buy - exp)}</td></tr>`, { max: false });
     }
     $('#rr').innerHTML = html;
   };
