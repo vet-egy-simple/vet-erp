@@ -244,6 +244,7 @@ function toast(msg, kind = 'ok') {
 async function q(p) {
   const { data, error } = await p;
   if (error) { if (!isNetErr(error)) toast(error.message || 'حصل خطأ', 'err'); else if (Date.now() - (q.lastNet || 0) > 20000) { q.lastNet = Date.now(); toast('مفيش نت دلوقتي: الحاجة دي محتاجة نت. جرّب تاني لما النت يرجع.', 'warn'); } throw error; }
+  await ensureProducts(data);
   return data;
 }
 // ---------- الشغل من غير نت (034) ----------
@@ -253,7 +254,7 @@ const isNetErr = e => !navigator.onLine || /Failed to fetch|NetworkError|Load fa
 // قراءة مش ضرورية: لو مفيش نت ترجع قيمة بديلة من غير رسالة
 async function qSoft(p, fb = []) { try { const { data, error } = await p; if (error) { if (isNetErr(error)) return fb; throw error; } return data; } catch (e) { if (isNetErr(e)) return fb; toast(e.message || 'حصل خطأ', 'err'); throw e; } }
 // قراءة بتتحفظ على الجهاز وتتقري منه لو مفيش نت
-async function qCached(key, p) { const k = 'offc:' + key; try { const { data, error } = await p; if (error) throw error; try { localStorage[k] = JSON.stringify(data); } catch {} return data; }
+async function qCached(key, p) { const k = 'offc:' + key; try { const { data, error } = await p; if (error) throw error; try { localStorage[k] = JSON.stringify(data); } catch {} await ensureProducts(data); return data; }
   catch (e) { if (isNetErr(e) && localStorage[k]) return JSON.parse(localStorage[k]); toast(isNetErr(e) ? 'مفيش نت ومفيش نسخة محفوظة للبيانات دي' : e.message, 'err'); throw e; } }
 const newUid = () => crypto.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => { const r = Math.random() * 16 | 0; return (c === 'x' ? r : (r & 3 | 8)).toString(16); });
 let _idb;
@@ -388,6 +389,16 @@ async function ensureCustomers(ids) {
   try { const r = await q(sb.from('customers').select('*').in('id', miss)); S.customers.push(...r); } catch (e) { console.warn(e); }
 }
 const prod = id => byId(S.products, id);
+// صنف اتضاف بعد ما الصفحة حمّلت على الجهاز ده: اسمه كان بيطلع فاضي في الفواتير وسعره وعدده بس ظاهرين. أي بيانات فيها صنف ناقص بنجيبه الأول
+const _noProd = new Set();
+async function ensureProducts(rows) {
+  if (!Array.isArray(rows) || !S.products?.length) return;
+  const miss = [...new Set(rows.map(r => r?.product_id).filter(id => id && !_noProd.has(id) && !prod(id)))];
+  if (!miss.length) return;
+  miss.forEach(id => _noProd.add(id));   // مرة واحدة بس لكل صنف
+  try { const { data, error } = await sb.from('products').select('*').in('id', miss); if (error) throw error; data.forEach(p => { if (!prod(p.id)) S.products.push(p); }); }
+  catch (e) { miss.forEach(id => _noProd.delete(id)); console.warn(e); }
+}
 const isMgr = () => S.me.role === 'manager';
 const canMoney = () => ['manager', 'accountant'].includes(S.me.role);
 
@@ -959,7 +970,7 @@ function printInvoices(list, { compact = false, onlyHtml = false } = {}) {
         <div><span>التليفون:</span><b dir="ltr">${esc(c.phone || '—')}</b></div><div><span>التاريخ:</span><b>${esc(inv.biz_date || today())}</b></div>
         <div><span>العنوان:</span><b>${esc(c.address || '—')}</b></div><div><span>المندوب:</span><b>${esc(pname(inv.driver_id) || '—')}</b></div></div>
       <table><thead><tr><th class="c" style="text-align:center">م</th><th>الصنف</th><th class="n">الكمية</th><th class="n">السعر</th><th class="n">الإجمالي</th></tr></thead><tbody>
-      ${lines.map((l, i) => `<tr><td class="c">${i + 1}</td><td>${esc(prod(l.product_id)?.name)}</td><td class="n">${fmt(l.qty)}</td><td class="n">${money(l.price)}</td><td class="n">${money(l.qty * l.price)}</td></tr>`).join('')}</tbody></table>
+      ${lines.map((l, i) => `<tr><td class="c">${i + 1}</td><td>${esc(prod(l.product_id)?.name || 'صنف رقم ' + l.product_id)}</td><td class="n">${fmt(l.qty)}</td><td class="n">${money(l.price)}</td><td class="n">${money(l.qty * l.price)}</td></tr>`).join('')}</tbody></table>
       <div class="i2-bottom">${inv.notes ? `<div class="i2-n"><b>ملاحظات:</b> ${esc(inv.notes)}</div>` : '<div class="i2-sp"></div>'}
       <div class="i2-t">${row('عدد الأصناف', lines.length)}${inv.discount ? row('الإجمالي', money(sub)) + row('الخصم', money(inv.discount)) : ''}${row('صافي الفاتورة', money(net) + ' ج', 'net')}
         ${invAcct(net, paid, prevBalance).map(([k, v, c]) => row(k, money(v) + (c === 'bal' ? ' ج' : ''), c === 'bal' ? 'bal' : '')).join('')}</div></div>
@@ -978,9 +989,11 @@ function printInvoices(list, { compact = false, onlyHtml = false } = {}) {
 }
 
 // الورقة المجمعة (زي البرنامج القديم): صف لكل فاتورة — م، تأكيد، الاسم، السواق، الإجمالي، بيض، فرشة، ملاحظات
+// كلمة «بيض» لوحدها: طبق سقاية / علافة / تحضين مش بيض. و«فرشة / نشارة» في أول كلمة: «بط بلنشار» و«فرش للشعر» مش فرشة
+const EGG = /(^|\s)(ال)?بيض(\s|$)/, BED = /(^|\s)(ال)?(نشار|فرش[ةه](\s|$))/;
 function printSummary(list, day) {
   const qtyOf = (lines, re) => lines.filter(l => re.test(prod(l.product_id)?.name || '')).reduce((t, l) => t + Number(l.qty), 0);
-  const rows = list.map(({ inv, lines }) => ({ inv, total: linesTotal(lines) - Number(inv.discount || 0), egg: qtyOf(lines, /طبق|اطباق|أطباق|(^|\s)بيض/), bed: qtyOf(lines, /فرش|نشار/) }));
+  const rows = list.map(({ inv, lines }) => ({ inv, total: linesTotal(lines) - Number(inv.discount || 0), egg: qtyOf(lines, EGG), bed: qtyOf(lines, BED) }));
   const sum = k => rows.reduce((t, r) => t + r[k], 0);
   const pad = Math.max(0, 30 - rows.length);
   printReport(`الورقة المجمعة — يوم ${day || today()}`, `عدد الفواتير: ${rows.length} • إجمالي اليوم: ${money(sum('total'))} • أطباق البيض: ${fmt(sum('egg'))} • الفرشة وبديل النشارة: ${fmt(sum('bed'))}`,
