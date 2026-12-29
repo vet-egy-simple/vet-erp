@@ -4211,7 +4211,20 @@ SCREENS.master = async (el, arg) => {
     const bx = (t, v, c = '') => `<div><small class="muted">${t}</small><b class="num ${c}">${v}</b></div>`;
     return `<div class="page-section one-p"><div class="section-title">${esc(one.name)}<span style="flex:1"></span><a class="btn btn-ghost btn-sm" href="#master/products">كل الأصناف</a><a class="btn btn-ghost btn-sm" href="#pricereq">رجوع لاعتماد الأسعار</a></div>
       <div class="one-g">${isMgr() ? bx('سعر الجملة', w ? money(w) : '⚠ صفر', w ? '' : 'text-danger') : ''}${bx('سعر البيع', p ? money(p) : '⚠ مفيش', p ? '' : 'text-danger')}${isMgr() && p && w ? bx('المكسب', `${money(d)} (${(d / p * 100).toFixed(1)}%)`, d > 0 ? 'text-success' : 'text-danger') : ''}${isMgr() ? bx('سعر قبلي', Number(one.qebli_price) ? money(one.qebli_price) : 'مفيش', Number(one.qebli_price) ? '' : 'muted') : ''}${bx('ليستة البيع', inL ? '✓ موجود' : '✗ مش موجود', inL ? 'text-success' : 'text-danger')}</div>
-      ${inL ? (one.pub_main ? `<div class="muted">القسم: ${esc([one.pub_main, one.pub_sub].filter(catNorm).join(' ← '))}</div>` : '') : `<div class="text-danger">مش ظاهر في الليستة: ${why}</div>`}</div>`; };
+      ${inL ? (one.pub_main ? `<div class="muted">القسم: ${esc([one.pub_main, one.pub_sub].filter(catNorm).join(' ← '))}</div>` : '') : `<div class="text-danger">مش ظاهر في الليستة: ${why}</div>`}</div>
+      ${canMoney() ? '<div class="page-section"><div class="section-title">فواتير الشراء <small>دوس على الفاتورة تفتحها</small></div><div id="onebuy"><div class="loading">جاري التحميل...</div></div></div>' : ''}`; };
+  // كل مرات شراء الصنف، الأحدث فوق، والفرق عن المرة اللي قبلها
+  const oneBuys = async () => { const box = $('#onebuy', el); if (!box) return;
+    try {
+      const ls = await q(sb.from('purchase_lines').select('id,purchase_id,qty,cost').eq('product_id', one.id));
+      const pus = ls.length ? await q(sb.from('purchases').select('*').in('id', [...new Set(ls.map(l => l.purchase_id))])) : [];
+      const L = ls.map(l => ({ ...l, pu: pus.find(p => p.id === l.purchase_id) })).filter(l => l.pu?.status === 'posted').sort((a, b) => b.pu.purchase_date.localeCompare(a.pu.purchase_date) || b.pu.id - a.pu.id || b.id - a.id);
+      const buys = L.filter(l => !l.pu.is_return), cs = buys.map(l => +l.cost);
+      const diff = l => { if (l.pu.is_return) return badge('cancelled', 'مرتجع'); const o = buys[buys.indexOf(l) + 1]; if (!o) return '<span class="muted">أول مرة</span>'; const d = +l.cost - +o.cost; return !d ? '<span class="muted">نفسه</span>' : `<b class="${d > 0 ? 'text-danger' : 'text-success'}">${d > 0 ? '▲ زاد' : '▼ نقص'} ${money(Math.abs(d))}</b>`; };
+      box.innerHTML = L.length ? `${buys.length ? `<div class="muted" style="margin-bottom:8px">اتشرى <b>${buys.length}</b> مرة · الكمية <b class="num">${fmt(buys.reduce((a, l) => a + +l.qty, 0))}</b> · أقل سعر <b class="num">${money(Math.min(...cs))}</b> · أعلى سعر <b class="num">${money(Math.max(...cs))}</b></div>` : ''}
+        ${table('<th>التاريخ</th><th>المورد</th><th>رقم الفاتورة</th><th class="n">الكمية</th><th class="n">السعر</th><th>عن المرة اللي قبلها</th><th class="n">الإجمالي</th>', L.map(l => `<tr class="click" data-buy="${l.pu.id}"><td class="num">${l.pu.purchase_date}</td><td>${esc(byId(S.suppliers, l.pu.supplier_id)?.name || '')}</td><td class="num">${esc(l.pu.supplier_invoice_no || '#' + l.pu.id)}</td><td class="n">${fmt(l.qty)}</td><td class="n"><b>${money(l.cost)}</b></td><td style="white-space:nowrap">${diff(l)}</td><td class="n">${money(l.qty * l.cost)}</td></tr>`).join(''))}` : empty('مفيش فواتير شراء للصنف ده', 'البرنامج بيعرض الفواتير المتسجلة عليه بس');
+      box.onclick = e => { const t = e.target.closest('[data-buy]'); if (t) showPurchase(+t.dataset.buy, oneBuys); };
+    } catch (e) { box.innerHTML = empty('مقدرتش أجيب فواتير الشراء', isNetErr(e) ? 'مفيش نت دلوقتي' : '', 'alert'); } };
   const isP = tab === 'products', extra = { pub_main: new Set(), pub_sub: new Set() };
   // كل التصنيفات الموجودة (مكتوبة مرة واحدة بعد التنظيف)؛ للفرعي: اللي تحت القسم المختار الأول
   const memo = new Map();
@@ -4247,7 +4260,7 @@ SCREENS.master = async (el, arg) => {
     const fOk = (k, f, r) => !f || (f === '__none' ? !catNorm(r[k]) : catKey(r[k]) === catKey(f));
     const rs = one && !term ? [one] : rows.filter(r => (showOff || r.active) && Object.values(r).join(' ').includes(term) && (!isP || (fOk('pub_main', fMain, r) && fOk('pub_sub', fSub, r))));
     $('#mt').innerHTML = rs.length ? table(`<th>م</th>${M.cols.map(c => `<th>${c[1]}</th>`).join('')}<th>شغال</th><th></th>`,
-      rs.map((r, i) => `<tr data-id="${r.id}" class="${r.active ? '' : 'dim'}"><td class="idx">${i + 1}</td>${M.cols.map(c => `<td>${input(c, r[c[0]], r.pub_main)}</td>`).join('')}
+      rs.map((r, i) => `<tr data-id="${r.id}" class="${r.active ? '' : 'dim'}"><td class="idx">${isP && !one ? `<a href="#master/products/${r.id}" title="تفاصيل الصنف وفواتير شراه">${i + 1} 🔍</a>` : i + 1}</td>${M.cols.map(c => `<td>${input(c, r[c[0]], r.pub_main)}</td>`).join('')}
       <td><input type="checkbox" data-k="active" ${r.active ? 'checked' : ''} ${canEdit ? '' : 'disabled'}></td><td>${canEdit ? '<button class="btn btn-secondary btn-sm" data-save hidden>حفظ</button>' : ''}</td></tr>`).join(''),
       { foot: `<div class="tbl-foot"><span>${rs.length} سطر</span></div>` }) : empty('مفيش بيانات', canEdit ? 'ضيف من الفورم اللي فوق' : '');
   };
@@ -4286,7 +4299,7 @@ SCREENS.master = async (el, arg) => {
     else return;
     await loadRefs(); SCREENS.master(el, tab);
   };
-  fill(); draw();
+  fill(); draw(); if (one) oneBuys();
 };
 
 // توحيد التصنيفات: يقترح الأسماء المتشابهة، ويعرض الأصناف اللي هتتغير قبل التأكيد
