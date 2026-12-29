@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<meta name="format-detection" content="telephone=no">
+<title>حسابك عندنا</title>
+<link rel="icon" href="../img/logo.jpg">
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+<style>
+*{box-sizing:border-box}
+body{background:#EEF2F5;margin:0;font-family:Cairo,'Segoe UI',Tahoma,sans-serif;color:#1F2D3D;font-size:17px;line-height:1.5;-webkit-text-size-adjust:100%}
+.w{max-width:600px;margin:0 auto;padding:12px 12px 120px;overflow-wrap:anywhere}
+.h{display:flex;align-items:center;gap:10px;color:#14263F;padding:2px 4px 10px}
+.h img{width:46px;height:46px;border-radius:50%;background:#fff}.h div{display:flex;flex-direction:column;line-height:1.35;min-width:0}
+.h span{font-size:14px;color:#526777}.h b{font-size:19px}
+.now{border-radius:18px;padding:18px 18px 16px;color:#fff;background:#B4460A}
+.now.cr{background:#12704F}.now.z{background:#164A5B}
+.now .t{font-size:19px;font-weight:700}.now .v{font-size:44px;font-weight:800;line-height:1.25}.now .v small{font-size:20px;font-weight:700}
+.now .s{margin-top:8px;padding-top:8px;border-top:1px solid rgba(255,255,255,.35);font-size:16px}
+.live{display:flex;align-items:center;justify-content:center;gap:7px;font-size:13.5px;color:#526777;margin:9px 0 14px}
+.live i{width:9px;height:9px;border-radius:50%;background:#1F9D61}.live.off i{background:#C8102E}
+.card{background:#fff;border-radius:16px;box-shadow:0 1px 3px rgba(20,38,63,.08);margin:0 0 14px;overflow:hidden}
+h2{font-size:18px;margin:18px 4px 8px;color:#14263F}
+.sum{padding:6px 16px 10px}.sum div{display:flex;justify-content:space-between;gap:10px;padding:8px 0;border-bottom:1px dashed #DCE4E9}
+.sum div b{white-space:nowrap}.sum .p b{color:#B4460A}.sum .m b{color:#12704F}.sum .e{border:0;font-weight:800;font-size:19px}
+.tabs{display:flex;gap:8px;margin:0 0 10px}.tabs button{flex:1;border:1.5px solid #B9C9D3;background:#fff;border-radius:12px;padding:10px 4px;font:700 16px Cairo,sans-serif;color:#164A5B;cursor:pointer}
+.tabs button.on{background:#164A5B;border-color:#164A5B;color:#fff}
+.day{font-weight:800;color:#526777;font-size:15px;margin:14px 4px 6px}
+.r{background:#fff;border-radius:14px;margin:0 0 8px;box-shadow:0 1px 3px rgba(20,38,63,.08);overflow:hidden}
+.r .top{display:flex;gap:11px;align-items:center;padding:13px 14px;width:100%;border:0;background:none;font:inherit;color:inherit;text-align:start}
+button.top{cursor:pointer}
+.r .ic{flex:0 0 42px;height:42px;border-radius:12px;display:grid;place-items:center;font-size:22px;background:#FDEDE3}.r.m .ic{background:#E0F3EA}
+.r .x{flex:1;min-width:0;display:flex;flex-direction:column}.r .x b{font-size:17px}.r .x small{font-size:14px;color:#526777}.r .x em{font-style:normal;font-size:14px;color:#164A5B;font-weight:700;text-decoration:underline}
+.r .a{text-align:left;display:flex;flex-direction:column;align-items:flex-end;white-space:nowrap}.r .a b{font-size:19px;color:#B4460A}.r.m .a b{color:#12704F}.r .a small{font-size:13px;color:#526777}
+.ls{padding:2px 14px 12px;border-top:1px solid #EEF2F5;background:#FAFCFD}
+.ls div{display:flex;justify-content:space-between;gap:10px;padding:8px 0;border-bottom:1px solid #E8EEF2}.ls div:last-child{border:0}
+.ls span small{display:block;color:#526777;font-size:14px}.ls b{white-space:nowrap}.ls .tt{font-weight:800}
+.ls[hidden]{display:none}
+.big{display:block;width:100%;border:1.5px solid #164A5B;background:#fff;color:#164A5B;border-radius:14px;padding:12px;font:700 16px Cairo,sans-serif;cursor:pointer;margin:10px 0}
+.none{text-align:center;color:#526777;padding:24px}
+.msg{background:#FFF6E5;border:1px solid #F2D49B;border-radius:14px;padding:18px;margin-top:30px;font-size:18px;text-align:center}
+.bar{position:fixed;left:0;right:0;bottom:0;display:flex;gap:8px;padding:10px 12px calc(10px + env(safe-area-inset-bottom));background:rgba(255,255,255,.97);box-shadow:0 -2px 10px rgba(20,38,63,.12)}
+.bar a{flex:1;text-decoration:none;text-align:center;color:#fff;background:#164A5B;border-radius:12px;padding:9px 6px;font-weight:800;font-size:16px;line-height:1.3}.bar a.g{background:#12704F}.bar small{display:block;font-weight:600;font-size:12.5px}
+button:focus-visible,a:focus-visible{outline:3px solid #F0A53A;outline-offset:2px}
+@media print{body{background:#fff;font-size:13px}.bar,.tabs,.live,.big{display:none!important}.w{max-width:none;padding:0}.ls[hidden]{display:block!important}.r,.card{box-shadow:none;border:1px solid #ccc;break-inside:avoid}.now{color:#000!important;background:#fff!important;border:2px solid #000}.now .v{font-size:28px}.r .x em{display:none}}
+</style>
+</head>
+<body>
+<div class="w" id="app"><div class="none">ثانية واحدة، بنفتح حسابك...</div></div>
+<script src="../js/config.js?v=202612160200"></script>
+<script src="../js/supabase-2.120.0.js"></script>
+<script type="module" src="c.js?v=202612292030"></script>
+</body>
+</html>
