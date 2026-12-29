@@ -1534,6 +1534,23 @@ function purLinesDiff(o, n) {
   const add = names(n, o), rem = names(o, n);
   return (add ? `<div class="muted">اتضاف: ${add}</div>` : '') + (rem ? `<div class="muted">اتحذف: ${rem}</div>` : '');
 }
+// إلغاء فاتورة شراء بسبب (مفيش مسح): المخزون ورصيد المورد والمدفوع معاها بيرجعوا زي ما كانوا
+async function cancelPurchase(id, after) {
+  const [[pu], ls, pays, prq] = await Promise.all([q(sb.from('purchases').select('*').eq('id', id)), q(sb.from('purchase_lines').select('product_id,qty,cost').eq('purchase_id', id)),
+    q(sb.from('supplier_payments').select('amount,account_id').eq('purchase_id', id).eq('status', 'posted')), qSoft(sb.from('price_requests').select('product_id').eq('purchase_id', id).eq('status', 'approved'))]);
+  if (!pu || pu.status !== 'posted') { toast('الفاتورة دي اتلغت قبل كده', 'warn'); after?.(); return false; }
+  const net = ls.reduce((a, l) => a + l.qty * l.cost, 0) - Number(pu.discount || 0), paid = pays.reduce((a, p) => a + +p.amount, 0), sg = pu.is_return ? 1 : -1;
+  const by = new Map(); ls.forEach(l => by.set(l.product_id, (by.get(l.product_id) || 0) + +l.qty));
+  const neg = pu.no_stock ? [] : [...by].filter(([pid, n]) => (S.stock.get(pid)?.available ?? 0) + sg * n < 0).map(([pid]) => prod(pid)?.name).filter(Boolean);
+  const why = await ask(pu.is_return ? 'إلغاء مرتجع المورد' : 'إلغاء فاتورة الشراء', `<b>${esc(byId(S.suppliers, pu.supplier_id)?.name || '')}</b> · ${esc(pu.supplier_invoice_no || '#' + id)} · ${pu.purchase_date} · <b class="num">${money(net)}</b> ج
+    <br>${pu.no_stock ? 'المخزون مش هيتأثر (فاتورة قديمة من غير مخزون)' : pu.is_return ? 'الكميات هترجع للمخزون' : 'الكميات هتتشال من المخزون'}، ورصيد المورد هيرجع زي ما كان.
+    ${paid ? `<br>المدفوع معاها <b class="num">${money(paid)}</b> هيتلغي ويرجع لـ ${esc([...new Set(pays.map(p => byId(S.accounts || [], p.account_id)?.name).filter(Boolean))].join('، ') || 'الخزنة')}.` : ''}
+    ${neg.length ? `<br><b class="text-danger">⚠ المخزون هيبقى بالسالب في: ${neg.map(esc).join('، ')}</b>` : ''}
+    ${prq?.length ? `<br><span class="text-danger">⚠ سعر الجملة اللي اعتمدته بسببها في ${prq.length} صنف مش هيرجع لوحده.</span>` : ''}<br>اكتب السبب:`, { ok: 'إلغاء الفاتورة', danger: true, input: 'سبب الإلغاء' });
+  if (!why) return false;
+  await q(sb.rpc('cancel_purchase', { p_id: id, p_reason: why }));
+  toast('اتلغت الفاتورة'); await loadRefs(); indicators(); after?.(); return true;
+}
 async function showPurchase(id, after) {
   const [[pu], ls, pays, log] = await Promise.all([q(sb.from('purchases').select('*').eq('id', id)), q(sb.from('purchase_lines').select('*').eq('purchase_id', id).order('id')),
     q(sb.from('supplier_payments').select('amount,account_id,party_xfer_id').eq('purchase_id', id).eq('status', 'posted')), q(sb.from('invoice_edits').select('*').eq('kind', 'purchase').eq('doc_id', id).order('id', { ascending: false }))]);
@@ -1541,7 +1558,7 @@ async function showPurchase(id, after) {
   const L = ls.map(l => ({ id: l.id, product_id: l.product_id, qty: +l.qty, cost: +l.cost })), oldT = L.reduce((a, l) => a + l.qty * l.cost, 0) - Number(pu.discount || 0);
   const paid = pays.reduce((a, p) => a + +p.amount, 0), payAcc = pays.find(p => !p.party_xfer_id && p.account_id)?.account_id || defAccount(), canEd = canMoney() && pu.status === 'posted' && !pu.is_return;
   modal({ wide: true, title: `${pu.is_return ? 'مرتجع للمورد' : 'فاتورة شراء'} ${esc(pu.supplier_invoice_no || '#' + id)} · ${esc(byId(S.suppliers, pu.supplier_id)?.name || '')}`,
-    body: `<div class="muted" style="margin-bottom:8px">${pu.purchase_date} · سجّلها ${esc(uname(pu.created_by))}${pu.received_name ? ' · استلمها ' + esc(pu.received_name) : ''}${pu.status !== 'posted' ? ' · <b class="text-danger">ملغية</b>' : ''}</div>
+    body: `<div class="muted" style="margin-bottom:8px">${pu.purchase_date} · سجّلها ${esc(uname(pu.created_by))}${pu.received_name ? ' · استلمها ' + esc(pu.received_name) : ''}${pu.status !== 'posted' ? ' · <b class="text-danger">ملغية</b>' + (pu.cancel_reason ? ': ' + esc(pu.cancel_reason) : '') : ''}</div>
       ${canEd ? `<div class="form-group" style="margin-bottom:8px"><label>ضيف صنف للفاتورة</label><div class="search-box">${ico('search')}<input id="pep" placeholder="اكتب جزء من اسم الصنف واختار" style="padding-inline-start:40px"></div></div>` : ''}
       <div id="pel"></div>
       ${canEd ? `<div class="form-group" style="margin-top:10px"><label>ملحوظات</label><textarea id="pent" rows="2" placeholder="اختياري">${esc(pu.notes || '')}</textarea></div>` : pu.notes ? `<p style="margin-top:10px"><b>ملحوظات:</b> ${esc(pu.notes)}</p>` : ''}
@@ -1552,7 +1569,7 @@ async function showPurchase(id, after) {
         <div class="form-group" style="flex:2"><label class="req">سبب التعديل</label><input id="per" placeholder="مثلًا: سعر الجملة اتكتب غلط"></div></div>` : ''}
       <div class="summary" id="pes"></div>
       ${log.length ? `<details style="margin-top:10px"><summary>سجل تعديلات الفاتورة دي (${log.length})</summary>${table('<th>إمتى</th><th>مين</th><th>السبب</th><th class="n">قبل</th><th class="n">بعد</th>', log.map(r => `<tr><td class="num">${dt(r.created_at)}</td><td>${esc(uname(r.created_by))}</td><td>${esc(r.reason)}${r.old_data?.lines && r.new_data?.lines ? purLinesDiff(r.old_data.lines, r.new_data.lines) : ''}${r.old_data?.purchase_date ? `<div class="muted">التاريخ: ${r.old_data.purchase_date} ← ${r.new_data?.purchase_date || ''}</div>` : ''}${r.old_data?.supplier_id && r.old_data.supplier_id !== r.new_data?.supplier_id ? `<div class="muted">المورد: ${esc(r.old_data.supplier || '')} ← ${esc(r.new_data.supplier || '')}</div>` : ''}${r.new_data && 'paid' in r.new_data && (+r.old_data?.paid || 0) !== (+r.new_data.paid || 0) ? `<div class="muted">المدفوع: ${money(r.old_data?.paid || 0)} ← ${money(r.new_data.paid || 0)}${r.new_data.pay_account ? ' (من ' + esc(accName(r.new_data.pay_account)) + ')' : ''}</div>` : ''}${r.new_data && 'notes' in r.new_data && (r.old_data?.notes || '') !== (r.new_data.notes || '') ? `<div class="muted">الملحوظات: ${esc(r.old_data?.notes || '—')} ← ${esc(r.new_data.notes || '—')}</div>` : ''}</td><td class="n">${money(r.old_total)}</td><td class="n">${money(r.new_total)}</td></tr>`).join(''), { max: false })}</details>` : ''}`,
-    foot: canEd ? `<button class="btn btn-danger" id="pret">مرتجع للمورد</button><button class="btn btn-primary" id="pesv">حفظ التعديل</button>` : '' },
+    foot: canMoney() && pu.status === 'posted' && pu.is_return ? '<button class="btn btn-danger" id="pcan">إلغاء المرتجع</button>' : canEd ? `<button class="btn btn-danger" id="pcan">إلغاء الفاتورة</button><button class="btn btn-secondary" id="pret">مرتجع للمورد</button><button class="btn btn-primary" id="pesv">حفظ التعديل</button>` : '' },
   (m, close) => {
     const sum = () => { const nt = L.reduce((a, l) => a + l.qty * l.cost, 0) - (Number($('#ped', m)?.value ?? pu.discount) || 0);
       $('#pes', m).innerHTML = `<div class="r"><span class="muted">${canEd ? 'قبل التعديل' : 'الصافي'}</span><b class="num">${money(oldT)}</b></div>${canEd ? `<div class="r net"><span>بعد التعديل</span><b>${money(nt)}</b></div>` : ''}<div class="r"><span class="muted">اتدفع منها</span><span class="num">${money(canEd ? (Number($('#pepd', m).value) || 0) : paid)}</span></div>${canEd ? `<div class="r"><span class="muted">الباقي للمورد</span><span class="num">${money(nt - (Number($('#pepd', m).value) || 0))}</span></div>` : ''}`; };
@@ -1574,6 +1591,7 @@ async function showPurchase(id, after) {
       box.innerHTML = rs.length || canMoney() ? `<div class="att-prev att-saved">${us.map((u, i) => `<a class="att-th" href="${esc(u.signedUrl || '#')}" target="_blank" rel="noopener" title="دوس تكبّرها"><img src="${esc(u.signedUrl || '')}" alt="صورة ${i + 1}"></a>`).join('')}${canMoney() ? `<button class="btn btn-ghost btn-sm" data-att="purchase:${id}">📎 ${rs.length ? 'إضافة / إخفاء صور' : 'إضافة صورة'}</button>` : ''}</div>` : ''; };
     const reShots = () => m.isConnected ? shots() : document.removeEventListener('att-changed', reShots);
     document.addEventListener('att-changed', reShots); shots();
+    if ($('#pcan', m)) $('#pcan', m).onclick = e => busy(e.currentTarget, async () => { if (await cancelPurchase(id, after)) close(); });
     if (canEd) $('#pret', m).onclick = () => { close(); purchaseReturn(pu, ls, after); };
     if (canEd) $('#pepm', m).onchange = sum;
     if (canEd) $('#pesv', m).onclick = e => { const np = Number($('#pepd', m).value) || 0, nacc = +$('#pepm', m).value || null, payCh = np !== paid || (np > 0 && nacc !== payAcc);
@@ -3421,14 +3439,14 @@ SCREENS.purchase = async (el) => {
     <button class="btn btn-warning btn-lg btn-block" id="psave" style="margin-top:12px">حفظ فاتورة الشراء</button></div>
     <div class="page-section"><div class="section-title">فواتير الشراء اللي فاتت (دوس على أي فاتورة تفتحها وتعدّلها)</div>
       <div class="row" style="align-items:flex-end"><div class="form-group"><label>المورد</label><select id="plsu"><option value="">الكل</option>${S.suppliers.map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join('')}</select></div>
-        <div class="form-group"><label>من</label><input type="date" id="pl1" value="${addDays(today(), -30)}"></div><div class="form-group"><label>إلى</label><input type="date" id="pl2" value="${today()}"></div></div><div id="plst"></div></div>`;
-  const plist = async () => { let qq = sb.from('purchases').select('*').eq('status', 'posted').gte('purchase_date', $('#pl1').value).lte('purchase_date', $('#pl2').value).order('id', { ascending: false }).limit(300);
+        <div class="form-group"><label>من</label><input type="date" id="pl1" value="${addDays(today(), -30)}"></div><div class="form-group"><label>إلى</label><input type="date" id="pl2" value="${today()}"></div><label style="display:flex;gap:6px;align-items:center;flex:0 0 auto;padding-bottom:12px"><input type="checkbox" id="plx"> الملغي كمان</label></div><div id="plst"></div></div>`;
+  const plist = async () => { let qq = sb.from('purchases').select('*').in('status', $('#plx').checked ? ['posted', 'cancelled'] : ['posted']).gte('purchase_date', $('#pl1').value).lte('purchase_date', $('#pl2').value).order('id', { ascending: false }).limit(300);
     if ($('#plsu').value) qq = qq.eq('supplier_id', +$('#plsu').value); const ps = await q(qq);
     const ls = ps.length ? await q(sb.from('purchase_lines').select('purchase_id,qty,cost').in('purchase_id', ps.map(p => p.id))) : [];
     const ac = await attCounts('purchase', ps.map(p => p.id));
-    $('#plst').innerHTML = ps.length ? table('<th>التاريخ</th><th>المورد</th><th>رقم فاتورة المورد</th><th class="n">الصافي</th><th>ملحوظات</th><th>سجّلها</th>', ps.map(p => `<tr class="click" data-pid="${p.id}"><td class="num">${p.purchase_date}</td><td>${esc(byId(S.suppliers, p.supplier_id)?.name || '')}</td><td class="num">${esc(p.supplier_invoice_no || '#' + p.id)}</td><td class="n">${money(pSign(p) * ls.filter(l => l.purchase_id === p.id).reduce((a, l) => a + l.qty * l.cost, 0) - Number(p.discount || 0))}${p.is_return ? ' ' + badge('cancelled', 'مرتجع') : ''}</td><td class="muted" style="max-width:220px;white-space:normal">${esc(p.notes || '')}${ac.get('purchase:' + p.id) ? ' ' + attBtn('purchase', p.id, ac.get('purchase:' + p.id)) : ''}</td><td>${esc(uname(p.created_by))}</td></tr>`).join(''), { max: false }) : empty('مفيش فواتير شراء في الفترة دي'); };
-  ['#plsu', '#pl1', '#pl2'].forEach(x => $(x).onchange = plist); plist();
-  $('#plst').onclick = e => { const r = e.target.closest('[data-pid]'); if (r) showPurchase(+r.dataset.pid, plist); };
+    $('#plst').innerHTML = ps.length ? table('<th>التاريخ</th><th>المورد</th><th>رقم فاتورة المورد</th><th class="n">الصافي</th><th>ملحوظات</th><th>سجّلها</th><th></th>', ps.map(p => `<tr class="click ${p.status === 'cancelled' ? 'dim' : ''}" data-pid="${p.id}"><td class="num">${p.purchase_date}</td><td>${esc(byId(S.suppliers, p.supplier_id)?.name || '')}</td><td class="num">${esc(p.supplier_invoice_no || '#' + p.id)}</td><td class="n">${money(pSign(p) * ls.filter(l => l.purchase_id === p.id).reduce((a, l) => a + l.qty * l.cost, 0) - Number(p.discount || 0))}${p.is_return ? ' ' + badge('cancelled', 'مرتجع') : ''}</td><td class="muted" style="max-width:220px;white-space:normal">${esc(p.notes || '')}${ac.get('purchase:' + p.id) ? ' ' + attBtn('purchase', p.id, ac.get('purchase:' + p.id)) : ''}</td><td>${esc(uname(p.created_by))}</td><td style="white-space:nowrap">${p.status === 'cancelled' ? badge('cancelled', 'ملغية') + (p.cancel_reason ? `<div class="muted" style="font-size:12px;white-space:normal;max-width:170px">${esc(p.cancel_reason)}</div>` : '') : `<button type="button" class="btn btn-ghost btn-sm text-danger" data-pcan="${p.id}">إلغاء</button>`}</td></tr>`).join(''), { max: false }) : empty('مفيش فواتير شراء في الفترة دي'); };
+  ['#plsu', '#pl1', '#pl2', '#plx'].forEach(x => $(x).onchange = plist); plist();
+  $('#plst').onclick = e => { const c = e.target.closest('[data-pcan]'); if (c) return busy(c, () => cancelPurchase(+c.dataset.pcan, plist)); const r = e.target.closest('[data-pid]'); if (r) showPurchase(+r.dataset.pid, plist); };
   const body = $('tbody', el); body.closest('table').classList.add('pur-tbl');
   const add = () => { body.insertAdjacentHTML('beforeend', `<tr><td class="idx"></td><td><input class="pp" autocomplete="off" placeholder="اكتب جزء من الاسم"><small class="pl muted"></small><div class="ps"></div></td><td style="width:100px"><input type="number" min="0" class="pq"></td>
     <td style="width:120px"><input type="number" min="0" class="pc"></td><td style="width:170px"><input type="month" class="pe"><small class="pw"></small></td><td style="width:110px"><input class="pb"></td><td class="n pv"></td></tr>`); num(); };
@@ -3444,7 +3462,7 @@ SCREENS.purchase = async (el) => {
   gridNav(body, { onNewRow: addR });
   const kept = purShots.key === PK ? [...purShots.files] : [];
   const shots = bindNotesPaste($('#pnotes'), $('#pshots'), fs => { S.dirty = fs.length > 0; if (!$('#pdr1')) Object.assign(purShots, { key: PK, files: [...fs] }); });
-  const saveDraft = e => { if (e?.target?.closest?.('#plsu,#pl1,#pl2') || $('#pdr1')) return; const rs = $$('tr', body).map(r => [$('.pp', r).value, $('.pq', r).value, $('.pc', r).value, $('.pe', r).value, $('.pb', r).value]).filter(r => r.some(Boolean));
+  const saveDraft = e => { if (e?.target?.closest?.('#plsu,#pl1,#pl2,#plx') || $('#pdr1')) return; const rs = $$('tr', body).map(r => [$('.pp', r).value, $('.pq', r).value, $('.pc', r).value, $('.pe', r).value, $('.pb', r).value]).filter(r => r.some(Boolean));
     if (rs.length) localStorage[PK] = JSON.stringify({ su: $('#su').value, sn: $('#sn').value, sd: $('#sd').value, disc: $('#pdisc').value, nt: $('#pnotes').value, rs, at: Date.now() }); else localStorage.removeItem(PK); };
   el.addEventListener('input', saveDraft); el.addEventListener('change', saveDraft);
   const dr = JSON.parse(localStorage[PK] || 'null');
