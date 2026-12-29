@@ -862,3 +862,5 @@ select.book-acc.other { background-color: #FFF3D6 !important; border-color: #D69
 /* أرصدة: تعليم ونسخ */
 .bsel{position:sticky;top:64px;z-index:5;display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;margin-top:12px;padding:10px 14px;border-radius:10px;border:1px solid #168568;background:#EAF7F1;color:#0E4F3D}.bsel[hidden]{display:none}.bsel .sp{flex:1}
 td.bck{cursor:pointer;width:36px}tr.picked>td{background:#EAF7F1!important}
+
+.prnt{display:block;margin-top:4px;font-size:11.5px;color:#245A83;font-weight:600}.prnt input{width:100%;background:#F0F7FF;border-color:#8FB8DE}
