@@ -344,7 +344,7 @@ function modal({ title, body, foot = '', wide = false }, onMount) {
   bg.innerHTML = `<div class="modal ${wide ? 'wide' : ''}" role="dialog"><div class="modal-h"><h3>${title}</h3><button class="icon-btn" data-x>${ico('x')}</button></div>
     <div class="modal-b">${body}</div>${foot ? `<div class="modal-f">${foot}</div>` : ''}</div>`;
   const close = () => { bg.remove(); document.removeEventListener('keydown', onEsc, true); };
-  const onEsc = e => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
+  const onEsc = e => { if (e.key === 'Escape' && $$('.modal-bg').at(-1) === bg) { e.stopPropagation(); close(); } };   // اللي فوق بس هو اللي بيتقفل
   document.addEventListener('keydown', onEsc, true);
   bg.addEventListener('click', e => { if (e.target === bg || e.target.closest('[data-x]')) close(); });
   document.body.append(bg); onMount?.(bg.firstChild, close);
@@ -4967,6 +4967,7 @@ SCREENS.reports = async (el) => {
       <div class="form-group" style="flex:2" id="rpw"><label>الصنف</label><input id="rp" list="rpl"><datalist id="rpl">${productOptions()}</datalist></div>
       <div class="form-group" style="flex:2" id="rcw"><label>العميل</label><input id="rc" list="rcl"><datalist id="rcl">${customerOptions()}</datalist></div>
       <div class="form-group" style="flex:0"><button class="btn btn-primary" id="rgo">${ico('search')} عرض</button></div><div class="form-group" style="flex:0"><button class="btn btn-info" id="rpr">${ico('print')} طباعة</button></div></div></div><div class="page-section" id="rr"></div>`;
+  let pdOpen = null;
   const sales = async (a, b, cid) => {
     let qq = sb.from('invoices').select('*').eq('status', 'approved').gte('biz_date', a).lte('biz_date', b).order('invoice_no'); if (cid) qq = qq.eq('customer_id', cid);
     const invs = await q(qq); const ls = invs.length ? await q(sb.from('invoice_lines').select('*').in('invoice_id', invs.map(i => i.id)).eq('active', true).order('id')) : [];
@@ -5073,13 +5074,13 @@ SCREENS.reports = async (el) => {
           m => m.addEventListener('click', ev => { const r = ev.target.closest('[data-inv]'); if (r) showInvoice(+r.dataset.inv); })); };
       return;
     } else if (tab === 'profit') {
-      const [{ invs, ls, of }, { ps, ls: pl }, ex, adv, chg] = await Promise.all([sales(a, b), purch(a, b), q(sb.from('expenses').select('amount,item_id,exp_date').eq('status', 'posted').gte('exp_date', a).lte('exp_date', b)), q(sb.from('expense_items').select('id').eq('name', 'سلف')),
-        q(sb.from('customer_payments').select('amount,pay_date').eq('status', 'posted').eq('kind', 'charge').gte('pay_date', a).lte('pay_date', b))]);
+      const [{ invs, ls, of }, { ps, ls: pl }, ex, adv, chg] = await Promise.all([sales(a, b), purch(a, b), q(sb.from('expenses').select('*,expense_items(name),vehicles(name)').eq('status', 'posted').gte('exp_date', a).lte('exp_date', b)), q(sb.from('expense_items').select('id').eq('name', 'سلف')),
+        q(sb.from('customer_payments').select('id,amount,pay_date,customer_id,notes').eq('status', 'posted').eq('kind', 'charge').gte('pay_date', a).lte('pay_date', b))]);
       const extra = chg.reduce((x, c) => x - Number(c.amount), 0), sale = invs.reduce((x, i) => x + linesTotal(of(i.id)) - i.discount, 0) + extra;
       const buy = ps.reduce((x, p) => x + pSign(p) * pl.filter(l => l.purchase_id === p.id).reduce((y, l) => y + l.qty * l.cost, 0) - Number(p.discount || 0), 0);
       const cost = ls.reduce((x, l) => x + l.qty * Number(l.cost || 0), 0), exp = ex.filter(e => !adv.some(v => v.id === e.item_id)).reduce((x, e) => x + Number(e.amount), 0);
-      html = `<div class="stats"><div class="stat-card s-ok"><span class="lb">المبيعات</span><span class="v">${money(sale)}</span></div><div class="stat-card s-warn"><span class="lb">المشتريات</span><span class="v">${money(buy)}</span></div>
-        <div class="stat-card s-danger"><span class="lb">المصروفات</span><span class="v">${money(exp)}</span></div><div class="stat-card s-info"><span class="lb">الربح (بيع − شراء − مصروفات)</span><span class="v">${money(sale - buy - exp)}</span></div></div>
+      html = `<div class="stats pd-cards"><div class="stat-card s-ok" data-pd="s|" title="دوس تشوف الفواتير"><span class="lb">المبيعات</span><span class="v">${money(sale)}</span></div><div class="stat-card s-warn" data-pd="p|" title="دوس تشوف فواتير الشراء"><span class="lb">المشتريات</span><span class="v">${money(buy)}</span></div>
+        <div class="stat-card s-danger" data-pd="e|" title="دوس تشوف المصروفات"><span class="lb">المصروفات</span><span class="v">${money(exp)}</span></div><div class="stat-card s-info"><span class="lb">الربح (بيع − شراء − مصروفات)</span><span class="v">${money(sale - buy - exp)}</span></div></div>
         <div class="alert alert-info">للمقارنة: مكسب البضاعة اللي اتباعت فعلًا (بيع − تكلفتها بسعر الجملة) = <b class="num">${money(sale - extra - cost)}</b>، وبعد المصروفات = <b class="num">${money(sale - extra - cost - exp)}</b>${extra ? `<br>المبيعات فيها <b class="num">${money(extra)}</b> مبالغ على العملاء من غير مخزون (من غير تكلفة مسجلة)` : ''}</div>`;
       // يوم بيوم: نفس حسبة المربعات بالظبط، فمجموع الأيام = المربعات
       const days = new Map(), at = d => { if (!days.has(d)) days.set(d, { s: 0, p: 0, e: 0 }); return days.get(d); };
@@ -5088,8 +5089,25 @@ SCREENS.reports = async (el) => {
       ps.forEach(p => at(p.purchase_date).p += pSign(p) * (pt.get(p.id) || 0) - Number(p.discount || 0));
       ex.filter(e => !adv.some(v => v.id === e.item_id)).forEach(e => at(e.exp_date).e += Number(e.amount));
       const net = n => `<b class="${n < 0 ? 'text-danger' : 'text-success'}">${money(n)}</b>`, z = n => n ? money(n) : '<span class="faint">—</span>';
-      if (days.size) html += `<div class="section-title" style="margin-top:16px">يوم بيوم <small>المبيعات − المشتريات − المصروفات</small></div>` + table('<th>اليوم</th><th class="n">المبيعات</th><th class="n">المشتريات</th><th class="n">المصروفات</th><th class="n">الصافي</th>',
-        [...days].sort((x, y) => x[0].localeCompare(y[0])).map(([d, o]) => `<tr><td><b>${new Date(d + 'T12:00:00').toLocaleDateString('ar-EG', { weekday: 'long' })}</b> <span class="num muted">${d}</span></td><td class="n">${z(o.s)}</td><td class="n">${z(o.p)}</td><td class="n">${z(o.e)}</td><td class="n">${net(o.s - o.p - o.e)}</td></tr>`).join('')
+      const cell = (k, d, n, t) => n ? `<td class="n pd" data-pd="${k}|${d}">${t}</td>` : `<td class="n">${t}</td>`;
+      // تفاصيل رقم: من نفس البيانات اللي اتحسب منها، فالإجمالي لازم يساويه
+      pdOpen = (k, d) => {
+        const on = x => !d || x === d, day = x => d ? '' : `<td class="num">${x}</td>`, dh = d ? '' : '<th>اليوم</th>', foot = (n, t, v) => ({ max: false, foot: `<div class="tbl-foot"><span>${n} ${t}</span><span>الإجمالي <b class="num">${money(v)}</b></span></div>` });
+        const byDay = f => (x, y) => String(x[f]).localeCompare(String(y[f]));
+        const S1 = () => { const I = invs.filter(i => on(i.biz_date)).sort(byDay('biz_date')), C = chg.filter(c => on(c.pay_date)), n = i => linesTotal(of(i.id)) - Number(i.discount || 0);
+          return I.length || C.length ? table(`${dh}<th>رقم</th><th>العميل</th><th>السواق</th><th class="n">الخصم</th><th class="n">الصافي</th>`, I.map(i => `<tr class="click" data-inv="${i.id}">${day(i.biz_date)}<td class="num">${i.invoice_no || '#' + i.id}</td><td>${esc(icname(i))}</td><td>${esc(pname(i.driver_id))}</td><td class="n">${Number(i.discount) ? money(i.discount) : '—'}</td><td class="n"><b>${money(n(i))}</b></td></tr>`).join('')
+            + C.map(c => `<tr>${day(c.pay_date)}<td>مبلغ على العميل</td><td>${esc(cname(c.customer_id))}</td><td class="muted">${esc(c.notes || '')}</td><td class="n">—</td><td class="n"><b>${money(-c.amount)}</b></td></tr>`).join(''), foot(I.length, 'فاتورة', I.reduce((x, i) => x + n(i), 0) - C.reduce((x, c) => x + Number(c.amount), 0))) : empty('مفيش مبيعات'); };
+        const P1 = () => { const P = ps.filter(p => on(p.purchase_date)).sort(byDay('purchase_date')), n = p => pSign(p) * (pt.get(p.id) || 0) - Number(p.discount || 0);
+          return P.length ? table(`${dh}<th>المورد</th><th>رقم الفاتورة</th><th>الأصناف</th><th class="n">الصافي</th>`, P.map(p => { const L = pl.filter(l => l.purchase_id === p.id); return `<tr class="click" data-pur="${p.id}">${day(p.purchase_date)}<td>${esc(byId(S.suppliers, p.supplier_id)?.name || '')}</td><td class="num">${esc(p.supplier_invoice_no || '#' + p.id)}</td><td style="white-space:normal"><small>${L.slice(0, 3).map(l => `${esc(prod(l.product_id)?.name || '')} ${fmt(l.qty)}`).join('، ')}${L.length > 3 ? ` +${L.length - 3}` : ''}</small></td><td class="n"><b>${money(n(p))}</b>${p.is_return ? ' ' + badge('cancelled', 'مرتجع') : ''}</td></tr>`; }).join(''), foot(P.length, 'فاتورة', P.reduce((x, p) => x + n(p), 0))) : empty('مفيش مشتريات'); };
+        const E1 = () => { const E = ex.filter(e => on(e.exp_date) && !adv.some(v => v.id === e.item_id)).sort(byDay('exp_date'));
+          return E.length ? table(`${dh}<th>البند</th><th>العربية</th><th>البيان</th><th>سجّلها</th><th class="n">المبلغ</th>`, E.map(e => `<tr>${day(e.exp_date)}<td>${esc(e.expense_items?.name || '—')}</td><td>${esc(e.vehicles?.name || '')}</td><td class="muted" style="white-space:normal">${esc(e.notes || '')}</td><td>${esc(uname(e.created_by))}</td><td class="n"><b>${money(e.amount)}</b></td></tr>`).join(''), foot(E.length, 'مصروف', E.reduce((x, e) => x + Number(e.amount), 0))) : empty('مفيش مصروفات'); };
+        const N = { s: 'المبيعات', p: 'المشتريات', e: 'المصروفات' }, F = { s: S1, p: P1, e: E1 }, when = d ? `${new Date(d + 'T12:00:00').toLocaleDateString('ar-EG', { weekday: 'long' })} ${d}` : `من ${a} لحد ${b}`;
+        modal({ wide: true, title: `${k === 'a' ? 'تفاصيل يوم' : N[k]} ${when}`, body: k === 'a' ? ['s', 'p', 'e'].map(x => `<div class="section-title" style="margin-top:12px">${N[x]}</div>${F[x]()}`).join('') : F[k]() },
+          (m, close) => { const after = () => { close(); run(); };
+            m.addEventListener('click', ev => { const t = ev.target.closest('[data-inv],[data-pur]'); if (t) t.dataset.inv ? showInvoice(+t.dataset.inv, after) : showPurchase(+t.dataset.pur, after); }); });
+      };
+      if (days.size) html += `<div class="section-title" style="margin-top:16px">يوم بيوم <small>المبيعات − المشتريات − المصروفات. دوس على أي رقم تشوف تفاصيله</small></div>` + table('<th>اليوم</th><th class="n">المبيعات</th><th class="n">المشتريات</th><th class="n">المصروفات</th><th class="n">الصافي</th>',
+        [...days].sort((x, y) => x[0].localeCompare(y[0])).map(([d, o]) => `<tr><td><b>${new Date(d + 'T12:00:00').toLocaleDateString('ar-EG', { weekday: 'long' })}</b> <span class="num muted">${d}</span></td>${cell('s', d, o.s, z(o.s))}${cell('p', d, o.p, z(o.p))}${cell('e', d, o.e, z(o.e))}${cell('a', d, 1, net(o.s - o.p - o.e))}</tr>`).join('')
         + `<tr class="tot-row"><td><b>الإجمالي</b></td><td class="n"><b>${money(sale)}</b></td><td class="n"><b>${money(buy)}</b></td><td class="n"><b>${money(exp)}</b></td><td class="n">${net(sale - buy - exp)}</td></tr>`, { max: false });
     }
     $('#rr').innerHTML = html;
@@ -5098,7 +5116,7 @@ SCREENS.reports = async (el) => {
   $('#rt').onclick = e => { const t = e.target.closest('[data-t]')?.dataset.t; if (!t) return; tab = sessionStorage.repTab = t; sync(); $('#rr').innerHTML = ''; if (!['item', 'cust'].includes(t)) run(); };
   $('#rgo').onclick = run;
   // دوسة على أي سطر فاتورة في التقارير تفتحها
-  $('#rr').addEventListener('click', e => { const r = e.target.closest('[data-inv],[data-pur]'); if (!r) return; r.dataset.inv ? showInvoice(+r.dataset.inv) : showPurchase(+r.dataset.pur); });
+  $('#rr').addEventListener('click', e => { const c = e.target.closest('[data-pd]'); if (c) return pdOpen?.(...c.dataset.pd.split('|')); const r = e.target.closest('[data-inv],[data-pur]'); if (!r) return; r.dataset.inv ? showInvoice(+r.dataset.inv) : showPurchase(+r.dataset.pur); });
   $('#rpr').onclick = () => html && printReport(title, `من ${$('#r1').value} إلى ${$('#r2').value}`, $('#rr').innerHTML);
   sync(); if (!['item', 'cust'].includes(tab)) run(); else $('#rr').innerHTML = empty(tab === 'item' ? 'اختار الصنف واضغط عرض' : 'اختار العميل واضغط عرض');
 };
