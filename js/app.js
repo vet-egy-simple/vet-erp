@@ -1546,12 +1546,12 @@ async function showPurchase(id, after) {
       <div id="pel"></div>
       ${canEd ? `<div class="form-group" style="margin-top:10px"><label>ملحوظات</label><textarea id="pent" rows="2" placeholder="اختياري">${esc(pu.notes || '')}</textarea></div>` : pu.notes ? `<p style="margin-top:10px"><b>ملحوظات:</b> ${esc(pu.notes)}</p>` : ''}
       <div id="peatt"></div>
-      ${canEd ? `<div class="row" style="margin-top:10px;align-items:flex-end"><div class="form-group" style="flex:1 1 200px"><label>المورد</label><select id="pesup" data-search>${(S.suppliers || []).filter(s => s.id === pu.supplier_id || !s.is_expense).map(s => `<option value="${s.id}"${s.id === pu.supplier_id ? ' selected' : ''}>${esc(s.name)}</option>`).join('')}</select></div><div class="form-group" style="flex:0 0 140px"><label>خصم المورد</label><input id="ped" type="number" min="0" value="${+pu.discount || 0}"></div>
+      ${canEd ? `<div class="row" style="margin-top:10px;align-items:flex-end"><div class="form-group" style="flex:0 0 160px"><label>التاريخ</label><input id="pedt" type="date" max="${today()}" value="${pu.purchase_date}"></div><div class="form-group" style="flex:1 1 200px"><label>المورد</label><select id="pesup" data-search>${(S.suppliers || []).filter(s => s.id === pu.supplier_id || !s.is_expense).map(s => `<option value="${s.id}"${s.id === pu.supplier_id ? ' selected' : ''}>${esc(s.name)}</option>`).join('')}</select></div><div class="form-group" style="flex:0 0 140px"><label>خصم المورد</label><input id="ped" type="number" min="0" value="${+pu.discount || 0}"></div>
         <div class="form-group" style="flex:0 0 140px"><label>المدفوع</label><input id="pepd" type="number" min="0" value="${paid}"></div>
         <div class="form-group" style="flex:1 1 170px"><label>اتدفع من</label><select id="pepm" class="acc-sel">${accountOptions(payAcc)}</select></div>
         <div class="form-group" style="flex:2"><label class="req">سبب التعديل</label><input id="per" placeholder="مثلًا: سعر الجملة اتكتب غلط"></div></div>` : ''}
       <div class="summary" id="pes"></div>
-      ${log.length ? `<details style="margin-top:10px"><summary>سجل تعديلات الفاتورة دي (${log.length})</summary>${table('<th>إمتى</th><th>مين</th><th>السبب</th><th class="n">قبل</th><th class="n">بعد</th>', log.map(r => `<tr><td class="num">${dt(r.created_at)}</td><td>${esc(uname(r.created_by))}</td><td>${esc(r.reason)}${r.old_data?.lines && r.new_data?.lines ? purLinesDiff(r.old_data.lines, r.new_data.lines) : ''}${r.old_data?.supplier_id && r.old_data.supplier_id !== r.new_data?.supplier_id ? `<div class="muted">المورد: ${esc(r.old_data.supplier || '')} ← ${esc(r.new_data.supplier || '')}</div>` : ''}${r.new_data && 'paid' in r.new_data && (+r.old_data?.paid || 0) !== (+r.new_data.paid || 0) ? `<div class="muted">المدفوع: ${money(r.old_data?.paid || 0)} ← ${money(r.new_data.paid || 0)}${r.new_data.pay_account ? ' (من ' + esc(accName(r.new_data.pay_account)) + ')' : ''}</div>` : ''}${r.new_data && 'notes' in r.new_data && (r.old_data?.notes || '') !== (r.new_data.notes || '') ? `<div class="muted">الملحوظات: ${esc(r.old_data?.notes || '—')} ← ${esc(r.new_data.notes || '—')}</div>` : ''}</td><td class="n">${money(r.old_total)}</td><td class="n">${money(r.new_total)}</td></tr>`).join(''), { max: false })}</details>` : ''}`,
+      ${log.length ? `<details style="margin-top:10px"><summary>سجل تعديلات الفاتورة دي (${log.length})</summary>${table('<th>إمتى</th><th>مين</th><th>السبب</th><th class="n">قبل</th><th class="n">بعد</th>', log.map(r => `<tr><td class="num">${dt(r.created_at)}</td><td>${esc(uname(r.created_by))}</td><td>${esc(r.reason)}${r.old_data?.lines && r.new_data?.lines ? purLinesDiff(r.old_data.lines, r.new_data.lines) : ''}${r.old_data?.purchase_date ? `<div class="muted">التاريخ: ${r.old_data.purchase_date} ← ${r.new_data?.purchase_date || ''}</div>` : ''}${r.old_data?.supplier_id && r.old_data.supplier_id !== r.new_data?.supplier_id ? `<div class="muted">المورد: ${esc(r.old_data.supplier || '')} ← ${esc(r.new_data.supplier || '')}</div>` : ''}${r.new_data && 'paid' in r.new_data && (+r.old_data?.paid || 0) !== (+r.new_data.paid || 0) ? `<div class="muted">المدفوع: ${money(r.old_data?.paid || 0)} ← ${money(r.new_data.paid || 0)}${r.new_data.pay_account ? ' (من ' + esc(accName(r.new_data.pay_account)) + ')' : ''}</div>` : ''}${r.new_data && 'notes' in r.new_data && (r.old_data?.notes || '') !== (r.new_data.notes || '') ? `<div class="muted">الملحوظات: ${esc(r.old_data?.notes || '—')} ← ${esc(r.new_data.notes || '—')}</div>` : ''}</td><td class="n">${money(r.old_total)}</td><td class="n">${money(r.new_total)}</td></tr>`).join(''), { max: false })}</details>` : ''}`,
     foot: canEd ? `<button class="btn btn-danger" id="pret">مرتجع للمورد</button><button class="btn btn-primary" id="pesv">حفظ التعديل</button>` : '' },
   (m, close) => {
     const sum = () => { const nt = L.reduce((a, l) => a + l.qty * l.cost, 0) - (Number($('#ped', m)?.value ?? pu.discount) || 0);
@@ -1583,7 +1583,10 @@ async function showPurchase(id, after) {
       if (np < 0) return toast('المدفوع مينفعش يبقى بالسالب', 'err');
       if (np > 0 && !nacc) return toast('اختار الحساب اللي اتدفع منه', 'err');
       const onlyNotes = !payCh && ($('#pent', m).value.trim() !== (pu.notes || '')) && linesSame && (Number($('#ped', m).value) || 0) === (+pu.discount || 0) && (Number($('#pesup', m)?.value) || pu.supplier_id) === pu.supplier_id;
-      const reason = $('#per', m).value.trim() || (onlyNotes ? 'تعديل الملحوظات' : onlyPaid ? 'تعديل المدفوع' : '');
+      const nd = $('#pedt', m).value, dCh = nd !== pu.purchase_date;
+      if (!nd || nd > today()) { $('#pedt', m).focus(); return toast('راجع تاريخ الفاتورة', 'err'); }
+      const onlyDate = dCh && !payCh && same && $('#pent', m).value.trim() === (pu.notes || '');
+      const reason = $('#per', m).value.trim() || (onlyDate ? 'تعديل التاريخ' : onlyNotes ? 'تعديل الملحوظات' : onlyPaid ? 'تعديل المدفوع' : '');
       if (!reason) { $('#per', m).focus(); return toast('اكتب سبب التعديل', 'err'); }
       if (L.some(l => !(l.qty > 0))) return toast('الكمية لازم تبقى أكبر من صفر', 'err');
       if (L.some(l => !l.id && !(l.cost > 0)) && !confirm('في صنف جديد سعر جملته صفر. تكمل برضه؟')) return;
@@ -1593,6 +1596,8 @@ async function showPurchase(id, after) {
       busy(e.currentTarget, async () => { const sid = Number($('#pesup', m)?.value) || pu.supplier_id;
         if (sid !== pu.supplier_id && !confirm(`هتنقل الفاتورة من «${byId(S.suppliers, pu.supplier_id)?.name || ''}» لـ «${byId(S.suppliers, sid)?.name || ''}»، وقيمتها هتتشال من رصيد الأول وتتحط على التاني. تمام؟`)) return;
         if (payCh && sid !== pu.supplier_id && paid > 0) return toast('غيّر المدفوع لوحده الأول، وبعدين غيّر المورد', 'err');
+        if (dCh) await q(sb.rpc('edit_purchase_date', { p_id: id, p_date: nd, p_reason: reason }));
+        if (onlyDate) { toast(`تاريخ الفاتورة بقى ${nd}`); close(); after?.(); return; }
         const r = await q(sb.rpc('edit_purchase', { p_id: id, p: { reason, discount: Number($('#ped', m).value) || 0, supplier_id: sid, notes: $('#pent', m).value.trim(), lines: L, ...(gone.length ? { remove: gone.map(x => x.id) } : {}), ...(payCh ? { paid: np, pay_account: nacc } : {}) } }));
         toast(`اتعدلت فاتورة الشراء: ${money(r.old_total)} ← ${money(r.new_total)}${r.added ? ` · اتضاف ${r.added} صنف` : ''}${r.removed ? ` · اتحذف ${r.removed} صنف` : ''}${r.supplier_changed ? ' · المورد بقى ' + r.supplier : ''}${r.paid_changed ? ` · المدفوع ${money(r.old_paid)} ← ${money(r.paid)}` : ''}`); close(); await loadRefs(); after?.(); }); };
   });
@@ -3494,7 +3499,7 @@ SCREENS.purchase = async (el) => {
       body.oninput({ target: $('.pp', tr) }); if (v.cost == null) { $('.pc', tr).value = ''; body.oninput({ target: $('.pc', tr) }); }
     }
     if (d.invoice_no) $('#sn').value = latin(d.invoice_no);
-    const day = isoDate(d.date); if (day && day <= today()) $('#sd').value = day;
+    const day = isoDate(d.date); const oldDay = day && day < addDays(today(), -15); if (day && day <= today() && !oldDay) $('#sd').value = day;
     if (Number(d.discount) > 0) $('#pdisc').value = Number(d.discount);
     $('#pdisc').oninput(); shots.add(files);
     // المورد
@@ -3509,12 +3514,14 @@ SCREENS.purchase = async (el) => {
     $('#pscanr').innerHTML = `<div class="alert ${okT && !cnt('no') && !cnt('chk') && sup && !dup ? 'alert-success' : 'alert-warn'} scan-sum"><b>اتقرت ${d.lines.length} صنف. راجعها قبل الحفظ</b>
       <div class="scan-n"></div>
       <div>${scanTotal == null ? '⚠ إجمالي الفاتورة مش مقري' : okT ? `✓ المجموع ${money(mine)} زي المكتوب في الفاتورة` : `⚠ مجموع السطور ${money(mine)} والمكتوب في الفاتورة <b>${money(scanTotal)}</b>`}${Number(d.extra) > 0 ? ` · فيها إضافة ${money(d.extra)}` : ''}</div>
+      ${oldDay ? `<div class="text-danger"><b>⚠ التاريخ اتقرا ${day} وده قديم، فسبنا اللي مكتوب فوق (${$('#sd').value}).</b> <button type="button" class="chip" id="useday">لا، ${day} صح</button></div>` : !day || day > today() ? '<div class="text-danger">⚠ تاريخ الفاتورة مش مقري، راجعه فوق</div>' : `<div class="muted">تاريخ الفاتورة: ${day}</div>`}
       ${dup ? `<div class="text-danger"><b>⚠ الفاتورة رقم ${esc(latin(d.invoice_no))} متسجلة قبل كده للمورد ده بتاريخ ${dup.purchase_date}</b></div>` : ''}
       ${sup ? '' : d.supplier_name ? `<div>⚠ المورد «<b>${esc(d.supplier_name)}</b>» مش مسجل. ${near ? `<button type="button" class="chip" data-sup="${near.id}">هو ${esc(near.name)}</button> ` : ''}<button type="button" class="chip" id="supnew">ضيفه مورد جديد</button> أو اختاره من فوق</div>` : '<div>⚠ اسم المورد مش مقري، اختاره من فوق</div>'}
       ${d.customer_name ? `<div class="muted">الفاتورة مكتوبة باسم: ${esc(d.customer_name)}</div>` : ''}</div>`;
     const setSup = v => { $('#su').value = v; $('#su').dispatchEvent(new Event('change', { bubbles: true })); };
     if (sup) setSup(sup.id);
     if ($('[data-sup]', $('#pscanr'))) $('[data-sup]', $('#pscanr')).onclick = e => { setSup(near.id); e.target.closest('div').remove(); };
+    if ($('#useday')) $('#useday').onclick = e => { $('#sd').value = day; e.target.closest('div').remove(); saveDraft(); };
     if ($('#supnew')) $('#supnew').onclick = async e => { const box = e.target.closest('div'), nm = d.supplier_name.trim();
       if (!(await ask('مورد جديد', `تضيف «${esc(nm)}»${d.supplier_phone ? ` (${esc(latin(d.supplier_phone))})` : ''} كمورد جديد؟`, { ok: 'ضيفه' }))) return;
       const s = (await q(sb.from('suppliers').insert({ name: nm, phone: latin(d.supplier_phone) || null }).select('*')))[0]; S.suppliers.push(s);
@@ -3555,16 +3562,18 @@ SCREENS.purchase = async (el) => {
     if (bad) return toast(bad.p ? `راجع الكمية والسعر في سطر ${bad.p.name}` : `الصنف «${$('.pp', bad.r).value}» مش موجود، ضيفه من البيانات الأساسية`, 'err');
     const expd = rs.filter(x => x.expiry && x.expiry + '-28' < today());
     if (expd.length && !(await ask('صلاحية منتهية', `في ${expd.length} صنف صلاحيته منتهية. تكمل برضه؟`, { ok: 'كمل', danger: true }))) return;
+    const sd = $('#sd').value; if (!sd || sd > today()) return toast('راجع تاريخ الفاتورة', 'err');
+    if (sd < addDays(today(), -30) && !(await ask('تاريخ قديم', `تاريخ الفاتورة <b>${sd}</b>، من أكتر من شهر. متأكد؟`, { ok: 'أيوه، صح' }))) return;
     const chk = rs.filter(x => x.r._scan?.st === 'chk'), net = rs.reduce((a, x) => a + x.qty * x.cost, 0) - (Number($('#pdisc').value) || 0);
     const off = scanTotal != null && rs.some(x => x.r._scan) && Math.abs(net - scanTotal) > 1;
     if ((chk.length || off) && !(await ask('راجع قبل الحفظ', `${chk.length ? `${chk.length} صنف لسه أصفر ومحتاج تأكيد: ${chk.map(x => esc(x.p.name)).join('، ')}<br>` : ''}${off ? `الصافي ${money(net)} والمكتوب في صورة الفاتورة ${money(scanTotal)}<br>` : ''}تحفظ كده؟`, { ok: 'احفظ' }))) return;
     await busy(bt, async () => {
       // شراء من عميل: بيتربط بمورد بنفس الاسم (أو يتعمل)، والشراء ينزل من اللي عليه
       const sv = $('#su').value, suId = sv.startsWith('c') ? (await asSupplier(byId(S.customers, +sv.slice(1)))).id : +sv;
-      const id = await q(sb.rpc('post_purchase', { p: { supplier_id: suId, supplier_invoice_no: $('#sn').value, purchase_date: $('#sd').value, notes: $('#pnotes').value.trim() || null, discount: Number($('#pdisc').value) || 0, paid: Number($('#ppd').value) || 0, pay_account: +$('#ppm').value || null,
+      const id = await q(sb.rpc('post_purchase', { p: { supplier_id: suId, supplier_invoice_no: $('#sn').value, purchase_date: sd, notes: $('#pnotes').value.trim() || null, discount: Number($('#pdisc').value) || 0, paid: Number($('#ppd').value) || 0, pay_account: +$('#ppm').value || null,
         lines: rs.map(x => ({ product_id: x.p.id, qty: x.qty, cost: x.cost, expiry: x.expiry, batch: x.batch })) } }));
       scanLearn(rs);
-      toast(`اتحفظت فاتورة الشراء #${id}`); localStorage.removeItem(PK); purShots.files = []; S.dirty = false; await uploadAttachments('purchase', id, shots.files); await loadRefs(); SCREENS.purchase(el);
+      toast(`اتحفظت فاتورة الشراء #${id} بتاريخ ${sd}`); localStorage.removeItem(PK); purShots.files = []; S.dirty = false; await uploadAttachments('purchase', id, shots.files); await loadRefs(); SCREENS.purchase(el);
     });
   };
 };
