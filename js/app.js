@@ -1,6 +1,7 @@
 // برنامج الحسابات والمخزن - الشركة البيطرية
 // مكتبة Supabase محفوظة جوه البرنامج نفسه (ملف واحد) بدل 9 ملفات من CDN ورا بعض: أسرع بكتير في أول فتح
 import { makeBigFetch } from './bigfetch.js?v=202612260110';
+import { words, latin, makeMatcher, pickMatch, readLine, isoDate, isoMonth } from './scan.js?v=202612290420';
 const { createClient } = window.supabase;
 
 const C = window.VET_CONFIG;
@@ -3403,6 +3404,7 @@ SCREENS.purchase = async (el) => {
     <div class="page-section"><div class="row">
     <div class="form-group" style="flex:2"><label class="req">المورد</label><select id="su" data-search><option value="">— اختار المورد —</option><optgroup label="مورد">${S.suppliers.filter(s => s.active).map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join('')}</optgroup><optgroup label="عميل · الشراء ينزل من حسابه">${S.customers.filter(c => c.active && !c.supplier_id).map(c => `<option value="c${c.id}">${esc(c.name)}</option>`).join('')}</optgroup></select></div>
     <div class="form-group"><label>رقم فاتورة المورد</label><input id="sn"></div><div class="form-group"><label>التاريخ</label><input type="date" id="sd" value="${today()}"></div></div>
+    <div class="scan-box" id="pscan" tabindex="0"><label class="btn btn-primary">📷 اقرا من صورة<input type="file" accept="image/*" multiple hidden></label><span class="muted">صوّر الفاتورة أو اختار صورتها، أو اسحبها هنا من الواتساب. الأصناف تتملي وإنت تراجع. <small>(الصورة بتتبعت لجوجل عشان تتقري)</small></span></div><div id="pscanr"></div>
     <div id="pdraft"></div><div class="muted" style="margin:4px 0 6px;font-size:12px">اكتب جزء من اسم الصنف واختار بـ Enter. Enter بيمشي للخانة اللي بعدها، والأسهم بتتحرك بين الخانات زي الإكسل، وآخر سطر بيزوّد سطر جديد لوحده.</div>
     ${table('<th>م</th><th>الصنف</th><th>الكمية</th><th>سعر الجملة</th><th>الصلاحية <small>(اختياري)</small></th><th>التشغيلة</th><th class="n">الإجمالي</th>', '', { max: false })}
     <button class="btn btn-ghost btn-sm" id="padd" style="margin-top:8px">${ico('plus')} سطر</button>
@@ -3422,8 +3424,8 @@ SCREENS.purchase = async (el) => {
     $('#plst').innerHTML = ps.length ? table('<th>التاريخ</th><th>المورد</th><th>رقم فاتورة المورد</th><th class="n">الصافي</th><th>ملحوظات</th><th>سجّلها</th>', ps.map(p => `<tr class="click" data-pid="${p.id}"><td class="num">${p.purchase_date}</td><td>${esc(byId(S.suppliers, p.supplier_id)?.name || '')}</td><td class="num">${esc(p.supplier_invoice_no || '#' + p.id)}</td><td class="n">${money(pSign(p) * ls.filter(l => l.purchase_id === p.id).reduce((a, l) => a + l.qty * l.cost, 0) - Number(p.discount || 0))}${p.is_return ? ' ' + badge('cancelled', 'مرتجع') : ''}</td><td class="muted" style="max-width:220px;white-space:normal">${esc(p.notes || '')}${ac.get('purchase:' + p.id) ? ' ' + attBtn('purchase', p.id, ac.get('purchase:' + p.id)) : ''}</td><td>${esc(uname(p.created_by))}</td></tr>`).join(''), { max: false }) : empty('مفيش فواتير شراء في الفترة دي'); };
   ['#plsu', '#pl1', '#pl2'].forEach(x => $(x).onchange = plist); plist();
   $('#plst').onclick = e => { const r = e.target.closest('[data-pid]'); if (r) showPurchase(+r.dataset.pid, plist); };
-  const body = $('tbody', el);
-  const add = () => { body.insertAdjacentHTML('beforeend', `<tr><td class="idx"></td><td><input class="pp" autocomplete="off" placeholder="اكتب جزء من الاسم"><small class="pl muted"></small></td><td style="width:100px"><input type="number" min="0" class="pq"></td>
+  const body = $('tbody', el); body.closest('table').classList.add('pur-tbl');
+  const add = () => { body.insertAdjacentHTML('beforeend', `<tr><td class="idx"></td><td><input class="pp" autocomplete="off" placeholder="اكتب جزء من الاسم"><small class="pl muted"></small><div class="ps"></div></td><td style="width:100px"><input type="number" min="0" class="pq"></td>
     <td style="width:120px"><input type="number" min="0" class="pc"></td><td style="width:170px"><input type="month" class="pe"><small class="pw"></small></td><td style="width:110px"><input class="pb"></td><td class="n pv"></td></tr>`); num(); };
   const num = () => $$('tr', body).forEach((r, i) => $('.idx', r).textContent = i + 1);
   const PK = 'purDraft_' + S.me.id;
@@ -3451,6 +3453,7 @@ SCREENS.purchase = async (el) => {
   const rows = () => $$('tr', body).map(r => ({ r, p: S.products.find(x => x.name.trim() === $('.pp', r).value.trim()), qty: Number($('.pq', r).value), cost: Number($('.pc', r).value), expiry: $('.pe', r).value, batch: $('.pb', r).value }));
   body.oninput = e => {
     const tr = e.target.closest('tr');
+    if (tr._scan && e.target.classList.contains('pp')) scanMark(tr);
     if (e.target.classList.contains('pp')) { const p = S.products.find(x => x.name.trim() === e.target.value.trim()); if (p && !$('.pc', tr).value) $('.pc', tr).value = p.wholesale_price;
       $('.pl', tr).textContent = p ? `آخر سعر جملة ${money(p.wholesale_price)}` : ''; }
     if (e.target.classList.contains('pe') || e.target.classList.contains('pp')) {
@@ -3465,6 +3468,84 @@ SCREENS.purchase = async (el) => {
     $('#prem').textContent = money(t - (Number($('#pdisc').value) || 0) - (Number($('#ppd').value) || 0));
   };
   $('#pdisc').oninput = $('#ppd').oninput = () => body.oninput({ target: $('.pp', body) });
+  // ---- قراية الفاتورة من صورة: بتملا الشاشة بس، والحفظ بإيد المستخدم ----
+  let scanTotal = null;
+  const AK = 'scanAlias', alias = () => { try { return JSON.parse(localStorage[AK] || '{}'); } catch { return {}; } }, aKey = t => words(t).join(' ');
+  // الاسم اللي اتصلّح بالإيد بيتحفظ على الجهاز، فالمرة الجاية بيتعرف لوحده
+  const scanLearn = rs => { const a = alias(); rs.forEach(x => { if (x.r._scan) { const k = aKey(x.r._scan.name); delete a[k]; a[k] = x.p.id; } }); try { localStorage[AK] = JSON.stringify(Object.fromEntries(Object.entries(a).slice(-1500))); } catch {} };
+  const cnt = st => $$('tr', body).filter(r => r._scan?.st === st).length;
+  const scanCount = () => { const b = $('#pscanr .scan-n'); if (b) b.innerHTML = `<span class="scan-ok">${cnt('ok')} مظبوط</span>${cnt('chk') ? `<span class="scan-chk">${cnt('chk')} راجعه</span>` : ''}${cnt('no') ? `<span class="scan-no">${cnt('no')} مش لاقيه</span>` : ''}`; };
+  const scanMark = tr => { const s = tr._scan, p = S.products.find(x => x.active && x.name.trim() === $('.pp', tr).value.trim());
+    if (p?.id !== s.pid) { s.st = p ? 'ok' : 'no'; s.pid = p?.id; if (p) s.alt = []; }
+    tr.classList.remove('scan-ok', 'scan-chk', 'scan-no'); tr.classList.add('scan-' + s.st);
+    $('.ps', tr).innerHTML = `<small>في الصورة: <b>${esc(s.name)}</b></small>${s.st === 'chk' ? ' <button type="button" class="chip" data-ok>✓ صح</button>' : ''}${s.st !== 'ok' && s.alt.length ? `<div class="scan-alt"><small>${s.st === 'no' ? 'تقصد' : 'ولا'}:</small> ${s.alt.map(x => `<button type="button" class="chip" data-alt="${x.id}">${esc(x.name)}</button>`).join('')}</div>` : ''}${s.st === 'no' ? '<small class="text-danger">مش لاقي الصنف ده، اختاره بإيدك</small>' : ''}${s.notes.map(n => `<small class="text-danger">⚠ ${esc(n)}</small>`).join('')}`; scanCount(); };
+  body.addEventListener('click', e => { const tr = e.target.closest('tr'), a = e.target.closest('[data-alt]'); if (!tr?._scan) return;
+    if (e.target.closest('[data-ok]')) { tr._scan.st = 'ok'; scanMark(tr); }
+    else if (a) { $('.pp', tr).value = S.products.find(p => p.id === +a.dataset.alt).name; body.oninput({ target: $('.pp', tr) }); saveDraft(); } });
+  const scanFill = async (d, files) => {
+    const M = makeMatcher(S.products.filter(p => p.active)), al = alias();
+    const blank = () => $$('tr', body).find(r => !['.pp', '.pq', '.pc', '.pe', '.pb'].some(c => $(c, r).value));
+    for (const l of d.lines) {
+      let tr = blank(); if (!tr) { addR(); tr = body.lastElementChild; }
+      const v = readLine(l), known = S.products.find(p => p.active && p.id === al[aKey(l.name)]), m = known ? { st: 'ok', p: known, alt: [] } : pickMatch(M(l.name, v.cost));
+      tr._scan = { name: l.name, st: m.st === 'ok' && v.notes.length ? 'chk' : m.st, pid: m.p?.id, alt: m.alt, notes: v.notes };
+      $('.pp', tr).value = m.p?.name || l.name; $('.pq', tr).value = v.qty ?? ''; $('.pc', tr).value = v.cost ?? ''; $('.pe', tr).value = isoMonth(l.expiry); $('.pb', tr).value = latin(l.batch || '');
+      // سعر مش مقري: يفضل فاضي عشان يتكتب، مش سعر الجملة القديم
+      body.oninput({ target: $('.pp', tr) }); if (v.cost == null) { $('.pc', tr).value = ''; body.oninput({ target: $('.pc', tr) }); }
+    }
+    if (d.invoice_no) $('#sn').value = latin(d.invoice_no);
+    const day = isoDate(d.date); if (day && day <= today()) $('#sd').value = day;
+    if (Number(d.discount) > 0) $('#pdisc').value = Number(d.discount);
+    $('#pdisc').oninput(); shots.add(files);
+    // المورد
+    const su = S.suppliers.filter(s => s.active), k = normAr(d.supplier_name), ph = latin(d.supplier_phone).replace(/\D/g, '').slice(-10);
+    let sup = k && su.find(s => normAr(s.name) === k) || ph.length === 10 && su.find(s => (s.phone || '').replace(/\D/g, '').endsWith(ph));
+    const guess = sup ? null : k && makeMatcher(su.map(s => ({ ...s, wholesale_price: 0 })))(d.supplier_name)[0];
+    const near = guess?.s >= .6 ? guess.p : null;
+    if (sup) $('#su').value = sup.id;
+    scanTotal = Number(d.total) > 0 ? Number(d.total) : null;
+    const mine = d.lines.reduce((a, l) => { const v = readLine(l); return a + (v.qty || 0) * (v.cost || 0); }, 0) - (Number(d.discount) || 0), okT = scanTotal != null && Math.abs(mine - scanTotal) <= 1;
+    const dup = d.invoice_no && (sup ? (await qSoft(sb.from('purchases').select('id,purchase_date').eq('status', 'posted').eq('supplier_id', sup.id).eq('supplier_invoice_no', latin(d.invoice_no)).limit(1)))?.[0] : null);
+    $('#pscanr').innerHTML = `<div class="alert ${okT && !cnt('no') && !cnt('chk') && sup && !dup ? 'alert-success' : 'alert-warn'} scan-sum"><b>اتقرت ${d.lines.length} صنف. راجعها قبل الحفظ</b>
+      <div class="scan-n"></div>
+      <div>${scanTotal == null ? '⚠ إجمالي الفاتورة مش مقري' : okT ? `✓ المجموع ${money(mine)} زي المكتوب في الفاتورة` : `⚠ مجموع السطور ${money(mine)} والمكتوب في الفاتورة <b>${money(scanTotal)}</b>`}${Number(d.extra) > 0 ? ` · فيها إضافة ${money(d.extra)}` : ''}</div>
+      ${dup ? `<div class="text-danger"><b>⚠ الفاتورة رقم ${esc(latin(d.invoice_no))} متسجلة قبل كده للمورد ده بتاريخ ${dup.purchase_date}</b></div>` : ''}
+      ${sup ? '' : d.supplier_name ? `<div>⚠ المورد «<b>${esc(d.supplier_name)}</b>» مش مسجل. ${near ? `<button type="button" class="chip" data-sup="${near.id}">هو ${esc(near.name)}</button> ` : ''}<button type="button" class="chip" id="supnew">ضيفه مورد جديد</button> أو اختاره من فوق</div>` : '<div>⚠ اسم المورد مش مقري، اختاره من فوق</div>'}
+      ${d.customer_name ? `<div class="muted">الفاتورة مكتوبة باسم: ${esc(d.customer_name)}</div>` : ''}</div>`;
+    const setSup = v => { $('#su').value = v; $('#su').dispatchEvent(new Event('change', { bubbles: true })); };
+    if (sup) setSup(sup.id);
+    if ($('[data-sup]', $('#pscanr'))) $('[data-sup]', $('#pscanr')).onclick = e => { setSup(near.id); e.target.closest('div').remove(); };
+    if ($('#supnew')) $('#supnew').onclick = async e => { const box = e.target.closest('div'), nm = d.supplier_name.trim();
+      if (!(await ask('مورد جديد', `تضيف «${esc(nm)}»${d.supplier_phone ? ` (${esc(latin(d.supplier_phone))})` : ''} كمورد جديد؟`, { ok: 'ضيفه' }))) return;
+      const s = (await q(sb.from('suppliers').insert({ name: nm, phone: latin(d.supplier_phone) || null }).select('*')))[0]; S.suppliers.push(s);
+      $('#su optgroup').insertAdjacentHTML('beforeend', `<option value="${s.id}">${esc(s.name)}</option>`); setSup(s.id); box.remove(); toast('اتضاف المورد'); };
+    $$('tr', body).forEach(r => { if (r._scan) scanMark(r); }); saveDraft();
+  };
+  let scanning = false;
+  const scan = async list => {
+    const files = [...list].filter(f => /^image\//.test(f.type)); if (!files.length) return toast('اختار صورة', 'warn');
+    if (scanning) return; if (files.length > 4) return toast('أقصى حاجة 4 صور لنفس الفاتورة', 'warn');
+    if (!navigator.onLine) return toast('القراية محتاجة نت. اكتبها بإيدك أو استنى النت', 'warn');
+    if ($('#pdr1')) return toast('فيه فاتورة مكتوبة ومتحفظتش: كمّلها أو امسحها الأول', 'warn');
+    if (rows().some(x => $('.pp', x.r).value.trim()) && !(await ask('الجدول فيه أصناف', 'أصناف الصورة هتتضاف تحت الموجود. تكمل؟', { ok: 'كمل' }))) return;
+    scanning = true; $('#pscan').classList.add('busy'); $('#pscanr').innerHTML = '<div class="loading">بقرا الفاتورة... ممكن تاخد لحد نص دقيقة</div>';
+    try {
+      const images = []; for (const f of files) { const u = await new Promise(async (ok, no) => { try { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(await shrinkImage(f, 2200, .85)); } catch (e) { no(e); } }); images.push(u.split(',')[1]); }
+      const { data, error } = await sb.functions.invoke('read-invoice', { body: { images } });
+      if (!body.isConnected) return;
+      let msg = data?.error; if (error) { try { msg = (await error.context.json()).error; } catch {} msg ||= 'مقدرتش أوصل لخدمة القراية. جرّب تاني'; }
+      const d = data?.data; if (d) d.lines = (d.lines || []).filter(l => l?.name?.trim());
+      if (!msg && (!d.is_invoice || !d.lines.length)) msg = 'الصورة دي مش باينة إنها فاتورة. صوّرها تاني من فوق وبإضاءة كويسة';
+      if (msg) { $('#pscanr').innerHTML = `<div class="alert alert-danger">${esc(msg)}</div>`; return; }
+      await scanFill(d, files);
+    } catch (e) { if (body.isConnected) $('#pscanr').innerHTML = `<div class="alert alert-danger">${esc(e.message || 'حصلت مشكلة في قراية الصورة')}</div>`; }
+    finally { scanning = false; $('#pscan')?.classList.remove('busy'); }
+  };
+  const sbx = $('#pscan');
+  $('input', sbx).onchange = e => { const f = [...e.target.files]; e.target.value = ''; if (f.length) scan(f); };
+  sbx.ondragover = e => { e.preventDefault(); sbx.classList.add('on'); }; sbx.ondragleave = () => sbx.classList.remove('on');
+  sbx.ondrop = e => { e.preventDefault(); sbx.classList.remove('on'); scan(e.dataTransfer.files); };
+  sbx.addEventListener('paste', e => { const f = [...(e.clipboardData?.items || [])].filter(x => x.kind === 'file').map(x => x.getAsFile()).filter(Boolean); if (f.length) { e.preventDefault(); scan(f); } });
   $('#psave').onclick = async e => {
     if (!$('#su').value) return toast('اختار المورد', 'err');
     const rs = rows().filter(x => $('.pp', x.r).value.trim());
@@ -3473,11 +3554,15 @@ SCREENS.purchase = async (el) => {
     if (bad) return toast(bad.p ? `راجع الكمية والسعر في سطر ${bad.p.name}` : `الصنف «${$('.pp', bad.r).value}» مش موجود، ضيفه من البيانات الأساسية`, 'err');
     const expd = rs.filter(x => x.expiry && x.expiry + '-28' < today());
     if (expd.length && !(await ask('صلاحية منتهية', `في ${expd.length} صنف صلاحيته منتهية. تكمل برضه؟`, { ok: 'كمل', danger: true }))) return;
+    const chk = rs.filter(x => x.r._scan?.st === 'chk'), net = rs.reduce((a, x) => a + x.qty * x.cost, 0) - (Number($('#pdisc').value) || 0);
+    const off = scanTotal != null && rs.some(x => x.r._scan) && Math.abs(net - scanTotal) > 1;
+    if ((chk.length || off) && !(await ask('راجع قبل الحفظ', `${chk.length ? `${chk.length} صنف لسه أصفر ومحتاج تأكيد: ${chk.map(x => esc(x.p.name)).join('، ')}<br>` : ''}${off ? `الصافي ${money(net)} والمكتوب في صورة الفاتورة ${money(scanTotal)}<br>` : ''}تحفظ كده؟`, { ok: 'احفظ' }))) return;
     await busy(e.currentTarget, async () => {
       // شراء من عميل: بيتربط بمورد بنفس الاسم (أو يتعمل)، والشراء ينزل من اللي عليه
       const sv = $('#su').value, suId = sv.startsWith('c') ? (await asSupplier(byId(S.customers, +sv.slice(1)))).id : +sv;
       const id = await q(sb.rpc('post_purchase', { p: { supplier_id: suId, supplier_invoice_no: $('#sn').value, purchase_date: $('#sd').value, notes: $('#pnotes').value.trim() || null, discount: Number($('#pdisc').value) || 0, paid: Number($('#ppd').value) || 0, pay_account: +$('#ppm').value || null,
         lines: rs.map(x => ({ product_id: x.p.id, qty: x.qty, cost: x.cost, expiry: x.expiry, batch: x.batch })) } }));
+      scanLearn(rs);
       toast(`اتحفظت فاتورة الشراء #${id}`); localStorage.removeItem(PK); purShots.files = []; S.dirty = false; await uploadAttachments('purchase', id, shots.files); await loadRefs(); SCREENS.purchase(el);
     });
   };
