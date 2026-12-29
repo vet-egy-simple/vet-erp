@@ -875,7 +875,8 @@ const qtyIn = (lines, pid) => lines.reduce((a, l) => a + (l.product_id === pid ?
 const dupBtn = i => `<button type="button" class="btn btn-ghost btn-sm dup-l" data-dup="${i}" title="ضيف نفس الصنف في سطر تاني بسعر مختلف">+ سعر تاني</button>`;
 const custLabel = c => c.name + (c.phone ? ' | ' + c.phone : '');
 const customerOptions = () => S.customers.filter(c => c.active && !c.person_id).map(c => `<option value="${esc(custLabel(c))}">`).join('');
-const findCustomer = v => { v = (v || '').trim(); const C = S.customers.filter(c => !c.person_id); return C.find(c => custLabel(c) === v) || C.find(c => c.name === v) || C.find(c => c.phone && c.phone === v); };
+// خانة فاضية = مفيش عميل (كان فيه عميل متوقف اسمه فاضي، فالخانة الفاضية كانت بتتحسب عليه وسجل الفواتير يطلع فاضي)
+const findCustomer = v => { v = (v || '').trim(); if (!v) return undefined; const C = S.customers.filter(c => !c.person_id); return C.find(c => custLabel(c) === v) || C.find(c => c.name === v) || C.find(c => c.phone && c.phone === v); };
 // البيع لمورد والشراء من عميل (19/12): نفس الشخص بيتربط عميل ↔ مورد (customers.supplier_id، من 007)،
 // والأرصدة وكشف الحساب بيحسبوه بالصافي، فالبيع له بينزل من اللي علينا له، والشراء منه بينزل من اللي عليه.
 // لو مالوش وش تاني بيتعمل تلقائي بنفس الاسم والتليفون (أو بيتربط بنفس الاسم لو موجود ومش مربوط).
@@ -4186,7 +4187,8 @@ SCREENS.master = async (el, arg) => {
   el.addEventListener('change', e => { const tr = e.target.closest('tr[data-id]'); if (tr) { const b = $('[data-save]', tr); if (b) b.hidden = false; } });
   el.onclick = async e => {
     if (e.target.closest('[data-add]')) { const o = val($('#newr')); if (!o.name) return toast('اكتب الاسم', 'err'); await busy(e.target.closest('button'), async () => { await q(sb.from(tab).insert(o)); toast('اتضاف'); }); }
-    else if (e.target.closest('[data-save]')) { const tr = e.target.closest('tr'); await busy(e.target.closest('button'), async () => { await q(sb.from(tab).update(val(tr)).eq('id', +tr.dataset.id)); toast('اتحفظ'); }); }
+    else if (e.target.closest('[data-save]')) { const tr = e.target.closest('tr'), nv = val(tr); if ('name' in nv && !String(nv.name || '').trim()) return toast('الاسم مينفعش يبقى فاضي. لو عاوز توقفه، سيب الاسم زي ما هو ووقّفه', 'err');
+      await busy(e.target.closest('button'), async () => { await q(sb.from(tab).update(val(tr)).eq('id', +tr.dataset.id)); toast('اتحفظ'); }); }
     else return;
     await loadRefs(); SCREENS.master(el, tab);
   };
