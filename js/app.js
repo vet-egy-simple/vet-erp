@@ -4422,7 +4422,8 @@ const IO = {
     ['name', 'اسم الصنف', 'req', 'لازم يكون مش متكرر'], ['company', 'الشركة', 'text'], ['kind', 'النوع', ['دواء', 'مستلزمات', 'طيور', 'أخرى'], 'دواء أو مستلزمات أو طيور أو أخرى (فاضي = دواء)'],
     ['unit', 'الوحدة', 'text', 'عبوة، كرتونة، لتر... (فاضي = عبوة)'], ['sale_price', 'سعر البيع', 'num'], ['retail_price', 'سعر القطاعي', 'num'], ['wholesale_price', 'سعر الجملة', 'num'],
     ['min_qty', 'حد الطلب', 'num', 'لما المخزون يوصله يظهر في النواقص'], ['pub_show', 'في ليستة البيع', 'bool', 'نعم أو لا'], ['pub_main', 'قسم الليستة', 'text'], ['pub_sub', 'القسم الفرعي', 'text'],
-    ['pub_desc', 'وصف في الليستة', 'text'], ['_open', 'كمية الجرد الافتتاحي', 'num', 'اختياري: الكمية اللي في المخزن دلوقتي (بتتسجل جرد افتتاحي)']],
+    ['pub_desc', 'وصف في الليستة', 'text'], ['_open', 'كمية الجرد الافتتاحي', 'num', 'اختياري: الكمية اللي في المخزن دلوقتي (بتتسجل جرد افتتاحي)'],
+    ['_stk', 'الرصيد دلوقتي', 'ro'], ['_val', 'قيمة الرصيد بالجملة', 'ro']],
     ex: [['أموكسيسيلين 20% 100 جم', 'فاركو', 'دواء', 'عبوة', 120, 130, 95, 10, 'نعم', 'أدوية بيطرية', 'مضادات حيوية', '', 50], ['سرنجة 5 مل', '', 'مستلزمات', 'كرتونة', 300, '', 250, 2, 'لا', '', '', '', '']] },
   people: { t: 'السواقين والمناديب والموظفين', table: 'people', uniq: 'person', cols: [
     ['kind', 'النوع', Object.keys(KIND_AR).map(k => KIND_AR[k]), 'سواق أو مندوب أو محاسب أو موظف أو شريك أو أخرى'], ['name', 'الاسم', 'req'], ['phone', 'الموبايل', 'phone'],
@@ -4452,15 +4453,18 @@ async function ioTemplate(k) {
 }
 async function ioExport(k) {
   await loadXLSX(); const M = IO[k];
-  const [rows, bal, op] = await Promise.all([q(sb.from(M.table).select('*').order('id')),
+  const [rows, bal, st] = await Promise.all([q(sb.from(M.table).select('*').order('id')),
     k === 'customers' ? qSoft(sb.from('v_customer_balance').select('customer_id,balance')) : k === 'suppliers' ? qSoft(sb.from('v_supplier_balance').select('supplier_id,balance')) : null,
-    k === 'products' ? qSoft(sb.from('v_opening_stock').select('*')) : null]);
-  const bm = new Map((bal || []).map(b => [b.customer_id ?? b.supplier_id, Number(b.balance)])), om = new Map((op || []).map(o => [o.product_id, Number(o.qty)]));
+    k === 'products' ? q(sb.from('v_stock').select('product_id,on_hand')) : null]);
+  const sm = new Map(); (st || []).forEach(x => sm.set(x.product_id, (sm.get(x.product_id) || 0) + Number(x.on_hand)));
+  const bm = new Map((bal || []).map(b => [b.customer_id ?? b.supplier_id, Number(b.balance)]));
   const cell = (c, r) => { const v = r[c[0]];
-    if (c[0] === '_bal') return bm.get(r.id) ?? ''; if (c[0] === '_open') return om.get(r.id) ?? '';
+    if (c[0] === '_bal') return bm.get(r.id) ?? '';
+    if (['_stk', '_val'].includes(c[0]) && !sm.has(r.id)) return ''; if (c[0] === '_stk') return sm.get(r.id); if (c[0] === '_val') return Math.round(sm.get(r.id) * Number(r.wholesale_price || 0) * 100) / 100;
     if (c[2] === 'bool') return v ? 'نعم' : 'لا'; if (c[2] === 'rep') return v ? pname(v) : ''; if (c[0] === 'kind' && k === 'people') return KIND_AR[v] || v;
     if (c[2] === 'num') return v == null ? '' : Number(v); return v ?? ''; };
-  const cols = [...M.cols, ['active', 'شغال', 'bool']], wb = ioBook();
+  // الجرد الافتتاحي مبينزلش في التصدير: رقم قديم، والرصيد الحقيقي في «الرصيد دلوقتي»
+  const cols = [...M.cols.filter(c => c[0] !== '_open'), ['active', 'شغال', 'bool']], wb = ioBook();
   window.XLSX.utils.book_append_sheet(wb, ioSheet([cols.map(c => c[1]), ...rows.map(r => cols.map(c => cell(c, r)))], ioWidths({ cols })), 'البيانات');
   ioFile(wb, `${M.t} ${today()}.xlsx`); toast(`اتصدّر ${rows.length} سطر`);
 }
