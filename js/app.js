@@ -3652,29 +3652,38 @@ function parseCSV(t) {
   if (f !== '' || r.length) { r.push(f); rows.push(r); }
   return rows;
 }
-// ---------- أسعار قائمة قبلي (045): نفس الشيت اللي بيقرا منه موقع aman-qebli ----------
-const QEBLI_CSV = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vSv60h1mqen2NJ-gwK3WSbyxgig6FSa98q4glNSgTk2-I1rzmQmKjdNGnhzlptcVw/pub?gid=1583129066&single=true&output=csv';
+// ---------- سعر قبلي من برنامج أمان نفسه (2/1/2027، كان من شيت جوجل) ----------
+// بيقرا ليستة البيع العامة لبرنامج أمان (الاسم وسعر البيع بس)، وعنوان قاعدته بييجي من ملف إعداداته العام
+const AMAN_CFG = 'https://abdelftahmagdy174185-design.github.io/aman-erp/js/config.js';
+// أصناف اسمها عند أمان مختلف (اتراجعت مع عبدالفتاح 2/1/2027): رقم الصنف عندنا ← اسمه عندهم
+const AMAN_NAMES = {7: 'امينوماكس', 34: 'اكوا بليكس 100 سم', 35: 'اينروكس 100 مل', 51: 'اينروكس 100مل', 60: 'سوبر اوليجو', 61: 'كولي تريكس', 65: 'ا د 3 ه ماكس 120 مل', 66: 'ماكس مينرال 120 مل', 67: 'أي ماكس 120 مل', 68: 'الترا جروث 120 مل', 69: 'فيتا ماكس 120 مل', 70: 'هيت فري 120 مل', 71: 'ماكسونار 120 مل', 72: 'ال ك بيور', 73: 'مينيرا ماكس 120 مل', 74: 'جارلي منت 120 مل', 75: 'ماكس فينت 120 مل', 76: 'ماكس زول 120 مل', 77: 'ماكس كوكسي فيت', 78: 'ريسيتوفي 120 مل', 79: 'إي ماكس 1 لتر', 80: 'إكسترا سيل 1ك', 81: 'كونفيرت 1ك', 86: 'دايري لاكت 5ك', 87: 'امبرول 20%', 90: 'بايوفنت 1لتر', 106: 'دراي فود قطط ك OMNI GUARD', 109: 'دراي فود كلاب 1 ك', 110: 'دراي فود بايتس 1 ك', 111: 'دراي فود كلاب 10ك', 112: 'دراي فود 10 ك قطط', 114: 'كريمي هايبنس مكافات قطط', 117: 'رمل اوزي 5 لتر', 119: 'رمل اوزي بريميم', 129: 'خناقة جنزير ثقيل طول متر ونصف', 132: 'طوق بوليس مستورد عرض', 137: 'كمامه جلد مستورد', 140: 'اكاله قطط 2 عين', 148: 'لعبه ادوار مميز', 150: 'لعبه قطه ستاره', 151: 'كات نيب', 152: 'ريشه ضاغط بمكيس', 164: 'بورو-بيت قطط علبة 5 امبول', 168: 'مسدس بيل جن', 169: 'ورم اكس قطط 12 قرص', 170: 'ورم اكس كلاب 12 قرص', 171: 'بخاخ اومنى جارد 125 مل', 172: 'بخاخ اومنى جارد 30 مل', 242: 'ماستا كير', 334: 'الهندسيه علافه فراشه 4 ك لوك', 350: 'قفص الوادي بيور 100 كتكوت', 351: 'طبق تحضين عاده', 352: 'طبق تحضين بيور', 355: 'بزازه رضاعة تركى 1 لتر', 396: 'درج سبله 60*60 متين', 404: 'لفة سلك تحضين ضيق 1*20م س', 405: 'لفة سلك تسمين واسع 1*30م س', 439: 'ميزان 40 ك البركة ضد الكسر', 440: 'ميزان 60 ك', 441: 'ميزان 100 ك يفتح ل 200', 442: 'ميزان 400 ك', 458: 'سلاح مشرط', 467: 'ماسك شريان 20 سم', 604: 'علافه فراشه 8 ك ابيض بيور', 669: 'سقايه لتر مخروطي بيور', 670: 'علافه بلاستيك 1 متر'};
+async function amanPrices() {
+  const c = await fetch(AMAN_CFG, { cache: 'no-store' }); if (!c.ok) throw new Error(c.status); const t = await c.text();
+  const g = k => (t.match(new RegExp(k + "\\s*:\\s*['\"]([^'\"]+)")) || [])[1], u = g('SUPABASE_URL'), a = g('SUPABASE_ANON_KEY');
+  if (!u || !a) throw new Error('إعدادات برنامج أمان مش مقروءة');
+  const r = await fetch(u + '/rest/v1/rpc/public_price_list', { method: 'POST', headers: { apikey: a, Authorization: 'Bearer ' + a, 'content-type': 'application/json' }, body: '{}', cache: 'no-store' });
+  if (!r.ok) throw new Error(r.status); return r.json();
+}
 async function syncQebli(after) {
-  let txt;
-  try { const res = await fetch(QEBLI_CSV + '&_=' + Date.now(), { cache: 'no-store' }); if (!res.ok) throw new Error(res.status); txt = await res.text(); }
-  catch (e) { return toast('مقدرتش أقرا شيت قائمة قبلي: ' + e.message, 'err'); }
-  const num = v => { const s = String(v || '').replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)).replace(/[٬,\s]/g, '').replace('٫', '.'); return /^\d+(\.\d+)?$/.test(s) ? Number(s) : null; };
-  const idx = new Map(), list = [];
-  parseCSV(txt).slice(1).forEach(r => { const name = (r[2] || '').trim(), pr = num(r[4]); if (!r[0]?.trim() || !name || !(pr > 0)) return;
-    const it = { name, desc: (r[3] || '').trim(), price: pr }; list.push(it);
-    [qKey(name), qKey(name + ' ' + it.desc)].forEach(k => { if (k && !idx.has(k)) idx.set(k, it); }); });
-  if (list.length < 5) return toast('شيت قائمة قبلي راجع فاضي، مفيش حاجة اتغيرت', 'err');
-  const used = new Set(), set = [], miss = [];
-  S.products.filter(p => p.active && !isBird(p)).forEach(p => { const it = idx.get(qKey(p.name)); if (it) { used.add(it); set.push({ id: p.id, price: it.price }); } else miss.push(p.name); });
-  const chg = set.filter(x => Number(prod(x.id)?.qebli_price || 0) !== x.price).length;
-  const left = list.filter(it => !used.has(it)).map(it => it.name + (it.desc ? ` (${it.desc})` : ''));
+  let list;
+  try { list = (await amanPrices()).map(x => ({ name: String(x.name || '').trim(), price: Number(x.price) })).filter(x => x.name && x.price > 0); }
+  catch (e) { return toast('مقدرتش أقرا الأسعار من برنامج أمان' + (isNetErr(e) ? ' (مفيش نت)' : ': ' + e.message), 'err'); }
+  if (list.length < 5) return toast('برنامج أمان رجّع ليستة فاضية، مفيش حاجة اتغيرت', 'err');
+  const idx = new Map(); // الاسم بالظبط الأول (عندهم «اينروكس 100 مل» و«اينروكس 100مل» صنفين مختلفين)، وبعده من غير مسافات وعلامات
+  const find = n => idx.get('=' + normAr(n)) || idx.get(qKey(n));
+  list.forEach(it => ['=' + normAr(it.name), qKey(it.name)].forEach(k => { if (!idx.has(k)) idx.set(k, it); }));
+  const used = new Set(), set = [], miss = [], diff = [];
+  S.products.filter(p => p.active && !isBird(p)).forEach(p => { const it = find(AMAN_NAMES[p.id] || p.name) || find(p.name);
+    if (!it) return miss.push(p.name); used.add(it); set.push({ id: p.id, price: it.price }); if (Number(p.sale_price || 0) !== it.price) diff.push([p, it.price]); });
+  const chg = set.filter(x => Number(prod(x.id)?.qebli_price || 0) !== x.price).length, left = list.filter(it => !used.has(it)).map(it => it.name);
   const L = (arr, tt) => arr.length ? `<details style="margin-top:8px"><summary>${tt} (${arr.length})</summary><div style="margin-top:6px">${arr.map(esc).join('، ')}</div></details>` : '';
-  modal({ title: 'تحديث أسعار قائمة قبلي', wide: true,
-    body: `<p>في الشيت <b>${list.length}</b> صنف بسعر. اتطابق منهم <b>${set.length}</b> صنف مع السيستم (<b>${chg}</b> سعر هيتغير).</p>
-      <p class="muted">الصنف اللي ملوش سعر قبلي، فاتورة الصعيد بتطبعه بسعر البيع العادي وبتنبّه أمين المخزن. تقدر تكتب السعر بإيدك في عمود «سعر قبلي».</p>
-      ${L(left, 'في الشيت ومش لاقيله صنف في السيستم')}${L(miss, 'أصناف في السيستم ملهاش سعر في قائمة قبلي')}`,
-    foot: `<button class="btn btn-secondary" data-x>رجوع</button><button class="btn btn-success" id="qbgo">حفظ الأسعار</button>` }, (m, close) => {
-    $('#qbgo', m).onclick = e => busy(e.currentTarget, async () => { const n = await q(sb.rpc('set_qebli_prices', { p: set })); toast(`اتحدّث ${n} سعر قبلي`); close(); after?.(); });
+  modal({ title: 'سعر قبلي من برنامج أمان', wide: true,
+    body: `<p>في برنامج أمان <b>${list.length}</b> صنف بسعر. اتطابق منهم <b>${set.length}</b> صنف مع برنامجنا${chg ? `، و<b>${chg}</b> سعر قبلي هيتحدّث` : '، وكلهم متحدّثين'}.</p>
+      ${diff.length ? `<div class="alert alert-warn">⚠ ${diff.length} صنف سعر بيعهم عند أمان غير عندنا:</div>` + table('<th>الصنف</th><th class="n">بيعنا</th><th class="n">بيع أمان</th>', diff.map(([p, v]) => `<tr><td>${esc(p.name)}</td><td class="n">${money(p.sale_price)}</td><td class="n"><b>${money(v)}</b></td></tr>`).join('')) : '<div class="alert alert-success">سعر البيع واحد عندنا وعند أمان في كل الأصناف المتطابقة.</div>'}
+      <p class="muted" style="margin-top:8px">فاتورة عميل الصعيد بتتطبع بسعر الليستة عندنا. «سعر قبلي» للمقارنة بس.</p>
+      ${L(left, 'عند أمان ومش لاقيله صنف عندنا')}${L(miss, 'عندنا ومش في ليستة أمان')}`,
+    foot: `<button class="btn btn-secondary" data-x>رجوع</button>${chg ? '<button class="btn btn-success" id="qbgo">حفظ الأسعار</button>' : ''}` }, (m, close) => {
+    if (chg) $('#qbgo', m).onclick = e => busy(e.currentTarget, async () => { const n = await q(sb.rpc('set_qebli_prices', { p: set })); toast(`اتحدّث ${n} سعر قبلي`); close(); after?.(); });
   });
 }
 async function importPublicList(after) {
