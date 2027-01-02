@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<title>أرصدة العملاء</title>
+<link rel="icon" href="../img/logo.jpg">
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+<style>
+*{box-sizing:border-box}
+body{background:#EEF2F5;margin:0;font-family:Cairo,'Segoe UI',Tahoma,sans-serif;color:#1F2D3D;-webkit-text-size-adjust:100%}
+.w{max-width:640px;margin:0 auto;padding:12px 12px 40px}
+.h{display:flex;align-items:center;gap:10px;background:#14263F;color:#fff;border-radius:16px;padding:12px 14px}
+.h img{width:46px;height:46px;border-radius:50%;background:#fff}
+.h div{flex:1;display:flex;flex-direction:column;line-height:1.35}.h b{font-size:18px}.h span{font-size:13px;opacity:.85}
+.bar{display:flex;gap:8px;margin:12px 0}
+.bar input,.bar select{font:600 16px Cairo,sans-serif;padding:10px 12px;border:1px solid #DCE4E9;border-radius:12px;background:#fff;min-width:0}
+.bar input{flex:2}.bar select{flex:1}
+.tot{display:flex;justify-content:space-between;background:#E8F1F8;border:1px solid #C9DCEB;border-radius:12px;padding:10px 14px;font-size:15px}
+.tot b{color:#245A83}
+.c{background:#fff;border-radius:14px;margin:8px 0;padding:10px 14px;box-shadow:0 1px 3px rgba(20,38,63,.08)}
+.c .t{display:flex;justify-content:space-between;gap:8px;align-items:center}
+.c .n{font-weight:700;font-size:17px}.c .v{font-weight:800;font-size:18px;color:#D97706;white-space:nowrap}
+.c .v.cr{color:#168568}.c .s{font-size:13px;color:#718096;margin-top:2px}
+.msg{background:#FFF6E5;border:1px solid #F2D49B;border-radius:12px;padding:14px;margin-top:30px}
+.muted{color:#718096;font-size:13px;text-align:center;margin-top:10px}
+</style>
+</head>
+<body>
+<div class="w" id="app"><div class="muted">جاري التحميل...</div></div>
+<script src="../js/config.js?v=202612160200"></script>
+<script src="../js/supabase-2.120.0.js"></script>
+<script type="module">
+// صفحة أرصدة العملاء للسواقين/المناديب: f/b.html?t=<رمز> — قراءة بس، بتتحدث كل دقيقة. مفيهاش أي رابط للسيستم.
+const { createClient } = window.supabase;
+const C = window.VET_CONFIG;
+const sb = createClient(C.SUPABASE_URL, C.SUPABASE_ANON_KEY, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } });
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const money = n => Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+const tk = (new URLSearchParams(location.search).get('t') || '').trim();
+let rows = [], at = null, q = sessionStorage.bq || '', line = sessionStorage.bl || '', hideZero = true, built = false;
+const fail = () => { $('#app').innerHTML = '<div class="msg">اللينك ده مش شغال. اطلب لينك جديد من الحسابات.</div>'; };
+const norm = s => String(s || '').replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').trim();
+function draw() {
+  if (!built) {
+    $('#app').innerHTML = `<div class="h"><img src="../img/logo.jpg"><div><b>أرصدة العملاء</b><span>${esc(C.COMPANY)} · <span id="at"></span></span></div></div>
+      <div class="bar"><input id="q" placeholder="ابحث باسم العميل" value="${esc(q)}"><select id="l"></select></div>
+      <label style="display:flex;gap:6px;align-items:center;font-size:14px"><input type="checkbox" id="z" checked> إخفاء اللي رصيدهم صفر</label>
+      <div id="tot" class="tot" style="margin-top:8px"></div><div id="list"></div><div class="muted">بيتحدث لوحده كل دقيقة</div>`;
+    $('#q').oninput = e => { q = e.target.value; sessionStorage.bq = q; draw(); };
+    $('#l').onchange = e => { line = e.target.value; sessionStorage.bl = line; draw(); };
+    $('#z').onchange = e => { hideZero = e.target.checked; draw(); };
+    built = true;
+  }
+  const lines = [...new Set(rows.map(r => r.line).filter(Boolean))];
+  $('#l').innerHTML = `<option value="">كل الخطوط</option>` + lines.map(x => `<option ${x === line ? 'selected' : ''}>${esc(x)}</option>`).join('');
+  $('#at').textContent = 'آخر تحديث ' + new Date(at).toLocaleTimeString('ar-EG', { hour: 'numeric', minute: '2-digit' });
+  const nq = norm(q);
+  const xs = rows.filter(r => (!line || r.line === line) && (!nq || norm(r.name).includes(nq)) && (!hideZero || Math.abs(r.balance) > 0.004));
+  const tot = xs.reduce((a, r) => a + Number(r.balance), 0);
+  $('#tot').innerHTML = `<span>${xs.length} عميل</span><span>الإجمالي <b>${money(tot)}</b> ج</span>`;
+  $('#list').innerHTML = xs.map(r => `<div class="c"><div class="t"><span class="n">${esc(r.name)}</span><span class="v ${r.balance < 0 ? 'cr' : ''}">${money(Math.abs(r.balance))}${r.balance < 0 ? ' له' : ''}</span></div>
+    <div class="s">${r.line ? esc(r.line) + ' · ' : ''}آخر فاتورة: ${esc(r.last_inv || '—')} · آخر دفعة: ${esc(r.last_pay || '—')}</div></div>`).join('') || '<div class="muted">مفيش نتايج</div>';
+}
+async function load() {
+  const { data, error } = await sb.rpc('public_customer_balances', { p_token: tk });
+  if (error) { if (!rows.length) fail(); return; }
+  if (!data) return fail();
+  rows = data.rows; at = data.at; draw();
+}
+document.title = 'أرصدة العملاء · ' + C.COMPANY;
+if (!/^[a-f0-9]{40,80}$/i.test(tk)) fail(); else { load(); setInterval(() => { if (!document.hidden) load(); }, 60000); document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); }); }
+</script>
+</body>
+</html>

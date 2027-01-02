@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<meta name="format-detection" content="telephone=no">
+<title>كشف حساب</title>
+<link rel="icon" href="../img/logo.jpg">
+<style>
+@font-face{font-family:Plex;font-weight:400;font-display:swap;src:url(fonts/plex-arabic-400.woff2) format('woff2');unicode-range:U+0600-06FF,U+0750-077F,U+200C-200F,U+FB50-FDFF,U+FE70-FEFC}
+@font-face{font-family:Plex;font-weight:400;font-display:swap;src:url(fonts/plex-latin-400.woff2) format('woff2');unicode-range:U+0000-00FF,U+2000-200B,U+2010-206F,U+2212}
+@font-face{font-family:Plex;font-weight:600;font-display:swap;src:url(fonts/plex-arabic-600.woff2) format('woff2');unicode-range:U+0600-06FF,U+0750-077F,U+200C-200F,U+FB50-FDFF,U+FE70-FEFC}
+@font-face{font-family:Plex;font-weight:600;font-display:swap;src:url(fonts/plex-latin-600.woff2) format('woff2');unicode-range:U+0000-00FF,U+2000-200B,U+2010-206F,U+2212}
+@font-face{font-family:Plex;font-weight:700;font-display:swap;src:url(fonts/plex-arabic-700.woff2) format('woff2');unicode-range:U+0600-06FF,U+0750-077F,U+200C-200F,U+FB50-FDFF,U+FE70-FEFC}
+@font-face{font-family:Plex;font-weight:700;font-display:swap;src:url(fonts/plex-latin-700.woff2) format('woff2');unicode-range:U+0000-00FF,U+2000-200B,U+2010-206F,U+2212}
+@font-face{font-family:Ruqaa;font-weight:700;font-display:swap;src:url(fonts/ruqaa-700.woff2) format('woff2')}
+*{box-sizing:border-box}
+:root{--ink:#1C2430;--soft:#5A6472;--rule:#C9CFD6;--red:#B5121B;--green:#1F6B35;--desk:#DDE3E0}
+body{background:var(--desk);margin:0;font:400 16px/1.55 Plex,Tahoma,sans-serif;color:var(--ink);-webkit-text-size-adjust:100%}
+button{font:inherit;color:inherit;cursor:pointer}
+.w{max-width:860px;margin:0 auto;padding:12px 10px 32px}
+.tools{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin:0 2px 10px}
+.per{display:flex;gap:16px}.per button{border:0;background:none;padding:8px 0;border-bottom:3px solid transparent;color:var(--soft)}
+.per button.on{border-color:var(--red);color:var(--ink);font-weight:700}
+.pdf{border:1px solid var(--ink);background:none;padding:7px 14px;font-weight:600;white-space:nowrap}
+.sheet{background:#fff;padding:18px 14px 20px;box-shadow:0 1px 2px rgba(28,36,48,.18)}
+.head{display:flex;align-items:center;gap:12px}
+.head img{width:62px;height:62px;border-radius:50%}
+.head .co{flex:1;min-width:0;line-height:1.35}.head .co b{display:block;font-size:18px;font-weight:700}.head .co span{font-size:13.5px;color:var(--soft)}
+h1{font:700 34px/1.2 Ruqaa,Plex,serif;margin:0;color:var(--red);white-space:nowrap}
+.bar2{border-top:3px solid var(--red);border-bottom:1px solid var(--red);height:6px;margin:12px 0 14px}
+.who{display:flex;justify-content:space-between;gap:4px 20px;flex-wrap:wrap}.who b{font-size:20px;font-weight:700;overflow-wrap:anywhere}.who span{color:var(--soft)}
+.due{margin:14px 0 18px;padding:12px 0;border-top:1px solid var(--rule);border-bottom:1px solid var(--rule)}
+.due .l{display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap}
+.due .l span{font-size:18px;font-weight:600}.due .l b{font-size:31px;font-weight:700;line-height:1.3;white-space:nowrap}.due .l b small{font-size:17px;font-weight:600}
+.due p{margin:2px 0 0;color:var(--soft)}.due .cr{color:var(--green)}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+th{font-weight:600;font-size:14px;text-align:start;padding:7px 5px;border-top:1.5px solid var(--ink);border-bottom:1.5px solid var(--ink);vertical-align:bottom}
+th small{display:block;font-weight:400;font-size:12px;color:var(--soft)}
+td{padding:9px 5px;border-bottom:1px solid var(--rule);vertical-align:top}
+.n{text-align:right;white-space:nowrap;direction:ltr;width:1%}th.n{direction:rtl;text-align:right}
+td.n{font-size:14px;padding-top:11px}td.bal{font-weight:600}.c{color:var(--green)}
+.dt{white-space:nowrap}.wide{display:none}
+.k{display:block;font-weight:600;line-height:1.4}.sm{display:block;font-size:13px;color:var(--soft);line-height:1.45;overflow-wrap:anywhere}
+.op td,.tot td{font-weight:700}
+.tot td{border-top:1.5px solid var(--ink);border-bottom:0}.tot td.bal span:first-child{display:inline-block;border-bottom:4px double var(--ink);padding-bottom:2px}.tot .sm{margin-top:4px}
+.h td{border-bottom:0;padding-bottom:0}.s td{padding-top:7px}.s td.n{padding-top:8px}
+.ls{list-style:none;margin:5px 0 0;padding:0;font-size:15px}.ls li{display:grid;grid-template-columns:1fr auto 5.4em;gap:10px;padding:4px 0;border-bottom:1px dotted var(--rule)}
+.ls span:first-child{overflow-wrap:anywhere}.q{color:var(--soft);white-space:nowrap;font-size:14px}.v{text-align:right;direction:ltr;white-space:nowrap;color:var(--soft)}.v.c{color:var(--green)}
+.none{text-align:center;padding:26px 10px;color:var(--soft)}
+.foot a{color:inherit;font-weight:600}
+.foot{margin-top:16px;font-size:13.5px;color:var(--soft);display:flex;justify-content:space-between;gap:4px 20px;flex-wrap:wrap}
+.off{color:var(--red);font-weight:600}
+.call{padding:16px 0 0;text-align:center}.call a{display:inline-block;text-decoration:none;font-weight:600;padding:11px 26px;background:var(--ink);color:#fff}
+.msg{background:#fff;padding:34px 18px;margin-top:30px;text-align:center;font-size:18px;border-top:3px solid var(--red)}.msg button{margin-top:14px}
+button:focus-visible,a:focus-visible{outline:3px solid #E0A020;outline-offset:2px}
+@media(min-width:700px){.w{padding:24px 20px 40px}.sheet{padding:36px 44px 34px}.head img{width:84px;height:84px}.head .co b{font-size:23px}h1{font-size:50px}.due .l b{font-size:36px}
+.wide{display:table-cell}.nar{display:none!important}td,th{padding-inline:12px}td.n{font-size:16px;padding-top:9px}.ls{font-size:15.5px}.ls li{grid-template-columns:1fr 9.5em 6em}th{font-size:15px}}
+@page{size:A4;margin:12mm 11mm}
+@media print{body{background:#fff;font-size:12px}.w{max-width:none;padding:0}.sheet{box-shadow:none;padding:0}.tools,.call{display:none!important}.head img{width:66px;height:66px}h1{font-size:38px}.due .l b{font-size:24px}
+.wide{display:table-cell}.nar{display:none!important}td,td.n{font-size:12px;padding:5px 7px}th{font-size:12px}.ls{font-size:11px;margin-top:2px}.ls li{padding:2px 0}.q{font-size:11px}tr{break-inside:avoid}thead{display:table-header-group}.h{break-after:avoid}}
+</style>
+</head>
+<body>
+<div class="w" id="app"><div class="none">ثانية واحدة، بنفتح حسابك...</div></div>
+<script src="../js/config.js?v=202612160200"></script>
+<script src="../js/supabase-2.120.0.js"></script>
+<script type="module" src="c.js?v=202612292130"></script>
+</body>
+</html>
