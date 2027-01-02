@@ -1110,6 +1110,11 @@ const SCREENS = {};
 // السعر بيتحسب في قاعدة البيانات (special_prices) عشان أمين المخزن ميشوفش سعر الشراء، وبيتخزن على بند الفاتورة
 const PMODES = { k75: 'سعر خاص: أحمد خليفة (الشراء + 75% من هامش الربح)', cost: 'مخزن بني سويف: بسعر الشراء', qebli: 'عملاء الصعيد: الفاتورة بسعر قائمة قبلي' };
 const PMSHORT = { k75: 'سعر خاص', cost: 'بسعر الشراء', qebli: 'قائمة قبلي' };
+// عرض لمدة محددة: منتجات د. حسام خفاجي بأسعار ثابتة + السرنجات والأسنان بخصم 10%. بيختفي لوحده بعد آخر يوم
+const OFFER = { from: '2027-01-01', to: '2027-01-07', fixed: { 7: 390, 8: 250, 9: 290, 10: 180, 16: 260 }, company: 'سرنجات وأسنان', off: 0.1, skip: [373, 379, 390, 391] }; // skip: الخصم بينزلهم تحت سعر الشراء
+const offerOn = () => today() >= OFFER.from && today() <= OFFER.to;
+const offerPrice = p => OFFER.fixed[p?.id] ?? (p?.company === OFFER.company && !OFFER.skip.includes(p.id) && Number(p.sale_price) > 0 ? Math.round(Number(p.sale_price) * (1 - OFFER.off) * 100) / 100 : null);
+const offerEnd = () => OFFER.to.split('-').reverse().map(Number).slice(0, 2).join('/');
 const pmOptions = sel => `<option value="">السعر العادي</option>` + Object.entries(PMODES).map(([k, v]) => `<option value="${k}" ${k === sel ? 'selected' : ''}>${v}</option>`).join('');
 const SPC = {};
 async function spMap(mode) {
@@ -1266,7 +1271,7 @@ SCREENS.invoice = async (el) => {
       <div class="section-title">بيانات العميل</div>
       <div style="position:relative"><input id="cu" placeholder="اكتب حرف من اسم العميل أو رقمه واختار (F3)، أو اكتب الاسم بإيدك" autocomplete="off"></div>
       <div id="cinfo"></div>
-      <div class="form-group" style="margin-top:8px"><label>نوع السعر</label><select id="pm"><option value="">السعر العادي</option><optgroup label="سعر خاص: سعر مين؟"><option value="k75">${PMODES.k75}</option><option value="tarek">د طارق جاد (أسعاره في الجنب، والسعر بإيدك)</option></optgroup><option value="cost">${PMODES.cost}</option><option value="qebli">${PMODES.qebli}</option></select><div id="pmw"></div><div id="tkn"></div></div>
+      <div class="form-group" style="margin-top:8px"><label>نوع السعر</label><select id="pm"><option value="">السعر العادي</option><optgroup label="سعر خاص: سعر مين؟"><option value="k75">${PMODES.k75}</option><option value="tarek">د طارق جاد (أسعاره في الجنب، والسعر بإيدك)</option></optgroup><option value="cost">${PMODES.cost}</option><option value="qebli">${PMODES.qebli}</option>${offerOn() ? `<option value="offer">أسعار العرض (لحد ${offerEnd()})</option>` : ''}</select><div id="pmw"></div><div id="tkn"></div></div>
       <div id="newc" hidden><div class="alert alert-warn" style="margin-top:8px">✍ اسم مكتوب بإيدك: هيتكتب على الفاتورة بس، ومش هيتسجل عميل في السيستم. الحسابات هي اللي هتربطه بالعميل الصح وقت الاعتماد.</div>
         <div class="row"><div class="form-group"><label>تليفون</label><input id="cph" dir="ltr"></div><div class="form-group"><label>المندوب</label><select id="crep">${peopleOptions('rep')}</select></div></div>
         <div class="form-group"><label>العنوان</label><input id="cad"></div></div>
@@ -1283,10 +1288,10 @@ SCREENS.invoice = async (el) => {
   if (draft?.customer) $('#cu').value = draft.customer;
   if (draft?.cph) $('#cph').value = draft.cph;
   if (draft?.cad) $('#cad').value = draft.cad;
-  let pm = draft?.pm || '', SP = null, tk = !!draft?.tk;
-  const showTk = () => { $('#tkn').innerHTML = tk ? tarekNote() : ''; if (tk) $('#pm').value = 'tarek'; };
-  const wPrice = p => { if (!pm || isBird(p)) return Number(p.sale_price); const s = SP?.get(p.id); return s ? (pm === 'qebli' ? s.print : s.price) : Number(p.sale_price); };
-  const persist = () => { localStorage[DK] = JSON.stringify({ at: Date.now(), editId, pm, tk, cart, customer: $('#cu').value, cph: $('#cph').value, cad: $('#cad').value, discount: $('#disc').value, notes: $('#notes').value }); S.dirty = cart.length > 0; };
+  let pm = draft?.pm || '', SP = null, tk = !!draft?.tk, of = !!draft?.of && offerOn();
+  const showTk = () => { $('#tkn').innerHTML = tk ? tarekNote() : ''; if (tk) $('#pm').value = 'tarek'; if (of) $('#pm').value = 'offer'; };
+  const wPrice = p => { if (of && offerPrice(p) != null) return offerPrice(p); if (!pm || isBird(p)) return Number(p.sale_price); const s = SP?.get(p.id); return s ? (pm === 'qebli' ? s.print : s.price) : Number(p.sale_price); };
+  const persist = () => { localStorage[DK] = JSON.stringify({ at: Date.now(), editId, pm, tk, of, cart, customer: $('#cu').value, cph: $('#cph').value, cad: $('#cad').value, discount: $('#disc').value, notes: $('#notes').value }); S.dirty = cart.length > 0; };
   const list = () => {
     const t = term.toLowerCase();
     shown = S.products.filter(p => p.active && !whHide(p) && (filter === 'الكل' || p.kind === filter) && (!t || p.name.toLowerCase().includes(t) || (p.company || '').toLowerCase().includes(t)));
@@ -1305,7 +1310,7 @@ SCREENS.invoice = async (el) => {
     $('#cnt').textContent = cart.length ? `(${cart.length})` : '';
     $('#cart').innerHTML = cart.length ? table('<th>م</th><th>الصنف</th><th>الكمية</th><th>السعر</th><th class="n">الإجمالي</th><th></th>', cart.map((l, i) => {
       const p = prod(l.product_id), a = S.stock.get(l.product_id)?.available ?? 0, over = qtyIn(cart, l.product_id) > a;
-      return `<tr class="${i === sel ? 'sel' : ''}" data-row="${i}"><td class="idx">${i + 1}</td><td>${esc(p.name)}<br><small class="muted num">مخزونك: <b class="${over ? 'text-danger' : ''}">${fmt(a)}</b>${!pm && Number(l.price) !== Number(p.sale_price) ? ` · سعر الحسابات ${money(p.sale_price)}` : ''}</small>${pm ? spWarn(SP?.get(l.product_id)?.miss) : ''}${!pm || isBird(p) ? dupBtn(i) : ''}</td>
+      return `<tr class="${i === sel ? 'sel' : ''}" data-row="${i}"><td class="idx">${i + 1}</td><td>${esc(p.name)}<br><small class="muted num">مخزونك: <b class="${over ? 'text-danger' : ''}">${fmt(a)}</b>${of && offerPrice(p) === Number(l.price) ? `<br><span class="text-success">سعر العرض، بدل ${money(p.sale_price)}</span>` : !pm && Number(l.price) !== Number(p.sale_price) ? ` · سعر الحسابات ${money(p.sale_price)}` : ''}</small>${pm ? spWarn(SP?.get(l.product_id)?.miss) : ''}${!pm || isBird(p) ? dupBtn(i) : ''}</td>
         <td style="width:80px"><input type="number" min="1" step="1" value="${l.qty}" data-i="${i}" class="${over ? 'changed' : ''}"></td>
         <td style="width:95px"><input type="number" min="0" step="0.01" value="${l.price}" data-pi="${i}" class="${!(l.price > 0) || (pm && !isBird(p) && Number(l.price) !== wPrice(p)) ? 'changed' : ''}" title="${pm ? `${PMSHORT[pm]}: السعر جاي أوتوماتيك، وتقدر تعدّله للفاتورة دي` : 'السعر جاي من سعر البيع في الحسابات، وتقدر تعدّله للفاتورة دي'}">${pm && !isBird(p) && Number(l.price) !== wPrice(p) ? `<small class="muted num">كان ${money(wPrice(p))}</small>` : ''}</td>
         <td class="n">${money(l.qty * l.price)}</td><td style="width:40px"><button class="icon-btn" data-del="${i}" title="حذف">${ico('x')}</button></td></tr>`;
@@ -1315,7 +1320,7 @@ SCREENS.invoice = async (el) => {
   const totals = () => {
     const sub = linesTotal(cart);
     const miss = pm ? cart.filter(l => !isBird(prod(l.product_id)) && SP?.get(l.product_id)?.miss).length : 0;
-    $('#pmw').innerHTML = pm ? `<div class="alert ${miss ? 'alert-danger' : 'alert-info'}" style="margin-top:6px">${esc(PMODES[pm])}${pm === 'qebli' ? ' (الأسعار اللي قدامك هي اللي هتتطبع)' : ''}${miss ? `<br>⚠ ${miss} صنف ناقصه سعر: اكتبه بإيدك أو كلّم عبدالفتاح` : ''}</div>` : '';
+    $('#pmw').innerHTML = of ? `<div class="alert alert-info" style="margin-top:6px">العرض شغال لحد ${offerEnd()}: منتجات د. حسام خفاجي بأسعار العرض، والسرنجات والأسنان بخصم 10% (ما عدا سرنجة 50 سم حقن، 3 سم بشري، سن بلاستيك وسط، سن معدن مقاس 1). باقي الأصناف بسعرها العادي.</div>` : pm ? `<div class="alert ${miss ? 'alert-danger' : 'alert-info'}" style="margin-top:6px">${esc(PMODES[pm])}${pm === 'qebli' ? ' (الأسعار اللي قدامك هي اللي هتتطبع)' : ''}${miss ? `<br>⚠ ${miss} صنف ناقصه سعر: اكتبه بإيدك أو كلّم عبدالفتاح` : ''}</div>` : '';
     $('#sub').textContent = money(sub);
     $('#net').textContent = money(sub - Number($('#disc').value || 0)) + ' ج';
     persist();
@@ -1373,7 +1378,7 @@ SCREENS.invoice = async (el) => {
   picker($('#cu'), { items: () => S.customers.filter(c => c.active && !c.person_id), text: c => c.name + ' ' + (c.phone || '') + ' ' + (c.address || ''), label: c => c.name, sub: c => esc([c.phone, c.address].filter(Boolean).join(' · ')), max: 30,
     onPick: c => { $('#cu').value = custLabel(c); custInfo(); $('#ps').focus(); const want = c.id === TAREK_ID ? 'tarek' : (c.price_mode || ''), cur = tk ? 'tarek' : pm;
       if (want !== cur) { setMode(want); toast(want === 'tarek' ? 'د طارق جاد: أسعاره ظاهرة في الجنب، اكتب السعر بإيدك' : c.price_mode ? `العميل ده بـ«${PMSHORT[c.price_mode]}»` : 'رجعت للسعر العادي', 'warn'); } } });
-  const setMode = async m => { if (m === 'tarek') { tk = true; m = ''; } else tk = false; pm = m; $('#pm').value = tk ? 'tarek' : m; showTk();
+  const setMode = async m => { of = m === 'offer'; if (of) m = ''; if (m === 'tarek') { tk = true; m = ''; } else tk = false; pm = m; $('#pm').value = tk ? 'tarek' : of ? 'offer' : m; showTk();
     try { SP = await spMap(m); } catch (e) { pm = ''; $('#pm').value = ''; SP = null; toast('مقدرتش أحسب الأسعار الخاصة: ' + (e.message || ''), 'err'); }
     cart.forEach(l => { const p = prod(l.product_id); if (p) l.price = wPrice(p); }); draw(); };
   $('#pm').onchange = e => setMode(e.target.value);
@@ -3158,9 +3163,9 @@ SCREENS.approve = async (el) => {
     const oth = E.lines.map((l, i) => [l, i]).filter(([l]) => !isBird(l));
     $('#el').innerHTML = oth.length ? table('<th>م</th><th>الصنف</th><th class="n">المطلوب</th><th>المعتمد</th><th>السعر</th><th class="n">الإجمالي</th><th></th>', oth.map(([l, i], n) => {
       const o = orig.get(l), sp = Number(prod(l.product_id)?.sale_price || 0);
-      const qc = o && o.qty !== l.qty, pc = (o ? o.price : sp) !== l.price, low = !E.price_mode && l.price < sp, SPl = E.price_mode ? SPA?.get(l.product_id) : null;
+      const qc = o && o.qty !== l.qty, pc = (o ? o.price : sp) !== l.price, isOffer = !E.price_mode && offerOn() && l.price < sp && offerPrice(prod(l.product_id)) === Number(l.price), low = !E.price_mode && !isOffer && l.price < sp, SPl = E.price_mode ? SPA?.get(l.product_id) : null;
       const lp = LP.get(l.product_id), av = S.stock.get(l.product_id)?.available, tq = qtyIn(E.lines, l.product_id);
-      return `<tr><td class="idx">${n + 1}</td><td>${esc(prod(l.product_id)?.name)}${low ? `<br><small class="text-danger">أقل من سعر البيع العادي (${money(sp)})</small>` : ''}${lp ? `<br><small class="muted">آخر سعر للعميل ده: ${lp.price !== l.price ? `<a href="javascript:void 0" data-lp="${i}" title="دوس عشان تاخده">${money(lp.price)}</a>` : `<b>${money(lp.price)}</b>`}${lp.d ? ` (${lp.d})` : ""}</small>` : ''}${av != null && tq > av ? `<br><small class="text-danger">المتاح في المخزن ${fmt(av)} بس</small>` : ''}${E.price_mode ? '' : '<br>' + dupBtn(i)}</td>
+      return `<tr><td class="idx">${n + 1}</td><td>${esc(prod(l.product_id)?.name)}${isOffer ? `<br><small class="text-success">سعر العرض (بدل ${money(sp)})</small>` : ''}${low ? `<br><small class="text-danger">أقل من سعر البيع العادي (${money(sp)})</small>` : ''}${lp ? `<br><small class="muted">آخر سعر للعميل ده: ${lp.price !== l.price ? `<a href="javascript:void 0" data-lp="${i}" title="دوس عشان تاخده">${money(lp.price)}</a>` : `<b>${money(lp.price)}</b>`}${lp.d ? ` (${lp.d})` : ""}</small>` : ''}${av != null && tq > av ? `<br><small class="text-danger">المتاح في المخزن ${fmt(av)} بس</small>` : ''}${E.price_mode ? '' : '<br>' + dupBtn(i)}</td>
         <td class="n faint">${o ? fmt(o.qty) : '—'}</td><td class="${qc ? 'changed' : ''}" style="width:110px"><input type="number" data-f="qty" data-i="${i}" value="${l.qty}"></td>
         <td class="${(E.price_mode ? SPl && l.price !== SPl.price : pc) ? 'changed' : ''}" style="width:130px">${E.price_mode === 'qebli' ? '<small class="muted">في الحسابات</small>' : ''}<input type="number" data-f="price" data-i="${i}" value="${l.price}">${SPl && l.price !== SPl.price ? `<small class="muted num">المحسوب ${money(SPl.price)}</small>` : ''}${E.price_mode && l.price < Number(prod(l.product_id)?.wholesale_price || 0) ? '<br><small class="text-danger">أقل من سعر الشراء</small>' : ''}${E.price_mode === 'qebli' ? `<label class="prnt">المطبوع للعميل<input type="number" min="0" data-f="print" data-i="${i}" value="${l.print ?? SPl?.print ?? ''}"></label>` : ''}${SPl?.miss ? `<br><small class="text-danger">⚠ ناقص ${esc(SPl.miss)}</small>` : ''}</td>
         <td class="n">${money(l.qty * l.price)}</td><td style="width:${l._src ? 96 : 40}px;white-space:nowrap">${l._src ? `<button class="btn btn-ghost btn-sm" data-unp="${i}" title="الصنف ده (كله أو جزء منه) مش هيتباع: يتشال من الفاتورة ويفضل مع المندوب لحد ما يرجعه">✂ تفكيك</button>` : ''}<button class="icon-btn" data-del="${i}">${ico('x')}</button></td></tr>`; }).join(''), { max: false })
