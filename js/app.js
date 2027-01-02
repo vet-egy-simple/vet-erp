@@ -830,16 +830,21 @@ async function undoDialog() {
 // تحديث لحظي: أي تعديل/إلغاء/اعتماد فاتورة بيظهر عند كل اليوزرات من غير ريفريش
 function live() {
   if (!sb.channel) return;
-  let t = null;
+  // مرة كل 15 ثانية بالكتير، والشاشة المخفية بتستنى لحد ما تتفتح: كل تحديث طلبات كتير بتتحسب على حد الموقع الشهري
+  const GAP = 15000; let t = null, last = 0, missed = false;
   // سجل الفواتير مش هنا: المستخدم بيراجع فيه وعايزه يتحدّث بس لما يعمل ريفرش بنفسه
   const LIVE = ['bookings', 'today', 'approve', 'back', 'dash'];
   try {
     const onLive = () => {
-      clearTimeout(t); t = setTimeout(() => {
-        indicators();
+      if (document.hidden) { missed = true; return; }
+      if (t) return;
+      t = setTimeout(() => {
+        t = null; if (document.hidden) { missed = true; return; }
+        last = Date.now(); missed = false; indicators();
         if (LIVE.includes(S.route) && !S.dirty && !$('.modal-bg') && !document.activeElement?.matches('input,textarea,select')) route();
-      }, 800);
+      }, Math.max(800, last + GAP - Date.now()));
     };
+    document.addEventListener('visibilitychange', () => { if (!document.hidden && missed) onLive(); });
     sb.channel('invoices-live').on('postgres_changes', { event: '*', schema: 'public', table: 'invoices' }, onLive).on('postgres_changes', { event: '*', schema: 'public', table: 'wh_shifts' }, () => { shiftBar(); onLive(); }).subscribe();
   } catch (e) { console.warn('live', e); }
 }
